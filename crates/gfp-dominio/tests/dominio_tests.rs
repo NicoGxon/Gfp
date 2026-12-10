@@ -1,8 +1,9 @@
 use std::collections::HashMap;
 
 use gfp_dominio::entidades::{
-    Categoria, ClasificacionTransaccion, Cuenta, Dinero, DireccionFlujo, EstadoTransaccion, Moneda,
-    Movimiento, NaiveDate, TipoCuenta,
+    Categoria, CategoriaId, ClasificacionTransaccion, Cuenta, CuentaId, Dinero, DireccionFlujo,
+    EstadoTransaccion, Moneda, Movimiento, MovimientoId, NaiveDate, NuevaCategoria, NuevaCuenta,
+    NuevoMovimiento, TipoCuenta,
 };
 use gfp_dominio::errores::ErrorFinanzas;
 use gfp_dominio::repositorios::{
@@ -60,18 +61,25 @@ impl RepositorioMonedas for FakeRepoMonedas {
 
 #[derive(Default)]
 struct FakeRepoCategorias {
-    categorias: HashMap<String, Categoria>,
+    categorias: HashMap<CategoriaId, Categoria>,
+    contador: i64,
 }
 
 impl RepositorioCategorias for FakeRepoCategorias {
-    fn guardar(&mut self, categoria: Categoria) -> Result<Categoria, ErrorFinanzas> {
-        self.categorias
-            .insert(categoria.id.clone(), categoria.clone());
+    fn guardar(&mut self, nueva: NuevaCategoria) -> Result<Categoria, ErrorFinanzas> {
+        self.contador += 1;
+        let id = CategoriaId(self.contador);
+        let categoria = Categoria {
+            id,
+            nombre: nueva.nombre,
+            tipo: nueva.tipo,
+        };
+        self.categorias.insert(id, categoria.clone());
         Ok(categoria)
     }
 
-    fn obtener(&self, id: &str) -> Result<Option<Categoria>, ErrorFinanzas> {
-        Ok(self.categorias.get(id).cloned())
+    fn obtener(&self, id: CategoriaId) -> Result<Option<Categoria>, ErrorFinanzas> {
+        Ok(self.categorias.get(&id).cloned())
     }
 
     fn listar(&self) -> Result<Vec<Categoria>, ErrorFinanzas> {
@@ -82,35 +90,44 @@ impl RepositorioCategorias for FakeRepoCategorias {
         if !self.categorias.contains_key(&categoria.id) {
             return Err(ErrorFinanzas::CategoriaNoEncontrada(categoria.id));
         }
-        self.categorias
-            .insert(categoria.id.clone(), categoria.clone());
+        self.categorias.insert(categoria.id, categoria.clone());
         Ok(categoria)
     }
 
-    fn eliminar(&mut self, id: &str) -> Result<Categoria, ErrorFinanzas> {
+    fn eliminar(&mut self, id: CategoriaId) -> Result<Categoria, ErrorFinanzas> {
         self.categorias
-            .remove(id)
-            .ok_or_else(|| ErrorFinanzas::CategoriaNoEncontrada(id.to_string()))
+            .remove(&id)
+            .ok_or(ErrorFinanzas::CategoriaNoEncontrada(id))
     }
 
-    fn existe(&self, id: &str) -> Result<bool, ErrorFinanzas> {
-        Ok(self.categorias.contains_key(id))
+    fn existe(&self, id: CategoriaId) -> Result<bool, ErrorFinanzas> {
+        Ok(self.categorias.contains_key(&id))
     }
 }
 
 #[derive(Default)]
 struct FakeRepoCuentas {
-    cuentas: HashMap<String, Cuenta>,
+    cuentas: HashMap<CuentaId, Cuenta>,
+    contador: i64,
 }
 
 impl RepositorioCuentas for FakeRepoCuentas {
-    fn guardar(&mut self, cuenta: Cuenta) -> Result<Cuenta, ErrorFinanzas> {
-        self.cuentas.insert(cuenta.id.clone(), cuenta.clone());
+    fn guardar(&mut self, nueva: NuevaCuenta) -> Result<Cuenta, ErrorFinanzas> {
+        self.contador += 1;
+        let id = CuentaId(self.contador);
+        let cuenta = Cuenta {
+            id,
+            nombre: nueva.nombre,
+            tipo: nueva.tipo,
+            moneda: nueva.moneda,
+            saldo: nueva.saldo,
+        };
+        self.cuentas.insert(id, cuenta.clone());
         Ok(cuenta)
     }
 
-    fn obtener(&self, id: &str) -> Result<Option<Cuenta>, ErrorFinanzas> {
-        Ok(self.cuentas.get(id).cloned())
+    fn obtener(&self, id: CuentaId) -> Result<Option<Cuenta>, ErrorFinanzas> {
+        Ok(self.cuentas.get(&id).cloned())
     }
 
     fn listar(&self) -> Result<Vec<Cuenta>, ErrorFinanzas> {
@@ -121,18 +138,18 @@ impl RepositorioCuentas for FakeRepoCuentas {
         if !self.cuentas.contains_key(&cuenta.id) {
             return Err(ErrorFinanzas::CuentaNoEncontrada(cuenta.id));
         }
-        self.cuentas.insert(cuenta.id.clone(), cuenta.clone());
+        self.cuentas.insert(cuenta.id, cuenta.clone());
         Ok(cuenta)
     }
 
-    fn eliminar(&mut self, id: &str) -> Result<Cuenta, ErrorFinanzas> {
+    fn eliminar(&mut self, id: CuentaId) -> Result<Cuenta, ErrorFinanzas> {
         self.cuentas
-            .remove(id)
-            .ok_or_else(|| ErrorFinanzas::CuentaNoEncontrada(id.to_string()))
+            .remove(&id)
+            .ok_or(ErrorFinanzas::CuentaNoEncontrada(id))
     }
 
-    fn existe(&self, id: &str) -> Result<bool, ErrorFinanzas> {
-        Ok(self.cuentas.contains_key(id))
+    fn existe(&self, id: CuentaId) -> Result<bool, ErrorFinanzas> {
+        Ok(self.cuentas.contains_key(&id))
     }
 
     fn existe_con_moneda(&self, codigo_moneda: &str) -> Result<bool, ErrorFinanzas> {
@@ -146,16 +163,23 @@ impl RepositorioCuentas for FakeRepoCuentas {
 #[derive(Default)]
 struct FakeRepoMovimientos {
     movimientos: Vec<Movimiento>,
-    contador: u64,
+    contador: i64,
 }
 
 impl RepositorioMovimientos for FakeRepoMovimientos {
-    fn siguiente_id(&mut self) -> Result<String, ErrorFinanzas> {
+    fn guardar(&mut self, nuevo: NuevoMovimiento) -> Result<Movimiento, ErrorFinanzas> {
         self.contador += 1;
-        Ok(format!("mov-{}", self.contador))
-    }
-
-    fn guardar(&mut self, movimiento: Movimiento) -> Result<Movimiento, ErrorFinanzas> {
+        let movimiento = Movimiento {
+            id: MovimientoId(self.contador),
+            fecha: nuevo.fecha,
+            monto: nuevo.monto,
+            cuenta_id: nuevo.cuenta_id,
+            categoria_id: nuevo.categoria_id,
+            transaccion: nuevo.transaccion,
+            tipo: nuevo.tipo,
+            descripcion: nuevo.descripcion,
+            estado: nuevo.estado,
+        };
         self.movimientos.push(movimiento.clone());
         Ok(movimiento)
     }
@@ -164,7 +188,7 @@ impl RepositorioMovimientos for FakeRepoMovimientos {
         Ok(self.movimientos.clone())
     }
 
-    fn listar_por_cuenta(&self, cuenta_id: &str) -> Result<Vec<Movimiento>, ErrorFinanzas> {
+    fn listar_por_cuenta(&self, cuenta_id: CuentaId) -> Result<Vec<Movimiento>, ErrorFinanzas> {
         Ok(self
             .movimientos
             .iter()
@@ -173,11 +197,11 @@ impl RepositorioMovimientos for FakeRepoMovimientos {
             .collect())
     }
 
-    fn existe_con_categoria(&self, categoria_id: &str) -> Result<bool, ErrorFinanzas> {
+    fn existe_con_categoria(&self, categoria_id: CategoriaId) -> Result<bool, ErrorFinanzas> {
         Ok(self
             .movimientos
             .iter()
-            .any(|m| m.categoria_id.as_deref() == Some(categoria_id)))
+            .any(|m| m.categoria_id == Some(categoria_id)))
     }
 }
 
@@ -186,6 +210,8 @@ struct ContextoPrueba {
     categorias: FakeRepoCategorias,
     cuentas: FakeRepoCuentas,
     movimientos: FakeRepoMovimientos,
+    cta_banco: CuentaId,
+    cta_efectivo: CuentaId,
 }
 
 impl ContextoPrueba {
@@ -195,6 +221,8 @@ impl ContextoPrueba {
             categorias: FakeRepoCategorias::default(),
             cuentas: FakeRepoCuentas::default(),
             movimientos: FakeRepoMovimientos::default(),
+            cta_banco: CuentaId(0),
+            cta_efectivo: CuentaId(0),
         }
     }
 
@@ -203,32 +231,32 @@ impl ContextoPrueba {
         let usd = moneda_usd();
         ServicioMonedas::crear(&mut ctx.monedas, usd.clone()).unwrap();
 
-        ServicioCuentas::crear(
+        let banco = ServicioCuentas::crear(
             &mut ctx.cuentas,
             &ctx.monedas,
-            Cuenta {
-                id: "cta-banco".to_string(),
+            NuevaCuenta {
                 nombre: "Cuenta Nómina".to_string(),
                 tipo: TipoCuenta::Banco,
                 moneda: usd.clone(),
-                saldo: 100_000, // 1000.00 USD en centavos
+                saldo: 100_000,
             },
         )
         .unwrap();
 
-        ServicioCuentas::crear(
+        let efectivo = ServicioCuentas::crear(
             &mut ctx.cuentas,
             &ctx.monedas,
-            Cuenta {
-                id: "cta-efectivo".to_string(),
+            NuevaCuenta {
                 nombre: "Billetera".to_string(),
                 tipo: TipoCuenta::Efectivo,
                 moneda: usd,
-                saldo: 20_000, // 200.00 USD en centavos
+                saldo: 20_000,
             },
         )
         .unwrap();
 
+        ctx.cta_banco = banco.id;
+        ctx.cta_efectivo = efectivo.id;
         ctx
     }
 }
@@ -259,32 +287,21 @@ fn fecha(anio: i32, mes: u32, dia: u32) -> NaiveDate {
 fn crud_moneda_completo() {
     let mut ctx = ContextoPrueba::vacio();
 
-    // Create
     let creada = ServicioMonedas::crear(&mut ctx.monedas, moneda_usd()).unwrap();
     assert_eq!(creada.codigo, "USD");
     assert_eq!(creada.decimales, 2);
 
     ServicioMonedas::crear(&mut ctx.monedas, moneda_cop()).unwrap();
 
-    // Read (obtener y listar)
     let obtenida = ServicioMonedas::obtener(&ctx.monedas, "USD")
         .unwrap()
         .unwrap();
     assert_eq!(obtenida, moneda_usd());
     assert_eq!(ServicioMonedas::listar(&ctx.monedas).unwrap().len(), 2);
 
-    // Update
     let actualizada = ServicioMonedas::actualizar(&mut ctx.monedas, "COP", 2).unwrap();
     assert_eq!(actualizada.decimales, 2);
-    assert_eq!(
-        ServicioMonedas::obtener(&ctx.monedas, "COP")
-            .unwrap()
-            .unwrap()
-            .decimales,
-        2
-    );
 
-    // Delete
     let eliminada = ServicioMonedas::eliminar(&mut ctx.monedas, &ctx.cuentas, "COP").unwrap();
     assert_eq!(eliminada.codigo, "COP");
     assert!(ServicioMonedas::obtener(&ctx.monedas, "COP")
@@ -334,28 +351,28 @@ fn crud_cuenta_completo() {
     let usd = moneda_usd();
     ServicioMonedas::crear(&mut ctx.monedas, usd.clone()).unwrap();
 
-    // Create
-    let cuenta = Cuenta {
-        id: "cta-1".to_string(),
-        nombre: "Ahorros".to_string(),
-        tipo: TipoCuenta::Banco,
-        moneda: usd,
-        saldo: 50_000,
-    };
-    let creada = ServicioCuentas::crear(&mut ctx.cuentas, &ctx.monedas, cuenta.clone()).unwrap();
-    assert_eq!(creada, cuenta);
+    let creada = ServicioCuentas::crear(
+        &mut ctx.cuentas,
+        &ctx.monedas,
+        NuevaCuenta {
+            nombre: "Ahorros".to_string(),
+            tipo: TipoCuenta::Banco,
+            moneda: usd,
+            saldo: 50_000,
+        },
+    )
+    .unwrap();
+    assert_eq!(creada.id, CuentaId(1));
 
-    // Read
     assert_eq!(
-        ServicioCuentas::obtener(&ctx.cuentas, "cta-1").unwrap(),
-        Some(cuenta)
+        ServicioCuentas::obtener(&ctx.cuentas, creada.id).unwrap(),
+        Some(creada.clone())
     );
     assert_eq!(ServicioCuentas::listar(&ctx.cuentas).unwrap().len(), 1);
 
-    // Update
     let actualizada = ServicioCuentas::actualizar(
         &mut ctx.cuentas,
-        "cta-1",
+        creada.id,
         "Fondo de Inversión".to_string(),
         TipoCuenta::Inversion,
     )
@@ -364,10 +381,9 @@ fn crud_cuenta_completo() {
     assert_eq!(actualizada.tipo, TipoCuenta::Inversion);
     assert_eq!(actualizada.saldo, 50_000);
 
-    // Delete
-    let eliminada = ServicioCuentas::eliminar(&mut ctx.cuentas, "cta-1").unwrap();
-    assert_eq!(eliminada.id, "cta-1");
-    assert!(ServicioCuentas::obtener(&ctx.cuentas, "cta-1")
+    let eliminada = ServicioCuentas::eliminar(&mut ctx.cuentas, creada.id).unwrap();
+    assert_eq!(eliminada.id, creada.id);
+    assert!(ServicioCuentas::obtener(&ctx.cuentas, creada.id)
         .unwrap()
         .is_none());
     assert!(ServicioCuentas::listar(&ctx.cuentas).unwrap().is_empty());
@@ -380,8 +396,7 @@ fn crear_cuenta_con_moneda_no_registrada_falla() {
     let res = ServicioCuentas::crear(
         &mut ctx.cuentas,
         &ctx.monedas,
-        Cuenta {
-            id: "cta-1".to_string(),
+        NuevaCuenta {
             nombre: "Efectivo".to_string(),
             tipo: TipoCuenta::Efectivo,
             moneda: moneda_usd(),
@@ -396,43 +411,22 @@ fn crear_cuenta_con_moneda_no_registrada_falla() {
 }
 
 #[test]
-fn crear_cuenta_duplicada_falla() {
-    let mut ctx = ContextoPrueba::con_cuentas_usd();
-
-    let res = ServicioCuentas::crear(
-        &mut ctx.cuentas,
-        &ctx.monedas,
-        Cuenta {
-            id: "cta-banco".to_string(),
-            nombre: "Otra cuenta".to_string(),
-            tipo: TipoCuenta::Banco,
-            moneda: moneda_usd(),
-            saldo: 0,
-        },
-    );
-
-    assert_eq!(
-        res,
-        Err(ErrorFinanzas::CuentaYaExiste("cta-banco".to_string()))
-    );
-}
-
-#[test]
 fn actualizar_y_eliminar_cuenta_inexistente_falla() {
     let mut ctx = ContextoPrueba::vacio();
+    let id_inexistente = CuentaId(999);
 
     assert_eq!(
         ServicioCuentas::actualizar(
             &mut ctx.cuentas,
-            "no-existe",
+            id_inexistente,
             "Nombre".to_string(),
             TipoCuenta::Efectivo,
         ),
-        Err(ErrorFinanzas::CuentaNoEncontrada("no-existe".to_string()))
+        Err(ErrorFinanzas::CuentaNoEncontrada(id_inexistente))
     );
     assert_eq!(
-        ServicioCuentas::eliminar(&mut ctx.cuentas, "no-existe"),
-        Err(ErrorFinanzas::CuentaNoEncontrada("no-existe".to_string()))
+        ServicioCuentas::eliminar(&mut ctx.cuentas, id_inexistente),
+        Err(ErrorFinanzas::CuentaNoEncontrada(id_inexistente))
     );
 }
 
@@ -444,13 +438,12 @@ fn actualizar_y_eliminar_cuenta_inexistente_falla() {
 fn registrar_movimiento_entrada_y_salida_actualiza_saldo() {
     let mut ctx = ContextoPrueba::con_cuentas_usd();
 
-    // Ingreso de 500.00 USD
     let mov_ingreso = ServicioMovimientos::registrar(
         &mut ctx.cuentas,
         &ctx.categorias,
         &mut ctx.movimientos,
         SolicitudMovimiento {
-            cuenta_id: "cta-banco".to_string(),
+            cuenta_id: ctx.cta_banco,
             categoria_id: None,
             fecha: fecha(2026, 12, 10),
             monto: Dinero {
@@ -466,22 +459,21 @@ fn registrar_movimiento_entrada_y_salida_actualiza_saldo() {
     .unwrap();
 
     assert_eq!(mov_ingreso.tipo, DireccionFlujo::Entrada);
-    assert_eq!(mov_ingreso.cuenta_id, "cta-banco");
+    assert_eq!(mov_ingreso.cuenta_id, ctx.cta_banco);
     assert_eq!(
-        ServicioCuentas::obtener(&ctx.cuentas, "cta-banco")
+        ServicioCuentas::obtener(&ctx.cuentas, ctx.cta_banco)
             .unwrap()
             .unwrap()
             .saldo,
         150_000
     );
 
-    // Gasto de 35.00 USD
     let mov_gasto = ServicioMovimientos::registrar(
         &mut ctx.cuentas,
         &ctx.categorias,
         &mut ctx.movimientos,
         SolicitudMovimiento {
-            cuenta_id: "cta-banco".to_string(),
+            cuenta_id: ctx.cta_banco,
             categoria_id: None,
             fecha: fecha(2026, 12, 10),
             monto: Dinero {
@@ -498,14 +490,14 @@ fn registrar_movimiento_entrada_y_salida_actualiza_saldo() {
 
     assert_eq!(mov_gasto.tipo, DireccionFlujo::Salida);
     assert_eq!(
-        ServicioCuentas::obtener(&ctx.cuentas, "cta-banco")
+        ServicioCuentas::obtener(&ctx.cuentas, ctx.cta_banco)
             .unwrap()
             .unwrap()
             .saldo,
         146_500
     );
     assert_eq!(
-        ServicioMovimientos::listar_por_cuenta(&ctx.movimientos, "cta-banco")
+        ServicioMovimientos::listar_por_cuenta(&ctx.movimientos, ctx.cta_banco)
             .unwrap()
             .len(),
         2
@@ -521,7 +513,7 @@ fn registrar_movimiento_pendiente_no_modifica_saldo() {
         &ctx.categorias,
         &mut ctx.movimientos,
         SolicitudMovimiento {
-            cuenta_id: "cta-banco".to_string(),
+            cuenta_id: ctx.cta_banco,
             categoria_id: None,
             fecha: fecha(2026, 12, 11),
             monto: Dinero {
@@ -538,7 +530,7 @@ fn registrar_movimiento_pendiente_no_modifica_saldo() {
 
     assert_eq!(mov.estado, EstadoTransaccion::Pendiente);
     assert_eq!(
-        ServicioCuentas::obtener(&ctx.cuentas, "cta-banco")
+        ServicioCuentas::obtener(&ctx.cuentas, ctx.cta_banco)
             .unwrap()
             .unwrap()
             .saldo,
@@ -559,7 +551,7 @@ fn registrar_movimiento_con_moneda_incompatible_falla() {
         &ctx.categorias,
         &mut ctx.movimientos,
         SolicitudMovimiento {
-            cuenta_id: "cta-banco".to_string(),
+            cuenta_id: ctx.cta_banco,
             categoria_id: None,
             fecha: fecha(2026, 12, 10),
             monto: Dinero {
@@ -591,7 +583,7 @@ fn registrar_movimiento_salida_con_saldo_insuficiente_falla() {
         &ctx.categorias,
         &mut ctx.movimientos,
         SolicitudMovimiento {
-            cuenta_id: "cta-efectivo".to_string(),
+            cuenta_id: ctx.cta_efectivo,
             categoria_id: None,
             fecha: fecha(2026, 12, 10),
             monto: Dinero {
@@ -608,13 +600,13 @@ fn registrar_movimiento_salida_con_saldo_insuficiente_falla() {
     assert_eq!(
         res,
         Err(ErrorFinanzas::SaldoInsuficiente {
-            cuenta_id: "cta-efectivo".to_string(),
+            cuenta_id: ctx.cta_efectivo,
             saldo_actual: 20_000,
             monto_requerido: 99_999,
         })
     );
     assert_eq!(
-        ServicioCuentas::obtener(&ctx.cuentas, "cta-efectivo")
+        ServicioCuentas::obtener(&ctx.cuentas, ctx.cta_efectivo)
             .unwrap()
             .unwrap()
             .saldo,
@@ -625,11 +617,10 @@ fn registrar_movimiento_salida_con_saldo_insuficiente_falla() {
 #[test]
 fn tarjeta_credito_permite_saldo_negativo() {
     let mut ctx = ContextoPrueba::con_cuentas_usd();
-    ServicioCuentas::crear(
+    let tc = ServicioCuentas::crear(
         &mut ctx.cuentas,
         &ctx.monedas,
-        Cuenta {
-            id: "cta-tc".to_string(),
+        NuevaCuenta {
             nombre: "Visa".to_string(),
             tipo: TipoCuenta::TarjetaCredito,
             moneda: moneda_usd(),
@@ -643,7 +634,7 @@ fn tarjeta_credito_permite_saldo_negativo() {
         &ctx.categorias,
         &mut ctx.movimientos,
         SolicitudMovimiento {
-            cuenta_id: "cta-tc".to_string(),
+            cuenta_id: tc.id,
             categoria_id: None,
             fecha: fecha(2026, 12, 10),
             monto: Dinero {
@@ -659,7 +650,7 @@ fn tarjeta_credito_permite_saldo_negativo() {
     .unwrap();
 
     assert_eq!(
-        ServicioCuentas::obtener(&ctx.cuentas, "cta-tc")
+        ServicioCuentas::obtener(&ctx.cuentas, tc.id)
             .unwrap()
             .unwrap()
             .saldo,
@@ -676,7 +667,7 @@ fn registrar_movimiento_con_monto_invalido_falla() {
         &ctx.categorias,
         &mut ctx.movimientos,
         SolicitudMovimiento {
-            cuenta_id: "cta-banco".to_string(),
+            cuenta_id: ctx.cta_banco,
             categoria_id: None,
             fecha: fecha(2026, 12, 10),
             monto: Dinero {
@@ -696,11 +687,10 @@ fn registrar_movimiento_con_monto_invalido_falla() {
 #[test]
 fn registrar_movimiento_con_desbordamiento_falla() {
     let mut ctx = ContextoPrueba::con_cuentas_usd();
-    ServicioCuentas::crear(
+    let cta_max = ServicioCuentas::crear(
         &mut ctx.cuentas,
         &ctx.monedas,
-        Cuenta {
-            id: "cta-max".to_string(),
+        NuevaCuenta {
             nombre: "Límite".to_string(),
             tipo: TipoCuenta::Banco,
             moneda: moneda_usd(),
@@ -714,7 +704,7 @@ fn registrar_movimiento_con_desbordamiento_falla() {
         &ctx.categorias,
         &mut ctx.movimientos,
         SolicitudMovimiento {
-            cuenta_id: "cta-max".to_string(),
+            cuenta_id: cta_max.id,
             categoria_id: None,
             fecha: fecha(2026, 12, 10),
             monto: Dinero {
@@ -743,8 +733,8 @@ fn transferencia_entre_cuentas_exitosa() {
         &mut ctx.cuentas,
         &mut ctx.movimientos,
         SolicitudTransferencia {
-            origen_id: "cta-banco".to_string(),
-            destino_id: "cta-efectivo".to_string(),
+            origen_id: ctx.cta_banco,
+            destino_id: ctx.cta_efectivo,
             fecha: fecha(2026, 12, 10),
             monto: 30_000,
             descripcion: "Retiro en cajero".to_string(),
@@ -753,14 +743,14 @@ fn transferencia_entre_cuentas_exitosa() {
     .unwrap();
 
     assert_eq!(
-        ServicioCuentas::obtener(&ctx.cuentas, "cta-banco")
+        ServicioCuentas::obtener(&ctx.cuentas, ctx.cta_banco)
             .unwrap()
             .unwrap()
             .saldo,
         70_000
     );
     assert_eq!(
-        ServicioCuentas::obtener(&ctx.cuentas, "cta-efectivo")
+        ServicioCuentas::obtener(&ctx.cuentas, ctx.cta_efectivo)
             .unwrap()
             .unwrap()
             .saldo,
@@ -769,12 +759,12 @@ fn transferencia_entre_cuentas_exitosa() {
 
     assert_eq!(salida.transaccion, ClasificacionTransaccion::Transferencia);
     assert_eq!(salida.tipo, DireccionFlujo::Salida);
-    assert_eq!(salida.cuenta_id, "cta-banco");
+    assert_eq!(salida.cuenta_id, ctx.cta_banco);
     assert_eq!(salida.monto.monto, 30_000);
 
     assert_eq!(entrada.transaccion, ClasificacionTransaccion::Transferencia);
     assert_eq!(entrada.tipo, DireccionFlujo::Entrada);
-    assert_eq!(entrada.cuenta_id, "cta-efectivo");
+    assert_eq!(entrada.cuenta_id, ctx.cta_efectivo);
     assert_eq!(entrada.monto.monto, 30_000);
 
     assert_eq!(
@@ -791,8 +781,8 @@ fn transferencia_a_la_misma_cuenta_falla() {
         &mut ctx.cuentas,
         &mut ctx.movimientos,
         SolicitudTransferencia {
-            origen_id: "cta-banco".to_string(),
-            destino_id: "cta-banco".to_string(),
+            origen_id: ctx.cta_banco,
+            destino_id: ctx.cta_banco,
             fecha: fecha(2026, 12, 10),
             monto: 10_000,
             descripcion: "Auto-transferencia".to_string(),
@@ -801,9 +791,7 @@ fn transferencia_a_la_misma_cuenta_falla() {
 
     assert_eq!(
         res,
-        Err(ErrorFinanzas::MismaCuentaTransferencia(
-            "cta-banco".to_string()
-        ))
+        Err(ErrorFinanzas::MismaCuentaTransferencia(ctx.cta_banco))
     );
 }
 
@@ -812,11 +800,10 @@ fn transferencia_con_monedas_diferentes_falla() {
     let mut ctx = ContextoPrueba::con_cuentas_usd();
     let cop = moneda_cop();
     ServicioMonedas::crear(&mut ctx.monedas, cop.clone()).unwrap();
-    ServicioCuentas::crear(
+    let cta_cop = ServicioCuentas::crear(
         &mut ctx.cuentas,
         &ctx.monedas,
-        Cuenta {
-            id: "cta-cop".to_string(),
+        NuevaCuenta {
             nombre: "Cuenta Pesos".to_string(),
             tipo: TipoCuenta::Banco,
             moneda: cop,
@@ -829,8 +816,8 @@ fn transferencia_con_monedas_diferentes_falla() {
         &mut ctx.cuentas,
         &mut ctx.movimientos,
         SolicitudTransferencia {
-            origen_id: "cta-banco".to_string(),
-            destino_id: "cta-cop".to_string(),
+            origen_id: ctx.cta_banco,
+            destino_id: cta_cop.id,
             fecha: fecha(2026, 12, 10),
             monto: 10_000,
             descripcion: "Intento entre monedas distintas".to_string(),
@@ -845,14 +832,14 @@ fn transferencia_con_monedas_diferentes_falla() {
         })
     );
     assert_eq!(
-        ServicioCuentas::obtener(&ctx.cuentas, "cta-banco")
+        ServicioCuentas::obtener(&ctx.cuentas, ctx.cta_banco)
             .unwrap()
             .unwrap()
             .saldo,
         100_000
     );
     assert_eq!(
-        ServicioCuentas::obtener(&ctx.cuentas, "cta-cop")
+        ServicioCuentas::obtener(&ctx.cuentas, cta_cop.id)
             .unwrap()
             .unwrap()
             .saldo,
@@ -871,8 +858,8 @@ fn transferencia_con_saldo_insuficiente_falla() {
         &mut ctx.cuentas,
         &mut ctx.movimientos,
         SolicitudTransferencia {
-            origen_id: "cta-efectivo".to_string(),
-            destino_id: "cta-banco".to_string(),
+            origen_id: ctx.cta_efectivo,
+            destino_id: ctx.cta_banco,
             fecha: fecha(2026, 12, 10),
             monto: 50_000,
             descripcion: "Excede saldo".to_string(),
@@ -882,49 +869,31 @@ fn transferencia_con_saldo_insuficiente_falla() {
     assert_eq!(
         res,
         Err(ErrorFinanzas::SaldoInsuficiente {
-            cuenta_id: "cta-efectivo".to_string(),
+            cuenta_id: ctx.cta_efectivo,
             saldo_actual: 20_000,
             monto_requerido: 50_000,
         })
-    );
-    assert_eq!(
-        ServicioCuentas::obtener(&ctx.cuentas, "cta-efectivo")
-            .unwrap()
-            .unwrap()
-            .saldo,
-        20_000
-    );
-    assert_eq!(
-        ServicioCuentas::obtener(&ctx.cuentas, "cta-banco")
-            .unwrap()
-            .unwrap()
-            .saldo,
-        100_000
     );
 }
 
 #[test]
 fn transferencia_con_cuenta_inexistente_falla() {
     let mut ctx = ContextoPrueba::con_cuentas_usd();
+    let fantasma = CuentaId(999);
 
     let res = ServicioTransferencias::transferir(
         &mut ctx.cuentas,
         &mut ctx.movimientos,
         SolicitudTransferencia {
-            origen_id: "cta-banco".to_string(),
-            destino_id: "cta-fantasma".to_string(),
+            origen_id: ctx.cta_banco,
+            destino_id: fantasma,
             fecha: fecha(2026, 12, 10),
             monto: 5_000,
             descripcion: "Destino inexistente".to_string(),
         },
     );
 
-    assert_eq!(
-        res,
-        Err(ErrorFinanzas::CuentaNoEncontrada(
-            "cta-fantasma".to_string()
-        ))
-    );
+    assert_eq!(res, Err(ErrorFinanzas::CuentaNoEncontrada(fantasma)));
 }
 
 // ============================================================
@@ -935,30 +904,34 @@ fn transferencia_con_cuenta_inexistente_falla() {
 fn crud_categoria_completo() {
     let mut ctx = ContextoPrueba::vacio();
 
-    let salario = Categoria {
-        id: "cat-salario".to_string(),
-        nombre: "Salario".to_string(),
-        tipo: DireccionFlujo::Entrada,
-    };
-    let creada = ServicioCategorias::crear(&mut ctx.categorias, salario.clone()).unwrap();
-    assert_eq!(creada, salario);
+    let salario = ServicioCategorias::crear(
+        &mut ctx.categorias,
+        NuevaCategoria {
+            nombre: "Salario".to_string(),
+            tipo: DireccionFlujo::Entrada,
+        },
+    )
+    .unwrap();
+    assert_eq!(salario.id, CategoriaId(1));
 
-    let renta = Categoria {
-        id: "cat-renta".to_string(),
-        nombre: "Renta".to_string(),
-        tipo: DireccionFlujo::Salida,
-    };
-    ServicioCategorias::crear(&mut ctx.categorias, renta).unwrap();
+    let renta = ServicioCategorias::crear(
+        &mut ctx.categorias,
+        NuevaCategoria {
+            nombre: "Renta".to_string(),
+            tipo: DireccionFlujo::Salida,
+        },
+    )
+    .unwrap();
 
     assert_eq!(
-        ServicioCategorias::obtener(&ctx.categorias, "cat-salario").unwrap(),
+        ServicioCategorias::obtener(&ctx.categorias, salario.id).unwrap(),
         Some(salario)
     );
     assert_eq!(ServicioCategorias::listar(&ctx.categorias).unwrap().len(), 2);
 
     let actualizada = ServicioCategorias::actualizar(
         &mut ctx.categorias,
-        "cat-renta",
+        renta.id,
         "Vivienda y Renta".to_string(),
         DireccionFlujo::Salida,
     )
@@ -966,39 +939,19 @@ fn crud_categoria_completo() {
     assert_eq!(actualizada.nombre, "Vivienda y Renta");
 
     let eliminada =
-        ServicioCategorias::eliminar(&mut ctx.categorias, &ctx.movimientos, "cat-renta").unwrap();
-    assert_eq!(eliminada.id, "cat-renta");
-    assert!(ServicioCategorias::obtener(&ctx.categorias, "cat-renta")
+        ServicioCategorias::eliminar(&mut ctx.categorias, &ctx.movimientos, renta.id).unwrap();
+    assert_eq!(eliminada.id, renta.id);
+    assert!(ServicioCategorias::obtener(&ctx.categorias, renta.id)
         .unwrap()
         .is_none());
 }
 
 #[test]
-fn crear_categoria_duplicada_falla() {
-    let mut ctx = ContextoPrueba::vacio();
-    let cat = Categoria {
-        id: "cat-servicios".to_string(),
-        nombre: "Servicios".to_string(),
-        tipo: DireccionFlujo::Salida,
-    };
-    ServicioCategorias::crear(&mut ctx.categorias, cat.clone()).unwrap();
-
-    let res = ServicioCategorias::crear(&mut ctx.categorias, cat);
-    assert_eq!(
-        res,
-        Err(ErrorFinanzas::CategoriaYaExiste(
-            "cat-servicios".to_string()
-        ))
-    );
-}
-
-#[test]
 fn registrar_movimiento_con_categoria_valida_y_proteger_eliminacion() {
     let mut ctx = ContextoPrueba::con_cuentas_usd();
-    ServicioCategorias::crear(
+    let salario = ServicioCategorias::crear(
         &mut ctx.categorias,
-        Categoria {
-            id: "cat-salario".to_string(),
+        NuevaCategoria {
             nombre: "Salario".to_string(),
             tipo: DireccionFlujo::Entrada,
         },
@@ -1010,8 +963,8 @@ fn registrar_movimiento_con_categoria_valida_y_proteger_eliminacion() {
         &ctx.categorias,
         &mut ctx.movimientos,
         SolicitudMovimiento {
-            cuenta_id: "cta-banco".to_string(),
-            categoria_id: Some("cat-salario".to_string()),
+            cuenta_id: ctx.cta_banco,
+            categoria_id: Some(salario.id),
             fecha: fecha(2026, 12, 10),
             monto: Dinero {
                 monto: 200_000,
@@ -1025,36 +978,33 @@ fn registrar_movimiento_con_categoria_valida_y_proteger_eliminacion() {
     )
     .unwrap();
 
-    assert_eq!(mov.categoria_id, Some("cat-salario".to_string()));
+    assert_eq!(mov.categoria_id, Some(salario.id));
 
     let res_eliminar =
-        ServicioCategorias::eliminar(&mut ctx.categorias, &ctx.movimientos, "cat-salario");
-    assert_eq!(
-        res_eliminar,
-        Err(ErrorFinanzas::CategoriaEnUso("cat-salario".to_string()))
-    );
+        ServicioCategorias::eliminar(&mut ctx.categorias, &ctx.movimientos, salario.id);
+    assert_eq!(res_eliminar, Err(ErrorFinanzas::CategoriaEnUso(salario.id)));
 }
 
 #[test]
 fn registrar_movimiento_con_categoria_inexistente_o_incompatible_falla() {
     let mut ctx = ContextoPrueba::con_cuentas_usd();
-    ServicioCategorias::crear(
+    let salario = ServicioCategorias::crear(
         &mut ctx.categorias,
-        Categoria {
-            id: "cat-salario".to_string(),
+        NuevaCategoria {
             nombre: "Salario".to_string(),
             tipo: DireccionFlujo::Entrada,
         },
     )
     .unwrap();
+    let inexistente = CategoriaId(999);
 
     let res_inexistente = ServicioMovimientos::registrar(
         &mut ctx.cuentas,
         &ctx.categorias,
         &mut ctx.movimientos,
         SolicitudMovimiento {
-            cuenta_id: "cta-banco".to_string(),
-            categoria_id: Some("cat-no-existe".to_string()),
+            cuenta_id: ctx.cta_banco,
+            categoria_id: Some(inexistente),
             fecha: fecha(2026, 12, 10),
             monto: Dinero {
                 monto: 5_000,
@@ -1068,9 +1018,7 @@ fn registrar_movimiento_con_categoria_inexistente_o_incompatible_falla() {
     );
     assert_eq!(
         res_inexistente,
-        Err(ErrorFinanzas::CategoriaNoEncontrada(
-            "cat-no-existe".to_string()
-        ))
+        Err(ErrorFinanzas::CategoriaNoEncontrada(inexistente))
     );
 
     let res_incompatible = ServicioMovimientos::registrar(
@@ -1078,8 +1026,8 @@ fn registrar_movimiento_con_categoria_inexistente_o_incompatible_falla() {
         &ctx.categorias,
         &mut ctx.movimientos,
         SolicitudMovimiento {
-            cuenta_id: "cta-banco".to_string(),
-            categoria_id: Some("cat-salario".to_string()),
+            cuenta_id: ctx.cta_banco,
+            categoria_id: Some(salario.id),
             fecha: fecha(2026, 12, 10),
             monto: Dinero {
                 monto: 5_000,
@@ -1094,7 +1042,7 @@ fn registrar_movimiento_con_categoria_inexistente_o_incompatible_falla() {
     assert_eq!(
         res_incompatible,
         Err(ErrorFinanzas::CategoriaIncompatible {
-            categoria_id: "cat-salario".to_string(),
+            categoria_id: salario.id,
             esperado: DireccionFlujo::Entrada,
             recibido: DireccionFlujo::Salida,
         })

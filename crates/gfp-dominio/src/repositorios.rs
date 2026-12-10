@@ -1,4 +1,7 @@
-use crate::entidades::{Categoria, Cuenta, Moneda, Movimiento};
+use crate::entidades::{
+    Categoria, CategoriaId, Cuenta, CuentaId, Moneda, Movimiento, NuevaCategoria, NuevaCuenta,
+    NuevoMovimiento,
+};
 use crate::errores::ErrorFinanzas;
 
 pub trait RepositorioMonedas {
@@ -11,28 +14,27 @@ pub trait RepositorioMonedas {
 }
 
 pub trait RepositorioCategorias {
-    fn guardar(&mut self, categoria: Categoria) -> Result<Categoria, ErrorFinanzas>;
-    fn obtener(&self, id: &str) -> Result<Option<Categoria>, ErrorFinanzas>;
+    fn guardar(&mut self, nueva: NuevaCategoria) -> Result<Categoria, ErrorFinanzas>;
+    fn obtener(&self, id: CategoriaId) -> Result<Option<Categoria>, ErrorFinanzas>;
     fn listar(&self) -> Result<Vec<Categoria>, ErrorFinanzas>;
     fn actualizar(&mut self, categoria: Categoria) -> Result<Categoria, ErrorFinanzas>;
-    fn eliminar(&mut self, id: &str) -> Result<Categoria, ErrorFinanzas>;
-    fn existe(&self, id: &str) -> Result<bool, ErrorFinanzas>;
+    fn eliminar(&mut self, id: CategoriaId) -> Result<Categoria, ErrorFinanzas>;
+    fn existe(&self, id: CategoriaId) -> Result<bool, ErrorFinanzas>;
 }
 
 pub trait RepositorioCuentas {
-    fn guardar(&mut self, cuenta: Cuenta) -> Result<Cuenta, ErrorFinanzas>;
-    fn obtener(&self, id: &str) -> Result<Option<Cuenta>, ErrorFinanzas>;
+    fn guardar(&mut self, nueva: NuevaCuenta) -> Result<Cuenta, ErrorFinanzas>;
+    fn obtener(&self, id: CuentaId) -> Result<Option<Cuenta>, ErrorFinanzas>;
     fn listar(&self) -> Result<Vec<Cuenta>, ErrorFinanzas>;
     fn actualizar(&mut self, cuenta: Cuenta) -> Result<Cuenta, ErrorFinanzas>;
-    fn eliminar(&mut self, id: &str) -> Result<Cuenta, ErrorFinanzas>;
-    fn existe(&self, id: &str) -> Result<bool, ErrorFinanzas>;
+    fn eliminar(&mut self, id: CuentaId) -> Result<Cuenta, ErrorFinanzas>;
+    fn existe(&self, id: CuentaId) -> Result<bool, ErrorFinanzas>;
     fn existe_con_moneda(&self, codigo_moneda: &str) -> Result<bool, ErrorFinanzas>;
 }
 
 pub trait RepositorioMovimientos {
-    fn siguiente_id(&mut self) -> Result<String, ErrorFinanzas>;
-    fn guardar(&mut self, movimiento: Movimiento) -> Result<Movimiento, ErrorFinanzas>;
+    fn guardar(&mut self, nuevo: NuevoMovimiento) -> Result<Movimiento, ErrorFinanzas>;
     fn listar(&self) -> Result<Vec<Movimiento>, ErrorFinanzas>;
-    fn listar_por_cuenta(&self, cuenta_id: &str) -> Result<Vec<Movimiento>, ErrorFinanzas>;
-    fn existe_con_categoria(&self, categoria_id: &str) -> Result<bool, ErrorFinanzas>;
+    fn listar_por_cuenta(&self, cuenta_id: CuentaId) -> Result<Vec<Movimiento>, ErrorFinanzas>;
+    fn existe_con_categoria(&self, categoria_id: CategoriaId) -> Result<bool, ErrorFinanzas>;
 }

@@ -1,4 +1,4 @@
-use crate::entidades::{Categoria, DireccionFlujo};
+use crate::entidades::{Categoria, CategoriaId, DireccionFlujo, NuevaCategoria};
 use crate::errores::ErrorFinanzas;
 use crate::repositorios::{RepositorioCategorias, RepositorioMovimientos};
 
@@ -7,17 +7,14 @@ pub struct ServicioCategorias;
 impl ServicioCategorias {
     pub fn crear<R: RepositorioCategorias>(
         repo: &mut R,
-        categoria: Categoria,
+        nueva: NuevaCategoria,
     ) -> Result<Categoria, ErrorFinanzas> {
-        if repo.existe(&categoria.id)? {
-            return Err(ErrorFinanzas::CategoriaYaExiste(categoria.id));
-        }
-        repo.guardar(categoria)
+        repo.guardar(nueva)
     }
 
     pub fn obtener<R: RepositorioCategorias>(
         repo: &R,
-        id: &str,
+        id: CategoriaId,
     ) -> Result<Option<Categoria>, ErrorFinanzas> {
         repo.obtener(id)
     }
@@ -28,13 +25,13 @@ impl ServicioCategorias {
 
     pub fn actualizar<R: RepositorioCategorias>(
         repo: &mut R,
-        id: &str,
+        id: CategoriaId,
         nombre: String,
         tipo: DireccionFlujo,
     ) -> Result<Categoria, ErrorFinanzas> {
         let mut categoria = repo
             .obtener(id)?
-            .ok_or_else(|| ErrorFinanzas::CategoriaNoEncontrada(id.to_string()))?;
+            .ok_or(ErrorFinanzas::CategoriaNoEncontrada(id))?;
         categoria.nombre = nombre;
         categoria.tipo = tipo;
         repo.actualizar(categoria)
@@ -43,13 +40,13 @@ impl ServicioCategorias {
     pub fn eliminar<C: RepositorioCategorias, M: RepositorioMovimientos>(
         repo_categorias: &mut C,
         repo_movimientos: &M,
-        id: &str,
+        id: CategoriaId,
     ) -> Result<Categoria, ErrorFinanzas> {
         if !repo_categorias.existe(id)? {
-            return Err(ErrorFinanzas::CategoriaNoEncontrada(id.to_string()));
+            return Err(ErrorFinanzas::CategoriaNoEncontrada(id));
         }
         if repo_movimientos.existe_con_categoria(id)? {
-            return Err(ErrorFinanzas::CategoriaEnUso(id.to_string()));
+            return Err(ErrorFinanzas::CategoriaEnUso(id));
         }
         repo_categorias.eliminar(id)
     }

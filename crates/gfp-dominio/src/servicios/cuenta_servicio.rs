@@ -1,4 +1,4 @@
-use crate::entidades::{Cuenta, TipoCuenta};
+use crate::entidades::{Cuenta, CuentaId, NuevaCuenta, TipoCuenta};
 use crate::errores::ErrorFinanzas;
 use crate::repositorios::{RepositorioCuentas, RepositorioMonedas};
 
@@ -8,20 +8,17 @@ impl ServicioCuentas {
     pub fn crear<C: RepositorioCuentas, M: RepositorioMonedas>(
         repo_cuentas: &mut C,
         repo_monedas: &M,
-        cuenta: Cuenta,
+        nueva: NuevaCuenta,
     ) -> Result<Cuenta, ErrorFinanzas> {
-        if repo_cuentas.existe(&cuenta.id)? {
-            return Err(ErrorFinanzas::CuentaYaExiste(cuenta.id));
+        if !repo_monedas.existe(&nueva.moneda.codigo)? {
+            return Err(ErrorFinanzas::MonedaNoEncontrada(nueva.moneda.codigo));
         }
-        if !repo_monedas.existe(&cuenta.moneda.codigo)? {
-            return Err(ErrorFinanzas::MonedaNoEncontrada(cuenta.moneda.codigo));
-        }
-        repo_cuentas.guardar(cuenta)
+        repo_cuentas.guardar(nueva)
     }
 
     pub fn obtener<C: RepositorioCuentas>(
         repo: &C,
-        id: &str,
+        id: CuentaId,
     ) -> Result<Option<Cuenta>, ErrorFinanzas> {
         repo.obtener(id)
     }
@@ -32,13 +29,13 @@ impl ServicioCuentas {
 
     pub fn actualizar<C: RepositorioCuentas>(
         repo: &mut C,
-        id: &str,
+        id: CuentaId,
         nombre: String,
         tipo: TipoCuenta,
     ) -> Result<Cuenta, ErrorFinanzas> {
         let mut cuenta = repo
             .obtener(id)?
-            .ok_or_else(|| ErrorFinanzas::CuentaNoEncontrada(id.to_string()))?;
+            .ok_or(ErrorFinanzas::CuentaNoEncontrada(id))?;
         cuenta.nombre = nombre;
         cuenta.tipo = tipo;
         repo.actualizar(cuenta)
@@ -46,7 +43,7 @@ impl ServicioCuentas {
 
     pub fn eliminar<C: RepositorioCuentas>(
         repo: &mut C,
-        id: &str,
+        id: CuentaId,
     ) -> Result<Cuenta, ErrorFinanzas> {
         repo.eliminar(id)
     }

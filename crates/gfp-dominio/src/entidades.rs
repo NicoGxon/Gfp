@@ -1,14 +1,55 @@
+use std::fmt;
+
 pub use chrono::NaiveDate;
 
 use crate::errores::ErrorFinanzas;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct CuentaId(pub i64);
+
+impl fmt::Display for CuentaId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct CategoriaId(pub i64);
+
+impl fmt::Display for CategoriaId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct MovimientoId(pub i64);
+
+impl fmt::Display for MovimientoId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Movimiento {
-    pub id: String,
+    pub id: MovimientoId,
     pub fecha: NaiveDate,
     pub monto: Dinero,
-    pub cuenta_id: String,
-    pub categoria_id: Option<String>,
+    pub cuenta_id: CuentaId,
+    pub categoria_id: Option<CategoriaId>,
+    pub transaccion: ClasificacionTransaccion,
+    pub tipo: DireccionFlujo,
+    pub descripcion: String,
+    pub estado: EstadoTransaccion,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NuevoMovimiento {
+    pub fecha: NaiveDate,
+    pub monto: Dinero,
+    pub cuenta_id: CuentaId,
+    pub categoria_id: Option<CategoriaId>,
     pub transaccion: ClasificacionTransaccion,
     pub tipo: DireccionFlujo,
     pub descripcion: String,
@@ -17,14 +58,28 @@ pub struct Movimiento {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Categoria {
-    pub id: String,
+    pub id: CategoriaId,
+    pub nombre: String,
+    pub tipo: DireccionFlujo,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NuevaCategoria {
     pub nombre: String,
     pub tipo: DireccionFlujo,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Cuenta {
-    pub id: String,
+    pub id: CuentaId,
+    pub nombre: String,
+    pub tipo: TipoCuenta,
+    pub moneda: Moneda,
+    pub saldo: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NuevaCuenta {
     pub nombre: String,
     pub tipo: TipoCuenta,
     pub moneda: Moneda,
@@ -62,7 +117,7 @@ impl Cuenta {
             DireccionFlujo::Salida => {
                 if self.tipo != TipoCuenta::TarjetaCredito && self.saldo < monto.monto {
                     return Err(ErrorFinanzas::SaldoInsuficiente {
-                        cuenta_id: self.id.clone(),
+                        cuenta_id: self.id,
                         saldo_actual: self.saldo,
                         monto_requerido: monto.monto,
                     });

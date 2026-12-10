@@ -1,6 +1,6 @@
 use crate::entidades::{
-    ClasificacionTransaccion, Dinero, DireccionFlujo, EstadoTransaccion, Movimiento, NaiveDate,
-    TipoCuenta,
+    ClasificacionTransaccion, CuentaId, Dinero, DireccionFlujo, EstadoTransaccion, Movimiento,
+    NaiveDate, TipoCuenta,
 };
 use crate::errores::ErrorFinanzas;
 use crate::repositorios::{RepositorioCuentas, RepositorioMovimientos};
@@ -8,8 +8,8 @@ use crate::servicios::movimiento_servicio::{ServicioMovimientos, SolicitudMovimi
 
 #[derive(Debug, Clone)]
 pub struct SolicitudTransferencia {
-    pub origen_id: String,
-    pub destino_id: String,
+    pub origen_id: CuentaId,
+    pub destino_id: CuentaId,
     pub fecha: NaiveDate,
     pub monto: i64,
     pub descripcion: String,
@@ -31,12 +31,12 @@ impl ServicioTransferencias {
         }
 
         let origen = repo_cuentas
-            .obtener(&solicitud.origen_id)?
-            .ok_or_else(|| ErrorFinanzas::CuentaNoEncontrada(solicitud.origen_id.clone()))?;
+            .obtener(solicitud.origen_id)?
+            .ok_or(ErrorFinanzas::CuentaNoEncontrada(solicitud.origen_id))?;
 
         let destino = repo_cuentas
-            .obtener(&solicitud.destino_id)?
-            .ok_or_else(|| ErrorFinanzas::CuentaNoEncontrada(solicitud.destino_id.clone()))?;
+            .obtener(solicitud.destino_id)?
+            .ok_or(ErrorFinanzas::CuentaNoEncontrada(solicitud.destino_id))?;
 
         origen.validar_moneda(&destino.moneda)?;
 
@@ -52,7 +52,7 @@ impl ServicioTransferencias {
             repo_cuentas,
             repo_movimientos,
             SolicitudMovimiento {
-                cuenta_id: solicitud.origen_id.clone(),
+                cuenta_id: solicitud.origen_id,
                 categoria_id: None,
                 fecha: solicitud.fecha,
                 monto: Dinero {

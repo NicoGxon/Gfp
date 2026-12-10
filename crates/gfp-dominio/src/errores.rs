@@ -1,23 +1,21 @@
 use std::error::Error;
 use std::fmt;
 
-use crate::entidades::DireccionFlujo;
+use crate::entidades::{CategoriaId, CuentaId, DireccionFlujo};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ErrorFinanzas {
     MonedaYaExiste(String),
     MonedaNoEncontrada(String),
     MonedaEnUso(String),
-    CategoriaYaExiste(String),
-    CategoriaNoEncontrada(String),
-    CategoriaEnUso(String),
+    CategoriaNoEncontrada(CategoriaId),
+    CategoriaEnUso(CategoriaId),
     CategoriaIncompatible {
-        categoria_id: String,
+        categoria_id: CategoriaId,
         esperado: DireccionFlujo,
         recibido: DireccionFlujo,
     },
-    CuentaYaExiste(String),
-    CuentaNoEncontrada(String),
+    CuentaNoEncontrada(CuentaId),
     MonedaIncompatible {
         esperada: String,
         recibida: String,
@@ -25,11 +23,11 @@ pub enum ErrorFinanzas {
     MontoInvalido(i64),
     DesbordamientoMonto,
     SaldoInsuficiente {
-        cuenta_id: String,
+        cuenta_id: CuentaId,
         saldo_actual: i64,
         monto_requerido: i64,
     },
-    MismaCuentaTransferencia(String),
+    MismaCuentaTransferencia(CuentaId),
     Persistencia(String),
 }
 
@@ -45,12 +43,11 @@ impl fmt::Display for ErrorFinanzas {
                     codigo
                 )
             }
-            Self::CategoriaYaExiste(id) => write!(f, "La categoría '{}' ya existe", id),
-            Self::CategoriaNoEncontrada(id) => write!(f, "Categoría '{}' no encontrada", id),
+            Self::CategoriaNoEncontrada(id) => write!(f, "Categoría {} no encontrada", id),
             Self::CategoriaEnUso(id) => {
                 write!(
                     f,
-                    "No se puede eliminar la categoría '{}' porque está en uso",
+                    "No se puede eliminar la categoría {} porque está en uso",
                     id
                 )
             }
@@ -60,11 +57,10 @@ impl fmt::Display for ErrorFinanzas {
                 recibido,
             } => write!(
                 f,
-                "La categoría '{}' es de tipo {:?} pero el movimiento es {:?}",
+                "La categoría {} es de tipo {:?} pero el movimiento es {:?}",
                 categoria_id, esperado, recibido
             ),
-            Self::CuentaYaExiste(id) => write!(f, "La cuenta '{}' ya existe", id),
-            Self::CuentaNoEncontrada(id) => write!(f, "Cuenta '{}' no encontrada", id),
+            Self::CuentaNoEncontrada(id) => write!(f, "Cuenta {} no encontrada", id),
             Self::MonedaIncompatible { esperada, recibida } => write!(
                 f,
                 "Moneda incompatible: se esperaba '{}' y se recibió '{}'",
@@ -74,7 +70,10 @@ impl fmt::Display for ErrorFinanzas {
                 write!(f, "El monto {} es inválido; debe ser mayor que cero", monto)
             }
             Self::DesbordamientoMonto => {
-                write!(f, "La operación excede el límite numérico permitido para el saldo")
+                write!(
+                    f,
+                    "La operación excede el límite numérico permitido para el saldo"
+                )
             }
             Self::SaldoInsuficiente {
                 cuenta_id,
@@ -82,11 +81,11 @@ impl fmt::Display for ErrorFinanzas {
                 monto_requerido,
             } => write!(
                 f,
-                "Saldo insuficiente en cuenta '{}': saldo {}, requerido {}",
+                "Saldo insuficiente en cuenta {}: saldo {}, requerido {}",
                 cuenta_id, saldo_actual, monto_requerido
             ),
             Self::MismaCuentaTransferencia(id) => {
-                write!(f, "No se puede transferir a la misma cuenta '{}'", id)
+                write!(f, "No se puede transferir a la misma cuenta {}", id)
             }
             Self::Persistencia(detalle) => write!(f, "Error de persistencia: {}", detalle),
         }

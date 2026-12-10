@@ -1,0 +1,12 @@
+[package]
+name = "gfp-db"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+gfp-dominio = { path = "../gfp-dominio" }
+chrono = { workspace = true }
+rusqlite = { version = "0.32", features = ["bundled"] }
+
+[dev-dependencies]
+tempfile = "3"

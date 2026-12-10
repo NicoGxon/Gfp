@@ -1,0 +1,742 @@
+use gfp_db::BaseDatosSqlite;
+use gfp_dominio::entidades::{
+    ClasificacionTransaccion, CuentaId, Dinero, DireccionFlujo, EstadoTransaccion, Moneda,
+    NaiveDate, NuevaCategoria, NuevaCuenta, TipoCuenta,
+};
+use gfp_dominio::errores::ErrorFinanzas;
+use gfp_dominio::servicios::categoria_servicio::ServicioCategorias;
+use gfp_dominio::servicios::cuenta_servicio::ServicioCuentas;
+use gfp_dominio::servicios::moneda_servicio::ServicioMonedas;
+use gfp_dominio::servicios::movimiento_servicio::{ServicioMovimientos, SolicitudMovimiento};
+use gfp_dominio::servicios::transferencia_servicio::{
+    ServicioTransferencias, SolicitudTransferencia,
+};
+use tempfile::NamedTempFile;
+
+fn fecha(anio: i32, mes: u32, dia: u32) -> NaiveDate {
+    NaiveDate::from_ymd_opt(anio, mes, dia).expect("Fecha válida")
+}
+
+#[test]
+fn flujo_completo_end_to_end() {
+    let archivo = NamedTempFile::new().expect("No se pudo crear archivo temporal");
+    let db = BaseDatosSqlite::abrir(archivo.path()).expect("Error al abrir BD en disco");
+
+    let mut repo_monedas = db.monedas();
+    let mut repo_categorias = db.categorias();
+    let mut repo_cuentas = db.cuentas();
+    let mut repo_movimientos = db.movimientos();
+
+    let cat_salario = ServicioCategorias::crear(
+        &mut repo_categorias,
+        NuevaCategoria {
+            nombre: "Salario".to_string(),
+            tipo: DireccionFlujo::Entrada,
+        },
+    )
+    .unwrap();
+    let cat_gastos = ServicioCategorias::crear(
+        &mut repo_categorias,
+        NuevaCategoria {
+            nombre: "Gastos Generales".to_string(),
+            tipo: DireccionFlujo::Salida,
+        },
+    )
+    .unwrap();
+
+    let usd = ServicioMonedas::crear(
+        &mut repo_monedas,
+        Moneda {
+            codigo: "USD".to_string(),
+            decimales: 2,
+        },
+    )
+    .unwrap();
+    let eur = ServicioMonedas::crear(
+        &mut repo_monedas,
+        Moneda {
+            codigo: "EUR".to_string(),
+            decimales: 2,
+        },
+    )
+    .unwrap();
+    ServicioMonedas::crear(
+        &mut repo_monedas,
+        Moneda {
+            codigo: "ARS".to_string(),
+            decimales: 2,
+        },
+    )
+    .unwrap();
+
+    let banco = ServicioCuentas::crear(
+        &mut repo_cuentas,
+        &repo_monedas,
+        NuevaCuenta {
+            nombre: "Banco Principal".to_string(),
+            tipo: TipoCuenta::Banco,
+            moneda: usd.clone(),
+            saldo: 100_000,
+        },
+    )
+    .unwrap();
+    let efectivo = ServicioCuentas::crear(
+        &mut repo_cuentas,
+        &repo_monedas,
+        NuevaCuenta {
+            nombre: "Billetera".to_string(),
+            tipo: TipoCuenta::Efectivo,
+            moneda: usd.clone(),
+            saldo: 20_000,
+        },
+    )
+    .unwrap();
+    let visa = ServicioCuentas::crear(
+        &mut repo_cuentas,
+        &repo_monedas,
+        NuevaCuenta {
+            nombre: "Visa Oro".to_string(),
+            tipo: TipoCuenta::TarjetaCredito,
+            moneda: usd.clone(),
+            saldo: 0,
+        },
+    )
+    .unwrap();
+
+    // Ingreso completado en banco: 100_000 + 50_000 = 150_000
+    ServicioMovimientos::registrar(
+        &mut repo_cuentas,
+        &repo_categorias,
+        &mut repo_movimientos,
+        SolicitudMovimiento {
+            cuenta_id: banco.id,
+            categoria_id: Some(cat_salario.id),
+            fecha: fecha(2026, 3, 1),
+            monto: Dinero {
+                monto: 50_000,
+                moneda: usd.clone(),
+            },
+            transaccion: ClasificacionTransaccion::Ingreso,
+            tipo: DireccionFlujo::Entrada,
+            descripcion: "Salario".to_string(),
+            estado: EstadoTransaccion::Completado,
+        },
+    )
+    .unwrap();
+
+    // Gasto completado en efectivo: 20_000 - 4_500 = 15_500
+    ServicioMovimientos::registrar(
+        &mut repo_cuentas,
+        &repo_categorias,
+        &mut repo_movimientos,
+        SolicitudMovimiento {
+            cuenta_id: efectivo.id,
+            categoria_id: Some(cat_gastos.id),
+            fecha: fecha(2026, 3, 2),
+            monto: Dinero {
+                monto: 4_500,
+                moneda: usd.clone(),
+            },
+            transaccion: ClasificacionTransaccion::Gasto,
+            tipo: DireccionFlujo::Salida,
+            descripcion: "Supermercado".to_string(),
+            estado: EstadoTransaccion::Completado,
+        },
+    )
+    .unwrap();
+
+    // Gasto pendiente en efectivo: no afecta el saldo (sigue en 15_500)
+    ServicioMovimientos::registrar(
+        &mut repo_cuentas,
+        &repo_categorias,
+        &mut repo_movimientos,
+        SolicitudMovimiento {
+            cuenta_id: efectivo.id,
+            categoria_id: Some(cat_gastos.id),
+            fecha: fecha(2026, 3, 3),
+            monto: Dinero {
+                monto: 3_000,
+                moneda: usd.clone(),
+            },
+            transaccion: ClasificacionTransaccion::Gasto,
+            tipo: DireccionFlujo::Salida,
+            descripcion: "Reserva pendiente".to_string(),
+            estado: EstadoTransaccion::Pendiente,
+        },
+    )
+    .unwrap();
+
+    // Gasto en TarjetaCredito: permite saldo negativo (0 - 35_000 = -35_000)
+    ServicioMovimientos::registrar(
+        &mut repo_cuentas,
+        &repo_categorias,
+        &mut repo_movimientos,
+        SolicitudMovimiento {
+            cuenta_id: visa.id,
+            categoria_id: Some(cat_gastos.id),
+            fecha: fecha(2026, 3, 4),
+            monto: Dinero {
+                monto: 35_000,
+                moneda: usd,
+            },
+            transaccion: ClasificacionTransaccion::Gasto,
+            tipo: DireccionFlujo::Salida,
+            descripcion: "Pasaje aéreo".to_string(),
+            estado: EstadoTransaccion::Completado,
+        },
+    )
+    .unwrap();
+
+    // Transferencia de banco (150_000 -> 125_000) a efectivo (15_500 -> 40_500)
+    ServicioTransferencias::transferir(
+        &mut repo_cuentas,
+        &mut repo_movimientos,
+        SolicitudTransferencia {
+            origen_id: banco.id,
+            destino_id: efectivo.id,
+            fecha: fecha(2026, 3, 5),
+            monto: 25_000,
+            descripcion: "Retiro cajero".to_string(),
+        },
+    )
+    .unwrap();
+
+    // Actualizaciones de moneda y cuenta
+    let eur_act = ServicioMonedas::actualizar(&mut repo_monedas, &eur.codigo, 4).unwrap();
+    assert_eq!(eur_act.decimales, 4);
+
+    let banco_act = ServicioCuentas::actualizar(
+        &mut repo_cuentas,
+        banco.id,
+        "Banco Renombrado".to_string(),
+        TipoCuenta::Inversion,
+    )
+    .unwrap();
+    assert_eq!(banco_act.nombre, "Banco Renombrado");
+    assert_eq!(banco_act.tipo, TipoCuenta::Inversion);
+    assert_eq!(banco_act.saldo, 125_000);
+
+    // Verificar saldos finales
+    assert_eq!(
+        ServicioCuentas::obtener(&repo_cuentas, efectivo.id)
+            .unwrap()
+            .unwrap()
+            .saldo,
+        40_500
+    );
+    assert_eq!(
+        ServicioCuentas::obtener(&repo_cuentas, visa.id)
+            .unwrap()
+            .unwrap()
+            .saldo,
+        -35_000
+    );
+
+    // Verificar historial completo y filtrado por cuenta
+    assert_eq!(ServicioMovimientos::listar(&repo_movimientos).unwrap().len(), 6);
+    assert_eq!(
+        ServicioMovimientos::listar_por_cuenta(&repo_movimientos, banco.id)
+            .unwrap()
+            .len(),
+        2
+    );
+    assert_eq!(
+        ServicioMovimientos::listar_por_cuenta(&repo_movimientos, efectivo.id)
+            .unwrap()
+            .len(),
+        3
+    );
+    assert_eq!(
+        ServicioMovimientos::listar_por_cuenta(&repo_movimientos, visa.id)
+            .unwrap()
+            .len(),
+        1
+    );
+
+    // Moneda y categoría en uso no se pueden eliminar
+    let err_en_uso = ServicioMonedas::eliminar(&mut repo_monedas, &repo_cuentas, "USD");
+    assert_eq!(err_en_uso, Err(ErrorFinanzas::MonedaEnUso("USD".to_string())));
+
+    let err_cat_en_uso =
+        ServicioCategorias::eliminar(&mut repo_categorias, &repo_movimientos, cat_salario.id);
+    assert_eq!(
+        err_cat_en_uso,
+        Err(ErrorFinanzas::CategoriaEnUso(cat_salario.id))
+    );
+
+    let ars_eliminada = ServicioMonedas::eliminar(&mut repo_monedas, &repo_cuentas, "ARS").unwrap();
+    assert_eq!(ars_eliminada.codigo, "ARS");
+    assert_eq!(ServicioMonedas::listar(&repo_monedas).unwrap().len(), 2);
+}
+
+#[test]
+fn persistencia_entre_sesiones() {
+    let archivo = NamedTempFile::new().expect("No se pudo crear archivo temporal");
+    let ruta = archivo.path().to_path_buf();
+
+    let (cuenta_id, cat_id, id_mov1, id_mov2);
+
+    // Sesión 1: crear datos, registrar movimientos y cerrar BD
+    {
+        let db = BaseDatosSqlite::abrir(&ruta).expect("Error al abrir BD en sesión 1");
+        let mut repo_monedas = db.monedas();
+        let mut repo_categorias = db.categorias();
+        let mut repo_cuentas = db.cuentas();
+        let mut repo_movimientos = db.movimientos();
+
+        let cat_salario = ServicioCategorias::crear(
+            &mut repo_categorias,
+            NuevaCategoria {
+                nombre: "Salario".to_string(),
+                tipo: DireccionFlujo::Entrada,
+            },
+        )
+        .unwrap();
+
+        let usd = ServicioMonedas::crear(
+            &mut repo_monedas,
+            Moneda {
+                codigo: "USD".to_string(),
+                decimales: 2,
+            },
+        )
+        .unwrap();
+
+        let cuenta = ServicioCuentas::crear(
+            &mut repo_cuentas,
+            &repo_monedas,
+            NuevaCuenta {
+                nombre: "Ahorros".to_string(),
+                tipo: TipoCuenta::Banco,
+                moneda: usd.clone(),
+                saldo: 10_000,
+            },
+        )
+        .unwrap();
+
+        let m1 = ServicioMovimientos::registrar(
+            &mut repo_cuentas,
+            &repo_categorias,
+            &mut repo_movimientos,
+            SolicitudMovimiento {
+                cuenta_id: cuenta.id,
+                categoria_id: Some(cat_salario.id),
+                fecha: fecha(2026, 3, 10),
+                monto: Dinero {
+                    monto: 5_000,
+                    moneda: usd.clone(),
+                },
+                transaccion: ClasificacionTransaccion::Ingreso,
+                tipo: DireccionFlujo::Entrada,
+                descripcion: "Depósito 1".to_string(),
+                estado: EstadoTransaccion::Completado,
+            },
+        )
+        .unwrap();
+
+        let m2 = ServicioMovimientos::registrar(
+            &mut repo_cuentas,
+            &repo_categorias,
+            &mut repo_movimientos,
+            SolicitudMovimiento {
+                cuenta_id: cuenta.id,
+                categoria_id: None,
+                fecha: fecha(2026, 3, 11),
+                monto: Dinero {
+                    monto: 2_000,
+                    moneda: usd,
+                },
+                transaccion: ClasificacionTransaccion::Gasto,
+                tipo: DireccionFlujo::Salida,
+                descripcion: "Compra 1".to_string(),
+                estado: EstadoTransaccion::Completado,
+            },
+        )
+        .unwrap();
+
+        cuenta_id = cuenta.id;
+        cat_id = cat_salario.id;
+        id_mov1 = m1.id;
+        id_mov2 = m2.id;
+    }
+
+    // Sesión 2: reabrir mismo archivo, verificar persistencia y autoincremento sin colisión
+    {
+        let db = BaseDatosSqlite::abrir(&ruta).expect("Error al reabrir BD en sesión 2");
+        let repo_monedas = db.monedas();
+        let repo_categorias = db.categorias();
+        let mut repo_cuentas = db.cuentas();
+        let mut repo_movimientos = db.movimientos();
+
+        let usd = ServicioMonedas::obtener(&repo_monedas, "USD")
+            .unwrap()
+            .expect("USD debe persistir entre sesiones");
+        assert_eq!(usd.decimales, 2);
+
+        let cuenta = ServicioCuentas::obtener(&repo_cuentas, cuenta_id)
+            .unwrap()
+            .expect("La cuenta debe persistir entre sesiones");
+        assert_eq!(cuenta.saldo, 13_000);
+
+        let historial_previo = ServicioMovimientos::listar(&repo_movimientos).unwrap();
+        assert_eq!(historial_previo.len(), 2);
+
+        let m3 = ServicioMovimientos::registrar(
+            &mut repo_cuentas,
+            &repo_categorias,
+            &mut repo_movimientos,
+            SolicitudMovimiento {
+                cuenta_id,
+                categoria_id: Some(cat_id),
+                fecha: fecha(2026, 3, 12),
+                monto: Dinero {
+                    monto: 1_000,
+                    moneda: usd,
+                },
+                transaccion: ClasificacionTransaccion::Ingreso,
+                tipo: DireccionFlujo::Entrada,
+                descripcion: "Depósito en nueva sesión".to_string(),
+                estado: EstadoTransaccion::Completado,
+            },
+        )
+        .unwrap();
+
+        assert_ne!(m3.id, id_mov1, "El nuevo ID no debe colisionar con mov1");
+        assert_ne!(m3.id, id_mov2, "El nuevo ID no debe colisionar con mov2");
+        assert!(m3.id > id_mov2);
+        assert_eq!(ServicioMovimientos::listar(&repo_movimientos).unwrap().len(), 3);
+        assert_eq!(
+            ServicioCuentas::obtener(&repo_cuentas, cuenta_id)
+                .unwrap()
+                .unwrap()
+                .saldo,
+            14_000
+        );
+    }
+}
+
+#[test]
+fn flujos_de_error_sin_corrupcion_de_estado() {
+    let archivo = NamedTempFile::new().expect("No se pudo crear archivo temporal");
+    let db = BaseDatosSqlite::abrir(archivo.path()).expect("Error al abrir BD en disco");
+
+    let mut repo_monedas = db.monedas();
+    let repo_categorias = db.categorias();
+    let mut repo_cuentas = db.cuentas();
+    let mut repo_movimientos = db.movimientos();
+
+    let usd = ServicioMonedas::crear(
+        &mut repo_monedas,
+        Moneda {
+            codigo: "USD".to_string(),
+            decimales: 2,
+        },
+    )
+    .unwrap();
+    let eur = ServicioMonedas::crear(
+        &mut repo_monedas,
+        Moneda {
+            codigo: "EUR".to_string(),
+            decimales: 2,
+        },
+    )
+    .unwrap();
+
+    let cta_usd = ServicioCuentas::crear(
+        &mut repo_cuentas,
+        &repo_monedas,
+        NuevaCuenta {
+            nombre: "Cuenta USD".to_string(),
+            tipo: TipoCuenta::Banco,
+            moneda: usd.clone(),
+            saldo: 5_000,
+        },
+    )
+    .unwrap();
+
+    let cta_limite = ServicioCuentas::crear(
+        &mut repo_cuentas,
+        &repo_monedas,
+        NuevaCuenta {
+            nombre: "Cuenta al Límite".to_string(),
+            tipo: TipoCuenta::Banco,
+            moneda: usd.clone(),
+            saldo: i64::MAX - 50,
+        },
+    )
+    .unwrap();
+
+    // 1. Moneda incompatible
+    let err_moneda = ServicioMovimientos::registrar(
+        &mut repo_cuentas,
+        &repo_categorias,
+        &mut repo_movimientos,
+        SolicitudMovimiento {
+            cuenta_id: cta_usd.id,
+            categoria_id: None,
+            fecha: fecha(2026, 3, 15),
+            monto: Dinero {
+                monto: 1_000,
+                moneda: eur,
+            },
+            transaccion: ClasificacionTransaccion::Ingreso,
+            tipo: DireccionFlujo::Entrada,
+            descripcion: "Moneda incorrecta".to_string(),
+            estado: EstadoTransaccion::Completado,
+        },
+    );
+    assert_eq!(
+        err_moneda,
+        Err(ErrorFinanzas::MonedaIncompatible {
+            esperada: "USD".to_string(),
+            recibida: "EUR".to_string(),
+        })
+    );
+
+    // 2. Saldo insuficiente
+    let err_saldo = ServicioMovimientos::registrar(
+        &mut repo_cuentas,
+        &repo_categorias,
+        &mut repo_movimientos,
+        SolicitudMovimiento {
+            cuenta_id: cta_usd.id,
+            categoria_id: None,
+            fecha: fecha(2026, 3, 15),
+            monto: Dinero {
+                monto: 9_000,
+                moneda: usd.clone(),
+            },
+            transaccion: ClasificacionTransaccion::Gasto,
+            tipo: DireccionFlujo::Salida,
+            descripcion: "Excede saldo".to_string(),
+            estado: EstadoTransaccion::Completado,
+        },
+    );
+    assert_eq!(
+        err_saldo,
+        Err(ErrorFinanzas::SaldoInsuficiente {
+            cuenta_id: cta_usd.id,
+            saldo_actual: 5_000,
+            monto_requerido: 9_000,
+        })
+    );
+
+    // 3. Cuenta inexistente
+    let inexistente = CuentaId(999);
+    let err_cuenta = ServicioMovimientos::registrar(
+        &mut repo_cuentas,
+        &repo_categorias,
+        &mut repo_movimientos,
+        SolicitudMovimiento {
+            cuenta_id: inexistente,
+            categoria_id: None,
+            fecha: fecha(2026, 3, 15),
+            monto: Dinero {
+                monto: 500,
+                moneda: usd.clone(),
+            },
+            transaccion: ClasificacionTransaccion::Ingreso,
+            tipo: DireccionFlujo::Entrada,
+            descripcion: "Cuenta inexistente".to_string(),
+            estado: EstadoTransaccion::Completado,
+        },
+    );
+    assert_eq!(err_cuenta, Err(ErrorFinanzas::CuentaNoEncontrada(inexistente)));
+
+    // 4. Desbordamiento i64
+    let err_overflow = ServicioMovimientos::registrar(
+        &mut repo_cuentas,
+        &repo_categorias,
+        &mut repo_movimientos,
+        SolicitudMovimiento {
+            cuenta_id: cta_limite.id,
+            categoria_id: None,
+            fecha: fecha(2026, 3, 15),
+            monto: Dinero {
+                monto: 100,
+                moneda: usd,
+            },
+            transaccion: ClasificacionTransaccion::Ingreso,
+            tipo: DireccionFlujo::Entrada,
+            descripcion: "Overflow".to_string(),
+            estado: EstadoTransaccion::Completado,
+        },
+    );
+    assert_eq!(err_overflow, Err(ErrorFinanzas::DesbordamientoMonto));
+
+    // Verificar que ningún estado quedó corrupto
+    assert_eq!(
+        ServicioCuentas::obtener(&repo_cuentas, cta_usd.id)
+            .unwrap()
+            .unwrap()
+            .saldo,
+        5_000
+    );
+    assert_eq!(
+        ServicioCuentas::obtener(&repo_cuentas, cta_limite.id)
+            .unwrap()
+            .unwrap()
+            .saldo,
+        i64::MAX - 50
+    );
+    assert!(ServicioMovimientos::listar(&repo_movimientos)
+        .unwrap()
+        .is_empty());
+}
+
+#[test]
+fn atomicidad_transferencia_commit_exitoso() {
+    let archivo = NamedTempFile::new().expect("No se pudo crear archivo temporal");
+    let db = BaseDatosSqlite::abrir(archivo.path()).expect("Error al abrir BD en disco");
+
+    let mut repo_monedas = db.monedas();
+    let mut repo_cuentas = db.cuentas();
+    let mut repo_movimientos = db.movimientos();
+
+    let usd = ServicioMonedas::crear(
+        &mut repo_monedas,
+        Moneda {
+            codigo: "USD".to_string(),
+            decimales: 2,
+        },
+    )
+    .unwrap();
+
+    let origen = ServicioCuentas::crear(
+        &mut repo_cuentas,
+        &repo_monedas,
+        NuevaCuenta {
+            nombre: "Origen".to_string(),
+            tipo: TipoCuenta::Banco,
+            moneda: usd.clone(),
+            saldo: 50_000,
+        },
+    )
+    .unwrap();
+    let destino = ServicioCuentas::crear(
+        &mut repo_cuentas,
+        &repo_monedas,
+        NuevaCuenta {
+            nombre: "Destino".to_string(),
+            tipo: TipoCuenta::Efectivo,
+            moneda: usd,
+            saldo: 10_000,
+        },
+    )
+    .unwrap();
+
+    let (mov_salida, mov_entrada) = db
+        .ejecutar_en_transaccion(|| {
+            ServicioTransferencias::transferir(
+                &mut repo_cuentas,
+                &mut repo_movimientos,
+                SolicitudTransferencia {
+                    origen_id: origen.id,
+                    destino_id: destino.id,
+                    fecha: fecha(2026, 3, 20),
+                    monto: 15_000,
+                    descripcion: "Traspaso atómico".to_string(),
+                },
+            )
+        })
+        .expect("La transferencia dentro de transacción debe confirmarse");
+
+    assert_eq!(mov_salida.cuenta_id, origen.id);
+    assert_eq!(mov_entrada.cuenta_id, destino.id);
+    assert_eq!(
+        ServicioCuentas::obtener(&repo_cuentas, origen.id)
+            .unwrap()
+            .unwrap()
+            .saldo,
+        35_000
+    );
+    assert_eq!(
+        ServicioCuentas::obtener(&repo_cuentas, destino.id)
+            .unwrap()
+            .unwrap()
+            .saldo,
+        25_000
+    );
+    assert_eq!(ServicioMovimientos::listar(&repo_movimientos).unwrap().len(), 2);
+}
+
+#[test]
+fn atomicidad_transferencia_rollback_ante_error_intermedio() {
+    let archivo = NamedTempFile::new().expect("No se pudo crear archivo temporal");
+    let db = BaseDatosSqlite::abrir(archivo.path()).expect("Error al abrir BD en disco");
+
+    let mut repo_monedas = db.monedas();
+    let mut repo_cuentas = db.cuentas();
+    let mut repo_movimientos = db.movimientos();
+
+    let usd = ServicioMonedas::crear(
+        &mut repo_monedas,
+        Moneda {
+            codigo: "USD".to_string(),
+            decimales: 2,
+        },
+    )
+    .unwrap();
+
+    let origen = ServicioCuentas::crear(
+        &mut repo_cuentas,
+        &repo_monedas,
+        NuevaCuenta {
+            nombre: "Origen".to_string(),
+            tipo: TipoCuenta::Banco,
+            moneda: usd.clone(),
+            saldo: 10_000,
+        },
+    )
+    .unwrap();
+    let destino_lleno = ServicioCuentas::crear(
+        &mut repo_cuentas,
+        &repo_monedas,
+        NuevaCuenta {
+            nombre: "Destino al Límite".to_string(),
+            tipo: TipoCuenta::Banco,
+            moneda: usd,
+            saldo: i64::MAX - 50,
+        },
+    )
+    .unwrap();
+
+    let resultado = db.ejecutar_en_transaccion(|| {
+        ServicioTransferencias::transferir(
+            &mut repo_cuentas,
+            &mut repo_movimientos,
+            SolicitudTransferencia {
+                origen_id: origen.id,
+                destino_id: destino_lleno.id,
+                fecha: fecha(2026, 3, 20),
+                monto: 100,
+                descripcion: "Debe hacer rollback completo".to_string(),
+            },
+        )
+    });
+
+    assert_eq!(resultado, Err(ErrorFinanzas::DesbordamientoMonto));
+
+    assert_eq!(
+        ServicioCuentas::obtener(&repo_cuentas, origen.id)
+            .unwrap()
+            .unwrap()
+            .saldo,
+        10_000,
+        "El saldo de origen debe quedar intacto tras el rollback"
+    );
+    assert_eq!(
+        ServicioCuentas::obtener(&repo_cuentas, destino_lleno.id)
+            .unwrap()
+            .unwrap()
+            .saldo,
+        i64::MAX - 50,
+        "El saldo de destino debe quedar intacto tras el rollback"
+    );
+    assert!(
+        ServicioMovimientos::listar(&repo_movimientos)
+            .unwrap()
+            .is_empty(),
+        "No debe persistir ningún movimiento parcial tras el rollback"
+    );
+}
