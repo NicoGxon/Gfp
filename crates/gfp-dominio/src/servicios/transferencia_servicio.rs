@@ -48,11 +48,12 @@ impl ServicioTransferencias {
             });
         }
 
-        let mov_salida = ServicioMovimientos::registrar(
+        let mov_salida = ServicioMovimientos::registrar_interno(
             repo_cuentas,
             repo_movimientos,
             SolicitudMovimiento {
                 cuenta_id: solicitud.origen_id.clone(),
+                categoria_id: None,
                 fecha: solicitud.fecha,
                 monto: Dinero {
                     monto: solicitud.monto,
@@ -68,11 +69,12 @@ impl ServicioTransferencias {
             },
         )?;
 
-        let mov_entrada = ServicioMovimientos::registrar(
+        let mov_entrada = ServicioMovimientos::registrar_interno(
             repo_cuentas,
             repo_movimientos,
             SolicitudMovimiento {
                 cuenta_id: solicitud.destino_id,
+                categoria_id: None,
                 fecha: solicitud.fecha,
                 monto: Dinero {
                     monto: solicitud.monto,

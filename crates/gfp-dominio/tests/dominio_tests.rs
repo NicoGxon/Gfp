@@ -1,11 +1,14 @@
 use std::collections::HashMap;
 
 use gfp_dominio::entidades::{
-    ClasificacionTransaccion, Cuenta, Dinero, DireccionFlujo, EstadoTransaccion, Moneda,
+    Categoria, ClasificacionTransaccion, Cuenta, Dinero, DireccionFlujo, EstadoTransaccion, Moneda,
     Movimiento, NaiveDate, TipoCuenta,
 };
 use gfp_dominio::errores::ErrorFinanzas;
-use gfp_dominio::repositorios::{RepositorioCuentas, RepositorioMonedas, RepositorioMovimientos};
+use gfp_dominio::repositorios::{
+    RepositorioCategorias, RepositorioCuentas, RepositorioMonedas, RepositorioMovimientos,
+};
+use gfp_dominio::servicios::categoria_servicio::ServicioCategorias;
 use gfp_dominio::servicios::cuenta_servicio::ServicioCuentas;
 use gfp_dominio::servicios::moneda_servicio::ServicioMonedas;
 use gfp_dominio::servicios::movimiento_servicio::{ServicioMovimientos, SolicitudMovimiento};
@@ -52,6 +55,46 @@ impl RepositorioMonedas for FakeRepoMonedas {
 
     fn existe(&self, codigo: &str) -> Result<bool, ErrorFinanzas> {
         Ok(self.monedas.contains_key(codigo))
+    }
+}
+
+#[derive(Default)]
+struct FakeRepoCategorias {
+    categorias: HashMap<String, Categoria>,
+}
+
+impl RepositorioCategorias for FakeRepoCategorias {
+    fn guardar(&mut self, categoria: Categoria) -> Result<Categoria, ErrorFinanzas> {
+        self.categorias
+            .insert(categoria.id.clone(), categoria.clone());
+        Ok(categoria)
+    }
+
+    fn obtener(&self, id: &str) -> Result<Option<Categoria>, ErrorFinanzas> {
+        Ok(self.categorias.get(id).cloned())
+    }
+
+    fn listar(&self) -> Result<Vec<Categoria>, ErrorFinanzas> {
+        Ok(self.categorias.values().cloned().collect())
+    }
+
+    fn actualizar(&mut self, categoria: Categoria) -> Result<Categoria, ErrorFinanzas> {
+        if !self.categorias.contains_key(&categoria.id) {
+            return Err(ErrorFinanzas::CategoriaNoEncontrada(categoria.id));
+        }
+        self.categorias
+            .insert(categoria.id.clone(), categoria.clone());
+        Ok(categoria)
+    }
+
+    fn eliminar(&mut self, id: &str) -> Result<Categoria, ErrorFinanzas> {
+        self.categorias
+            .remove(id)
+            .ok_or_else(|| ErrorFinanzas::CategoriaNoEncontrada(id.to_string()))
+    }
+
+    fn existe(&self, id: &str) -> Result<bool, ErrorFinanzas> {
+        Ok(self.categorias.contains_key(id))
     }
 }
 
@@ -129,10 +172,18 @@ impl RepositorioMovimientos for FakeRepoMovimientos {
             .cloned()
             .collect())
     }
+
+    fn existe_con_categoria(&self, categoria_id: &str) -> Result<bool, ErrorFinanzas> {
+        Ok(self
+            .movimientos
+            .iter()
+            .any(|m| m.categoria_id.as_deref() == Some(categoria_id)))
+    }
 }
 
 struct ContextoPrueba {
     monedas: FakeRepoMonedas,
+    categorias: FakeRepoCategorias,
     cuentas: FakeRepoCuentas,
     movimientos: FakeRepoMovimientos,
 }
@@ -141,6 +192,7 @@ impl ContextoPrueba {
     fn vacio() -> Self {
         Self {
             monedas: FakeRepoMonedas::default(),
+            categorias: FakeRepoCategorias::default(),
             cuentas: FakeRepoCuentas::default(),
             movimientos: FakeRepoMovimientos::default(),
         }
@@ -395,9 +447,11 @@ fn registrar_movimiento_entrada_y_salida_actualiza_saldo() {
     // Ingreso de 500.00 USD
     let mov_ingreso = ServicioMovimientos::registrar(
         &mut ctx.cuentas,
+        &ctx.categorias,
         &mut ctx.movimientos,
         SolicitudMovimiento {
             cuenta_id: "cta-banco".to_string(),
+            categoria_id: None,
             fecha: fecha(2026, 12, 10),
             monto: Dinero {
                 monto: 50_000,
@@ -424,9 +478,11 @@ fn registrar_movimiento_entrada_y_salida_actualiza_saldo() {
     // Gasto de 35.00 USD
     let mov_gasto = ServicioMovimientos::registrar(
         &mut ctx.cuentas,
+        &ctx.categorias,
         &mut ctx.movimientos,
         SolicitudMovimiento {
             cuenta_id: "cta-banco".to_string(),
+            categoria_id: None,
             fecha: fecha(2026, 12, 10),
             monto: Dinero {
                 monto: 3_500,
@@ -462,9 +518,11 @@ fn registrar_movimiento_pendiente_no_modifica_saldo() {
 
     let mov = ServicioMovimientos::registrar(
         &mut ctx.cuentas,
+        &ctx.categorias,
         &mut ctx.movimientos,
         SolicitudMovimiento {
             cuenta_id: "cta-banco".to_string(),
+            categoria_id: None,
             fecha: fecha(2026, 12, 11),
             monto: Dinero {
                 monto: 10_000,
@@ -498,9 +556,11 @@ fn registrar_movimiento_con_moneda_incompatible_falla() {
 
     let res = ServicioMovimientos::registrar(
         &mut ctx.cuentas,
+        &ctx.categorias,
         &mut ctx.movimientos,
         SolicitudMovimiento {
             cuenta_id: "cta-banco".to_string(),
+            categoria_id: None,
             fecha: fecha(2026, 12, 10),
             monto: Dinero {
                 monto: 50_000,
@@ -528,9 +588,11 @@ fn registrar_movimiento_salida_con_saldo_insuficiente_falla() {
 
     let res = ServicioMovimientos::registrar(
         &mut ctx.cuentas,
+        &ctx.categorias,
         &mut ctx.movimientos,
         SolicitudMovimiento {
             cuenta_id: "cta-efectivo".to_string(),
+            categoria_id: None,
             fecha: fecha(2026, 12, 10),
             monto: Dinero {
                 monto: 99_999,
@@ -578,9 +640,11 @@ fn tarjeta_credito_permite_saldo_negativo() {
 
     ServicioMovimientos::registrar(
         &mut ctx.cuentas,
+        &ctx.categorias,
         &mut ctx.movimientos,
         SolicitudMovimiento {
             cuenta_id: "cta-tc".to_string(),
+            categoria_id: None,
             fecha: fecha(2026, 12, 10),
             monto: Dinero {
                 monto: 15_000,
@@ -609,9 +673,11 @@ fn registrar_movimiento_con_monto_invalido_falla() {
 
     let res = ServicioMovimientos::registrar(
         &mut ctx.cuentas,
+        &ctx.categorias,
         &mut ctx.movimientos,
         SolicitudMovimiento {
             cuenta_id: "cta-banco".to_string(),
+            categoria_id: None,
             fecha: fecha(2026, 12, 10),
             monto: Dinero {
                 monto: 0,
@@ -645,9 +711,11 @@ fn registrar_movimiento_con_desbordamiento_falla() {
 
     let res = ServicioMovimientos::registrar(
         &mut ctx.cuentas,
+        &ctx.categorias,
         &mut ctx.movimientos,
         SolicitudMovimiento {
             cuenta_id: "cta-max".to_string(),
+            categoria_id: None,
             fecha: fecha(2026, 12, 10),
             monto: Dinero {
                 monto: 1,
@@ -856,5 +924,179 @@ fn transferencia_con_cuenta_inexistente_falla() {
         Err(ErrorFinanzas::CuentaNoEncontrada(
             "cta-fantasma".to_string()
         ))
+    );
+}
+
+// ============================================================
+// CRUD Y VALIDACIONES DE CATEGORÍAS
+// ============================================================
+
+#[test]
+fn crud_categoria_completo() {
+    let mut ctx = ContextoPrueba::vacio();
+
+    let salario = Categoria {
+        id: "cat-salario".to_string(),
+        nombre: "Salario".to_string(),
+        tipo: DireccionFlujo::Entrada,
+    };
+    let creada = ServicioCategorias::crear(&mut ctx.categorias, salario.clone()).unwrap();
+    assert_eq!(creada, salario);
+
+    let renta = Categoria {
+        id: "cat-renta".to_string(),
+        nombre: "Renta".to_string(),
+        tipo: DireccionFlujo::Salida,
+    };
+    ServicioCategorias::crear(&mut ctx.categorias, renta).unwrap();
+
+    assert_eq!(
+        ServicioCategorias::obtener(&ctx.categorias, "cat-salario").unwrap(),
+        Some(salario)
+    );
+    assert_eq!(ServicioCategorias::listar(&ctx.categorias).unwrap().len(), 2);
+
+    let actualizada = ServicioCategorias::actualizar(
+        &mut ctx.categorias,
+        "cat-renta",
+        "Vivienda y Renta".to_string(),
+        DireccionFlujo::Salida,
+    )
+    .unwrap();
+    assert_eq!(actualizada.nombre, "Vivienda y Renta");
+
+    let eliminada =
+        ServicioCategorias::eliminar(&mut ctx.categorias, &ctx.movimientos, "cat-renta").unwrap();
+    assert_eq!(eliminada.id, "cat-renta");
+    assert!(ServicioCategorias::obtener(&ctx.categorias, "cat-renta")
+        .unwrap()
+        .is_none());
+}
+
+#[test]
+fn crear_categoria_duplicada_falla() {
+    let mut ctx = ContextoPrueba::vacio();
+    let cat = Categoria {
+        id: "cat-servicios".to_string(),
+        nombre: "Servicios".to_string(),
+        tipo: DireccionFlujo::Salida,
+    };
+    ServicioCategorias::crear(&mut ctx.categorias, cat.clone()).unwrap();
+
+    let res = ServicioCategorias::crear(&mut ctx.categorias, cat);
+    assert_eq!(
+        res,
+        Err(ErrorFinanzas::CategoriaYaExiste(
+            "cat-servicios".to_string()
+        ))
+    );
+}
+
+#[test]
+fn registrar_movimiento_con_categoria_valida_y_proteger_eliminacion() {
+    let mut ctx = ContextoPrueba::con_cuentas_usd();
+    ServicioCategorias::crear(
+        &mut ctx.categorias,
+        Categoria {
+            id: "cat-salario".to_string(),
+            nombre: "Salario".to_string(),
+            tipo: DireccionFlujo::Entrada,
+        },
+    )
+    .unwrap();
+
+    let mov = ServicioMovimientos::registrar(
+        &mut ctx.cuentas,
+        &ctx.categorias,
+        &mut ctx.movimientos,
+        SolicitudMovimiento {
+            cuenta_id: "cta-banco".to_string(),
+            categoria_id: Some("cat-salario".to_string()),
+            fecha: fecha(2026, 12, 10),
+            monto: Dinero {
+                monto: 200_000,
+                moneda: moneda_usd(),
+            },
+            transaccion: ClasificacionTransaccion::Ingreso,
+            tipo: DireccionFlujo::Entrada,
+            descripcion: "Quincena".to_string(),
+            estado: EstadoTransaccion::Completado,
+        },
+    )
+    .unwrap();
+
+    assert_eq!(mov.categoria_id, Some("cat-salario".to_string()));
+
+    let res_eliminar =
+        ServicioCategorias::eliminar(&mut ctx.categorias, &ctx.movimientos, "cat-salario");
+    assert_eq!(
+        res_eliminar,
+        Err(ErrorFinanzas::CategoriaEnUso("cat-salario".to_string()))
+    );
+}
+
+#[test]
+fn registrar_movimiento_con_categoria_inexistente_o_incompatible_falla() {
+    let mut ctx = ContextoPrueba::con_cuentas_usd();
+    ServicioCategorias::crear(
+        &mut ctx.categorias,
+        Categoria {
+            id: "cat-salario".to_string(),
+            nombre: "Salario".to_string(),
+            tipo: DireccionFlujo::Entrada,
+        },
+    )
+    .unwrap();
+
+    let res_inexistente = ServicioMovimientos::registrar(
+        &mut ctx.cuentas,
+        &ctx.categorias,
+        &mut ctx.movimientos,
+        SolicitudMovimiento {
+            cuenta_id: "cta-banco".to_string(),
+            categoria_id: Some("cat-no-existe".to_string()),
+            fecha: fecha(2026, 12, 10),
+            monto: Dinero {
+                monto: 5_000,
+                moneda: moneda_usd(),
+            },
+            transaccion: ClasificacionTransaccion::Gasto,
+            tipo: DireccionFlujo::Salida,
+            descripcion: "Sin categoría válida".to_string(),
+            estado: EstadoTransaccion::Completado,
+        },
+    );
+    assert_eq!(
+        res_inexistente,
+        Err(ErrorFinanzas::CategoriaNoEncontrada(
+            "cat-no-existe".to_string()
+        ))
+    );
+
+    let res_incompatible = ServicioMovimientos::registrar(
+        &mut ctx.cuentas,
+        &ctx.categorias,
+        &mut ctx.movimientos,
+        SolicitudMovimiento {
+            cuenta_id: "cta-banco".to_string(),
+            categoria_id: Some("cat-salario".to_string()),
+            fecha: fecha(2026, 12, 10),
+            monto: Dinero {
+                monto: 5_000,
+                moneda: moneda_usd(),
+            },
+            transaccion: ClasificacionTransaccion::Gasto,
+            tipo: DireccionFlujo::Salida,
+            descripcion: "Gasto con categoría de ingreso".to_string(),
+            estado: EstadoTransaccion::Completado,
+        },
+    );
+    assert_eq!(
+        res_incompatible,
+        Err(ErrorFinanzas::CategoriaIncompatible {
+            categoria_id: "cat-salario".to_string(),
+            esperado: DireccionFlujo::Entrada,
+            recibido: DireccionFlujo::Salida,
+        })
     );
 }

@@ -2,11 +2,12 @@ use crate::entidades::{
     ClasificacionTransaccion, Dinero, DireccionFlujo, EstadoTransaccion, Movimiento, NaiveDate,
 };
 use crate::errores::ErrorFinanzas;
-use crate::repositorios::{RepositorioCuentas, RepositorioMovimientos};
+use crate::repositorios::{RepositorioCategorias, RepositorioCuentas, RepositorioMovimientos};
 
 #[derive(Debug, Clone)]
 pub struct SolicitudMovimiento {
     pub cuenta_id: String,
+    pub categoria_id: Option<String>,
     pub fecha: NaiveDate,
     pub monto: Dinero,
     pub transaccion: ClasificacionTransaccion,
@@ -18,7 +19,34 @@ pub struct SolicitudMovimiento {
 pub struct ServicioMovimientos;
 
 impl ServicioMovimientos {
-    pub fn registrar<C: RepositorioCuentas, M: RepositorioMovimientos>(
+    pub fn registrar<C, Cat, M>(
+        repo_cuentas: &mut C,
+        repo_categorias: &Cat,
+        repo_movimientos: &mut M,
+        solicitud: SolicitudMovimiento,
+    ) -> Result<Movimiento, ErrorFinanzas>
+    where
+        C: RepositorioCuentas,
+        Cat: RepositorioCategorias,
+        M: RepositorioMovimientos,
+    {
+        if let Some(ref cat_id) = solicitud.categoria_id {
+            let categoria = repo_categorias
+                .obtener(cat_id)?
+                .ok_or_else(|| ErrorFinanzas::CategoriaNoEncontrada(cat_id.clone()))?;
+            if categoria.tipo != solicitud.tipo {
+                return Err(ErrorFinanzas::CategoriaIncompatible {
+                    categoria_id: cat_id.clone(),
+                    esperado: categoria.tipo,
+                    recibido: solicitud.tipo,
+                });
+            }
+        }
+
+        Self::registrar_interno(repo_cuentas, repo_movimientos, solicitud)
+    }
+
+    pub(crate) fn registrar_interno<C: RepositorioCuentas, M: RepositorioMovimientos>(
         repo_cuentas: &mut C,
         repo_movimientos: &mut M,
         solicitud: SolicitudMovimiento,
@@ -43,6 +71,7 @@ impl ServicioMovimientos {
             fecha: solicitud.fecha,
             monto: solicitud.monto,
             cuenta_id: solicitud.cuenta_id,
+            categoria_id: solicitud.categoria_id,
             transaccion: solicitud.transaccion,
             tipo: solicitud.tipo,
             descripcion: solicitud.descripcion,

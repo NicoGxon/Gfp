@@ -1,11 +1,21 @@
 use std::error::Error;
 use std::fmt;
 
+use crate::entidades::DireccionFlujo;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ErrorFinanzas {
     MonedaYaExiste(String),
     MonedaNoEncontrada(String),
     MonedaEnUso(String),
+    CategoriaYaExiste(String),
+    CategoriaNoEncontrada(String),
+    CategoriaEnUso(String),
+    CategoriaIncompatible {
+        categoria_id: String,
+        esperado: DireccionFlujo,
+        recibido: DireccionFlujo,
+    },
     CuentaYaExiste(String),
     CuentaNoEncontrada(String),
     MonedaIncompatible {
@@ -35,6 +45,24 @@ impl fmt::Display for ErrorFinanzas {
                     codigo
                 )
             }
+            Self::CategoriaYaExiste(id) => write!(f, "La categoría '{}' ya existe", id),
+            Self::CategoriaNoEncontrada(id) => write!(f, "Categoría '{}' no encontrada", id),
+            Self::CategoriaEnUso(id) => {
+                write!(
+                    f,
+                    "No se puede eliminar la categoría '{}' porque está en uso",
+                    id
+                )
+            }
+            Self::CategoriaIncompatible {
+                categoria_id,
+                esperado,
+                recibido,
+            } => write!(
+                f,
+                "La categoría '{}' es de tipo {:?} pero el movimiento es {:?}",
+                categoria_id, esperado, recibido
+            ),
             Self::CuentaYaExiste(id) => write!(f, "La cuenta '{}' ya existe", id),
             Self::CuentaNoEncontrada(id) => write!(f, "Cuenta '{}' no encontrada", id),
             Self::MonedaIncompatible { esperada, recibida } => write!(

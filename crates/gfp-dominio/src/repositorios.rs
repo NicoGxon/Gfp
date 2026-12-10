@@ -1,4 +1,4 @@
-use crate::entidades::{Cuenta, Moneda, Movimiento};
+use crate::entidades::{Categoria, Cuenta, Moneda, Movimiento};
 use crate::errores::ErrorFinanzas;
 
 pub trait RepositorioMonedas {
@@ -8,6 +8,15 @@ pub trait RepositorioMonedas {
     fn actualizar(&mut self, moneda: Moneda) -> Result<Moneda, ErrorFinanzas>;
     fn eliminar(&mut self, codigo: &str) -> Result<Moneda, ErrorFinanzas>;
     fn existe(&self, codigo: &str) -> Result<bool, ErrorFinanzas>;
+}
+
+pub trait RepositorioCategorias {
+    fn guardar(&mut self, categoria: Categoria) -> Result<Categoria, ErrorFinanzas>;
+    fn obtener(&self, id: &str) -> Result<Option<Categoria>, ErrorFinanzas>;
+    fn listar(&self) -> Result<Vec<Categoria>, ErrorFinanzas>;
+    fn actualizar(&mut self, categoria: Categoria) -> Result<Categoria, ErrorFinanzas>;
+    fn eliminar(&mut self, id: &str) -> Result<Categoria, ErrorFinanzas>;
+    fn existe(&self, id: &str) -> Result<bool, ErrorFinanzas>;
 }
 
 pub trait RepositorioCuentas {
@@ -25,4 +34,5 @@ pub trait RepositorioMovimientos {
     fn guardar(&mut self, movimiento: Movimiento) -> Result<Movimiento, ErrorFinanzas>;
     fn listar(&self) -> Result<Vec<Movimiento>, ErrorFinanzas>;
     fn listar_por_cuenta(&self, cuenta_id: &str) -> Result<Vec<Movimiento>, ErrorFinanzas>;
+    fn existe_con_categoria(&self, categoria_id: &str) -> Result<bool, ErrorFinanzas>;
 }

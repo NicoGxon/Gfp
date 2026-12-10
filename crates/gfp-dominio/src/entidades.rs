@@ -8,10 +8,18 @@ pub struct Movimiento {
     pub fecha: NaiveDate,
     pub monto: Dinero,
     pub cuenta_id: String,
+    pub categoria_id: Option<String>,
     pub transaccion: ClasificacionTransaccion,
     pub tipo: DireccionFlujo,
     pub descripcion: String,
     pub estado: EstadoTransaccion,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Categoria {
+    pub id: String,
+    pub nombre: String,
+    pub tipo: DireccionFlujo,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
