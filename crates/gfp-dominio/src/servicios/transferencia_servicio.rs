@@ -48,6 +48,18 @@ impl ServicioTransferencias {
             });
         }
 
+        let descripcion_limpia = solicitud.descripcion.trim();
+        let desc_salida = if descripcion_limpia.is_empty() {
+            format!("Transferencia hacia {}", destino.nombre)
+        } else {
+            format!("Transferencia hacia {}: {}", destino.nombre, descripcion_limpia)
+        };
+        let desc_entrada = if descripcion_limpia.is_empty() {
+            format!("Transferencia desde {}", origen.nombre)
+        } else {
+            format!("Transferencia desde {}: {}", origen.nombre, descripcion_limpia)
+        };
+
         let mov_salida = ServicioMovimientos::registrar_interno(
             repo_cuentas,
             repo_movimientos,
@@ -61,10 +73,7 @@ impl ServicioTransferencias {
                 },
                 transaccion: ClasificacionTransaccion::Transferencia,
                 tipo: DireccionFlujo::Salida,
-                descripcion: format!(
-                    "Transferencia hacia {}: {}",
-                    solicitud.destino_id, solicitud.descripcion
-                ),
+                descripcion: desc_salida,
                 estado: EstadoTransaccion::Completado,
             },
         )?;
@@ -82,10 +91,7 @@ impl ServicioTransferencias {
                 },
                 transaccion: ClasificacionTransaccion::Transferencia,
                 tipo: DireccionFlujo::Entrada,
-                descripcion: format!(
-                    "Transferencia desde {}: {}",
-                    solicitud.origen_id, solicitud.descripcion
-                ),
+                descripcion: desc_entrada,
                 estado: EstadoTransaccion::Completado,
             },
         )?;

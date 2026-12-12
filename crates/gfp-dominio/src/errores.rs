@@ -1,7 +1,7 @@
 use std::error::Error;
 use std::fmt;
 
-use crate::entidades::{CategoriaId, CuentaId, DireccionFlujo};
+use crate::entidades::{CategoriaId, CuentaId, DireccionFlujo, MovimientoId};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ErrorFinanzas {
@@ -16,6 +16,7 @@ pub enum ErrorFinanzas {
         recibido: DireccionFlujo,
     },
     CuentaNoEncontrada(CuentaId),
+    MovimientoNoEncontrado(MovimientoId),
     MonedaIncompatible {
         esperada: String,
         recibida: String,
@@ -61,6 +62,7 @@ impl fmt::Display for ErrorFinanzas {
                 categoria_id, esperado, recibido
             ),
             Self::CuentaNoEncontrada(id) => write!(f, "Cuenta {} no encontrada", id),
+            Self::MovimientoNoEncontrado(id) => write!(f, "Movimiento {} no encontrado", id),
             Self::MonedaIncompatible { esperada, recibida } => write!(
                 f,
                 "Moneda incompatible: se esperaba '{}' y se recibió '{}'",

@@ -184,6 +184,10 @@ impl RepositorioMovimientos for FakeRepoMovimientos {
         Ok(movimiento)
     }
 
+    fn obtener(&self, id: MovimientoId) -> Result<Option<Movimiento>, ErrorFinanzas> {
+        Ok(self.movimientos.iter().find(|m| m.id == id).cloned())
+    }
+
     fn listar(&self) -> Result<Vec<Movimiento>, ErrorFinanzas> {
         Ok(self.movimientos.clone())
     }
@@ -195,6 +199,21 @@ impl RepositorioMovimientos for FakeRepoMovimientos {
             .filter(|m| m.cuenta_id == cuenta_id)
             .cloned()
             .collect())
+    }
+
+    fn actualizar(&mut self, movimiento: Movimiento) -> Result<Movimiento, ErrorFinanzas> {
+        let Some(pos) = self.movimientos.iter().position(|m| m.id == movimiento.id) else {
+            return Err(ErrorFinanzas::MovimientoNoEncontrado(movimiento.id));
+        };
+        self.movimientos[pos] = movimiento.clone();
+        Ok(movimiento)
+    }
+
+    fn eliminar(&mut self, id: MovimientoId) -> Result<Movimiento, ErrorFinanzas> {
+        let Some(pos) = self.movimientos.iter().position(|m| m.id == id) else {
+            return Err(ErrorFinanzas::MovimientoNoEncontrado(id));
+        };
+        Ok(self.movimientos.remove(pos))
     }
 
     fn existe_con_categoria(&self, categoria_id: CategoriaId) -> Result<bool, ErrorFinanzas> {
@@ -1047,4 +1066,128 @@ fn registrar_movimiento_con_categoria_inexistente_o_incompatible_falla() {
             recibido: DireccionFlujo::Salida,
         })
     );
+}
+
+// ============================================================
+// ACTUALIZAR Y ELIMINAR MOVIMIENTOS
+// ============================================================
+
+#[test]
+fn actualizar_movimiento_recalcula_saldos_y_descripcion() {
+    let mut ctx = ContextoPrueba::con_cuentas_usd();
+
+    let mov = ServicioMovimientos::registrar(
+        &mut ctx.cuentas,
+        &ctx.categorias,
+        &mut ctx.movimientos,
+        SolicitudMovimiento {
+            cuenta_id: ctx.cta_banco,
+            categoria_id: None,
+            fecha: fecha(2026, 12, 10),
+            monto: Dinero {
+                monto: 20_000,
+                moneda: moneda_usd(),
+            },
+            transaccion: ClasificacionTransaccion::Gasto,
+            tipo: DireccionFlujo::Salida,
+            descripcion: "Cena".to_string(),
+            estado: EstadoTransaccion::Completado,
+        },
+    )
+    .unwrap();
+
+    // Banco pasó de 100_000 a 80_000
+    assert_eq!(
+        ServicioCuentas::obtener(&ctx.cuentas, ctx.cta_banco)
+            .unwrap()
+            .unwrap()
+            .saldo,
+        80_000
+    );
+
+    // Editamos: cambia de cuenta a efectivo y monto a 5_000
+    let actualizado = ServicioMovimientos::actualizar(
+        &mut ctx.cuentas,
+        &ctx.categorias,
+        &mut ctx.movimientos,
+        mov.id,
+        SolicitudMovimiento {
+            cuenta_id: ctx.cta_efectivo,
+            categoria_id: None,
+            fecha: fecha(2026, 12, 11),
+            monto: Dinero {
+                monto: 5_000,
+                moneda: moneda_usd(),
+            },
+            transaccion: ClasificacionTransaccion::Gasto,
+            tipo: DireccionFlujo::Salida,
+            descripcion: "Cena corregida".to_string(),
+            estado: EstadoTransaccion::Completado,
+        },
+    )
+    .unwrap();
+
+    assert_eq!(actualizado.descripcion, "Cena corregida");
+    assert_eq!(actualizado.cuenta_id, ctx.cta_efectivo);
+    // Banco vuelve a 100_000 y Efectivo baja de 20_000 a 15_000
+    assert_eq!(
+        ServicioCuentas::obtener(&ctx.cuentas, ctx.cta_banco)
+            .unwrap()
+            .unwrap()
+            .saldo,
+        100_000
+    );
+    assert_eq!(
+        ServicioCuentas::obtener(&ctx.cuentas, ctx.cta_efectivo)
+            .unwrap()
+            .unwrap()
+            .saldo,
+        15_000
+    );
+}
+
+#[test]
+fn eliminar_movimiento_revierte_saldo_si_completado() {
+    let mut ctx = ContextoPrueba::con_cuentas_usd();
+
+    let mov = ServicioMovimientos::registrar(
+        &mut ctx.cuentas,
+        &ctx.categorias,
+        &mut ctx.movimientos,
+        SolicitudMovimiento {
+            cuenta_id: ctx.cta_banco,
+            categoria_id: None,
+            fecha: fecha(2026, 12, 10),
+            monto: Dinero {
+                monto: 15_000,
+                moneda: moneda_usd(),
+            },
+            transaccion: ClasificacionTransaccion::Gasto,
+            tipo: DireccionFlujo::Salida,
+            descripcion: "Compra".to_string(),
+            estado: EstadoTransaccion::Completado,
+        },
+    )
+    .unwrap();
+
+    assert_eq!(
+        ServicioCuentas::obtener(&ctx.cuentas, ctx.cta_banco)
+            .unwrap()
+            .unwrap()
+            .saldo,
+        85_000
+    );
+
+    ServicioMovimientos::eliminar(&mut ctx.cuentas, &mut ctx.movimientos, mov.id).unwrap();
+
+    assert_eq!(
+        ServicioCuentas::obtener(&ctx.cuentas, ctx.cta_banco)
+            .unwrap()
+            .unwrap()
+            .saldo,
+        100_000
+    );
+    assert!(ServicioMovimientos::obtener(&ctx.movimientos, mov.id)
+        .unwrap()
+        .is_none());
 }

@@ -1,6 +1,6 @@
 use crate::entidades::{
     CategoriaId, ClasificacionTransaccion, CuentaId, Dinero, DireccionFlujo, EstadoTransaccion,
-    Movimiento, NaiveDate, NuevoMovimiento,
+    Movimiento, MovimientoId, NaiveDate, NuevoMovimiento,
 };
 use crate::errores::ErrorFinanzas;
 use crate::repositorios::{RepositorioCategorias, RepositorioCuentas, RepositorioMovimientos};
@@ -90,5 +90,104 @@ impl ServicioMovimientos {
         cuenta_id: CuentaId,
     ) -> Result<Vec<Movimiento>, ErrorFinanzas> {
         repo.listar_por_cuenta(cuenta_id)
+    }
+
+    pub fn obtener<M: RepositorioMovimientos>(
+        repo: &M,
+        id: MovimientoId,
+    ) -> Result<Option<Movimiento>, ErrorFinanzas> {
+        repo.obtener(id)
+    }
+
+    pub fn actualizar<C, Cat, M>(
+        repo_cuentas: &mut C,
+        repo_categorias: &Cat,
+        repo_movimientos: &mut M,
+        id: MovimientoId,
+        solicitud: SolicitudMovimiento,
+    ) -> Result<Movimiento, ErrorFinanzas>
+    where
+        C: RepositorioCuentas,
+        Cat: RepositorioCategorias,
+        M: RepositorioMovimientos,
+    {
+        if solicitud.monto.monto <= 0 {
+            return Err(ErrorFinanzas::MontoInvalido(solicitud.monto.monto));
+        }
+
+        if let Some(cat_id) = solicitud.categoria_id {
+            let categoria = repo_categorias
+                .obtener(cat_id)?
+                .ok_or(ErrorFinanzas::CategoriaNoEncontrada(cat_id))?;
+            if categoria.tipo != solicitud.tipo {
+                return Err(ErrorFinanzas::CategoriaIncompatible {
+                    categoria_id: cat_id,
+                    esperado: categoria.tipo,
+                    recibido: solicitud.tipo,
+                });
+            }
+        }
+
+        let anterior = repo_movimientos
+            .obtener(id)?
+            .ok_or(ErrorFinanzas::MovimientoNoEncontrado(id))?;
+
+        if anterior.estado == EstadoTransaccion::Completado {
+            let mut cta_anterior = repo_cuentas
+                .obtener(anterior.cuenta_id)?
+                .ok_or(ErrorFinanzas::CuentaNoEncontrada(anterior.cuenta_id))?;
+            cta_anterior.aplicar_flujo(&anterior.monto, &flujo_inverso(&anterior.tipo))?;
+            repo_cuentas.actualizar(cta_anterior)?;
+        }
+
+        let mut cta_nueva = repo_cuentas
+            .obtener(solicitud.cuenta_id)?
+            .ok_or(ErrorFinanzas::CuentaNoEncontrada(solicitud.cuenta_id))?;
+
+        if solicitud.estado == EstadoTransaccion::Completado {
+            cta_nueva.aplicar_flujo(&solicitud.monto, &solicitud.tipo)?;
+            repo_cuentas.actualizar(cta_nueva)?;
+        } else {
+            cta_nueva.validar_moneda(&solicitud.monto.moneda)?;
+        }
+
+        repo_movimientos.actualizar(Movimiento {
+            id,
+            fecha: solicitud.fecha,
+            monto: solicitud.monto,
+            cuenta_id: solicitud.cuenta_id,
+            categoria_id: solicitud.categoria_id,
+            transaccion: solicitud.transaccion,
+            tipo: solicitud.tipo,
+            descripcion: solicitud.descripcion,
+            estado: solicitud.estado,
+        })
+    }
+
+    pub fn eliminar<C: RepositorioCuentas, M: RepositorioMovimientos>(
+        repo_cuentas: &mut C,
+        repo_movimientos: &mut M,
+        id: MovimientoId,
+    ) -> Result<Movimiento, ErrorFinanzas> {
+        let anterior = repo_movimientos
+            .obtener(id)?
+            .ok_or(ErrorFinanzas::MovimientoNoEncontrado(id))?;
+
+        if anterior.estado == EstadoTransaccion::Completado {
+            let mut cuenta = repo_cuentas
+                .obtener(anterior.cuenta_id)?
+                .ok_or(ErrorFinanzas::CuentaNoEncontrada(anterior.cuenta_id))?;
+            cuenta.aplicar_flujo(&anterior.monto, &flujo_inverso(&anterior.tipo))?;
+            repo_cuentas.actualizar(cuenta)?;
+        }
+
+        repo_movimientos.eliminar(id)
+    }
+}
+
+fn flujo_inverso(flujo: &DireccionFlujo) -> DireccionFlujo {
+    match flujo {
+        DireccionFlujo::Entrada => DireccionFlujo::Salida,
+        DireccionFlujo::Salida => DireccionFlujo::Entrada,
     }
 }
