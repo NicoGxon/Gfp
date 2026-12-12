@@ -6,7 +6,7 @@ use gfp_dominio::entidades::{
 };
 use gfp_dominio::errores::ErrorFinanzas;
 use gfp_dominio::repositorios::RepositorioMovimientos;
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::mapeo::{
     clasificacion_a_str, direccion_a_str, estado_a_str, fecha_a_str, str_a_clasificacion,
@@ -133,6 +133,25 @@ impl RepositorioMovimientos for SqliteRepoMovimientos {
         })
     }
 
+    fn obtener(&self, id: MovimientoId) -> Result<Option<Movimiento>, ErrorFinanzas> {
+        let conn = self.conn.borrow();
+        let fila = conn
+            .query_row(
+                "SELECT mv.id, mv.fecha, mv.monto, mo.codigo, mo.decimales,
+                        mv.cuenta_id, mv.categoria_id, mv.transaccion, mv.tipo,
+                        mv.descripcion, mv.estado
+                 FROM movimientos mv
+                 INNER JOIN monedas mo ON mo.codigo = mv.moneda_codigo
+                 WHERE mv.id = ?1",
+                params![id.0],
+                extraer_fila,
+            )
+            .optional()
+            .map_err(error_persistencia)?;
+
+        fila.map(fila_a_movimiento).transpose()
+    }
+
     fn listar(&self) -> Result<Vec<Movimiento>, ErrorFinanzas> {
         let conn = self.conn.borrow();
         let mut stmt = conn
@@ -178,6 +197,57 @@ impl RepositorioMovimientos for SqliteRepoMovimientos {
             resultado.push(fila_a_movimiento(fila.map_err(error_persistencia)?)?);
         }
         Ok(resultado)
+    }
+
+    fn actualizar(&mut self, movimiento: Movimiento) -> Result<Movimiento, ErrorFinanzas> {
+        let fecha_txt = fecha_a_str(&movimiento.fecha);
+        let transaccion_txt = clasificacion_a_str(&movimiento.transaccion);
+        let tipo_txt = direccion_a_str(&movimiento.tipo);
+        let estado_txt = estado_a_str(&movimiento.estado);
+        let cat_id_raw = movimiento.categoria_id.map(|c| c.0);
+
+        let filas = self
+            .conn
+            .borrow()
+            .execute(
+                "UPDATE movimientos
+                 SET fecha = ?1, monto = ?2, moneda_codigo = ?3, cuenta_id = ?4,
+                     categoria_id = ?5, transaccion = ?6, tipo = ?7,
+                     descripcion = ?8, estado = ?9
+                 WHERE id = ?10",
+                params![
+                    fecha_txt,
+                    movimiento.monto.monto,
+                    movimiento.monto.moneda.codigo,
+                    movimiento.cuenta_id.0,
+                    cat_id_raw,
+                    transaccion_txt,
+                    tipo_txt,
+                    movimiento.descripcion,
+                    estado_txt,
+                    movimiento.id.0,
+                ],
+            )
+            .map_err(error_persistencia)?;
+
+        if filas == 0 {
+            return Err(ErrorFinanzas::MovimientoNoEncontrado(movimiento.id));
+        }
+
+        Ok(movimiento)
+    }
+
+    fn eliminar(&mut self, id: MovimientoId) -> Result<Movimiento, ErrorFinanzas> {
+        let existente = self
+            .obtener(id)?
+            .ok_or(ErrorFinanzas::MovimientoNoEncontrado(id))?;
+
+        self.conn
+            .borrow()
+            .execute("DELETE FROM movimientos WHERE id = ?1", params![id.0])
+            .map_err(error_persistencia)?;
+
+        Ok(existente)
     }
 
     fn existe_con_categoria(&self, categoria_id: CategoriaId) -> Result<bool, ErrorFinanzas> {
@@ -347,5 +417,44 @@ mod tests {
             matches!(resultado, Err(ErrorFinanzas::Persistencia(_))),
             "La restricción FOREIGN KEY de SQLite debe rechazar un movimiento con cuenta_id inexistente"
         );
+    }
+
+    #[test]
+    fn obtener_actualizar_y_eliminar_movimiento() {
+        let db = BaseDatosSqlite::en_memoria().expect("Error al abrir BD en memoria");
+        let (usd, cta1, cta2) = preparar_moneda_y_cuentas(&db);
+        let mut repo = db.movimientos();
+
+        let creado = repo
+            .guardar(NuevoMovimiento {
+                fecha: NaiveDate::from_ymd_opt(2026, 3, 15).unwrap(),
+                monto: Dinero {
+                    monto: 4_000,
+                    moneda: usd.clone(),
+                },
+                cuenta_id: cta1,
+                categoria_id: None,
+                transaccion: ClasificacionTransaccion::Gasto,
+                tipo: DireccionFlujo::Salida,
+                descripcion: "Almuerzo".to_string(),
+                estado: EstadoTransaccion::Completado,
+            })
+            .unwrap();
+
+        assert_eq!(repo.obtener(creado.id).unwrap(), Some(creado.clone()));
+
+        let mut editado = creado.clone();
+        editado.cuenta_id = cta2;
+        editado.monto.monto = 6_500;
+        editado.descripcion = "Almuerzo ejecutivo".to_string();
+        editado.estado = EstadoTransaccion::Pendiente;
+
+        let actualizado = repo.actualizar(editado.clone()).unwrap();
+        assert_eq!(actualizado, editado);
+        assert_eq!(repo.obtener(creado.id).unwrap(), Some(editado));
+
+        let eliminado = repo.eliminar(creado.id).unwrap();
+        assert_eq!(eliminado.id, creado.id);
+        assert_eq!(repo.obtener(creado.id).unwrap(), None);
     }
 }
