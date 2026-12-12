@@ -37,6 +37,7 @@ impl RenderOnce for PageHeader {
 
         h_flex()
             .w_full()
+            .min_w_0()
             .items_center()
             .justify_between()
             .gap_4()
@@ -45,12 +46,17 @@ impl RenderOnce for PageHeader {
             .border_color(theme.border)
             .child(
                 v_flex()
+                    .flex_1()
+                    .min_w_0()
                     .gap_1()
                     .child(
                         div()
                             .text_xl()
                             .font_semibold()
                             .text_color(theme.foreground)
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
                             .child(self.title),
                     )
                     .when_some(self.subtitle, |el, subtitle| {
@@ -58,12 +64,21 @@ impl RenderOnce for PageHeader {
                             div()
                                 .text_sm()
                                 .text_color(theme.muted_foreground)
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .text_ellipsis()
                                 .child(subtitle),
                         )
                     }),
             )
             .when(!self.actions.is_empty(), |el| {
-                el.child(h_flex().items_center().gap_2().children(self.actions))
+                el.child(
+                    h_flex()
+                        .flex_shrink_0()
+                        .items_center()
+                        .gap_2()
+                        .children(self.actions),
+                )
             })
     }
 }

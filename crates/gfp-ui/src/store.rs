@@ -2,14 +2,17 @@ use std::collections::BTreeMap;
 
 use gfp_db::BaseDatosSqlite;
 use gfp_dominio::entidades::{
-    Categoria, CategoriaId, Cuenta, CuentaId, DireccionFlujo, Moneda, Movimiento, NuevaCategoria,
-    NuevaCuenta, TipoCuenta,
+    Categoria, CategoriaId, Cuenta, CuentaId, DireccionFlujo, Moneda, Movimiento, MovimientoId,
+    NuevaCategoria, NuevaCuenta, TipoCuenta,
 };
 use gfp_dominio::errores::ErrorFinanzas;
 use gfp_dominio::servicios::categoria_servicio::ServicioCategorias;
 use gfp_dominio::servicios::cuenta_servicio::ServicioCuentas;
 use gfp_dominio::servicios::moneda_servicio::ServicioMonedas;
-use gfp_dominio::servicios::movimiento_servicio::ServicioMovimientos;
+use gfp_dominio::servicios::movimiento_servicio::{ServicioMovimientos, SolicitudMovimiento};
+use gfp_dominio::servicios::transferencia_servicio::{
+    ServicioTransferencias, SolicitudTransferencia,
+};
 use gpui_kit::*;
 
 #[derive(Debug, Clone, Copy)]
@@ -260,5 +263,84 @@ impl AppStore {
         cx.emit(AppStoreEvent::Actualizado);
         cx.notify();
         Ok(eliminada)
+    }
+
+    // ============================================================
+    // MOVIMIENTOS Y TRANSFERENCIAS
+    // ============================================================
+
+    pub fn registrar_movimiento(
+        &mut self,
+        solicitud: SolicitudMovimiento,
+        cx: &mut Context<Self>,
+    ) -> Result<Movimiento, ErrorFinanzas> {
+        let mut repo_cta = self.db.cuentas();
+        let repo_cat = self.db.categorias();
+        let mut repo_mov = self.db.movimientos();
+
+        let registrado = self.db.ejecutar_en_transaccion(|| {
+            ServicioMovimientos::registrar(&mut repo_cta, &repo_cat, &mut repo_mov, solicitud)
+        })?;
+
+        self.cargar_datos()?;
+        cx.emit(AppStoreEvent::Actualizado);
+        cx.notify();
+        Ok(registrado)
+    }
+
+    pub fn actualizar_movimiento(
+        &mut self,
+        id: MovimientoId,
+        solicitud: SolicitudMovimiento,
+        cx: &mut Context<Self>,
+    ) -> Result<Movimiento, ErrorFinanzas> {
+        let mut repo_cta = self.db.cuentas();
+        let repo_cat = self.db.categorias();
+        let mut repo_mov = self.db.movimientos();
+
+        let actualizado = self.db.ejecutar_en_transaccion(|| {
+            ServicioMovimientos::actualizar(&mut repo_cta, &repo_cat, &mut repo_mov, id, solicitud)
+        })?;
+
+        self.cargar_datos()?;
+        cx.emit(AppStoreEvent::Actualizado);
+        cx.notify();
+        Ok(actualizado)
+    }
+
+    pub fn eliminar_movimiento(
+        &mut self,
+        id: MovimientoId,
+        cx: &mut Context<Self>,
+    ) -> Result<Movimiento, ErrorFinanzas> {
+        let mut repo_cta = self.db.cuentas();
+        let mut repo_mov = self.db.movimientos();
+
+        let eliminado = self.db.ejecutar_en_transaccion(|| {
+            ServicioMovimientos::eliminar(&mut repo_cta, &mut repo_mov, id)
+        })?;
+
+        self.cargar_datos()?;
+        cx.emit(AppStoreEvent::Actualizado);
+        cx.notify();
+        Ok(eliminado)
+    }
+
+    pub fn transferir(
+        &mut self,
+        solicitud: SolicitudTransferencia,
+        cx: &mut Context<Self>,
+    ) -> Result<(Movimiento, Movimiento), ErrorFinanzas> {
+        let mut repo_cta = self.db.cuentas();
+        let mut repo_mov = self.db.movimientos();
+
+        let resultado = self.db.ejecutar_en_transaccion(|| {
+            ServicioTransferencias::transferir(&mut repo_cta, &mut repo_mov, solicitud)
+        })?;
+
+        self.cargar_datos()?;
+        cx.emit(AppStoreEvent::Actualizado);
+        cx.notify();
+        Ok(resultado)
     }
 }

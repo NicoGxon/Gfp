@@ -28,6 +28,25 @@ pub fn formatear_dinero(monto: i64, moneda: &Moneda) -> String {
     )
 }
 
+/// Formatea un monto en unidades mínimas sin separadores ni símbolo, listo para editar en un `Input`.
+pub fn formatear_monto_editable(monto: i64, decimales: u8) -> String {
+    let signo = if monto < 0 { "-" } else { "" };
+    let abs = monto.unsigned_abs();
+    if decimales == 0 {
+        return format!("{}{}", signo, abs);
+    }
+    let factor = 10_u64.pow(decimales as u32);
+    let entera = abs / factor;
+    let frac = abs % factor;
+    format!(
+        "{}{}.{:0width$}",
+        signo,
+        entera,
+        frac,
+        width = decimales as usize
+    )
+}
+
 fn formatear_entero_con_miles(valor: u64) -> String {
     let digitos = valor.to_string();
     let len = digitos.len();
