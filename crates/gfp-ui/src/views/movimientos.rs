@@ -5,7 +5,7 @@ use gpui_kit::component::{ActiveTheme, Disableable, StyledExt, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
-use crate::components::PageHeader;
+use crate::components::{EmptyState, PageHeader};
 use crate::components::badges::{tag_clasificacion, tag_estado};
 use crate::format::formatear_dinero;
 use crate::store::{AppStore, AppStoreEvent};
@@ -84,14 +84,7 @@ impl Render for MovimientosView {
                     ),
             )
             .child(if filas.is_empty() {
-                div()
-                    .p_6()
-                    .rounded(theme.radius_lg)
-                    .border_1()
-                    .border_color(theme.border)
-                    .text_sm()
-                    .text_color(theme.muted_foreground)
-                    .child("Aún no hay movimientos registrados en la base de datos.")
+                EmptyState::new("Aún no hay movimientos registrados en la base de datos.")
                     .into_any_element()
             } else {
                 v_flex()

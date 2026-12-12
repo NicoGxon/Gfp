@@ -5,10 +5,11 @@ use gpui_kit::component::sidebar::{
     SidebarToggleButton,
 };
 use gpui_kit::component::theme::{Theme, ThemeMode};
-use gpui_kit::component::{ActiveTheme, Icon, Sizable, StyledExt, h_flex, v_flex};
+use gpui_kit::component::{h_flex, v_flex, ActiveTheme, Icon, Sizable, StyledExt};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
+use crate::components::form::error_banner;
 use crate::store::{AppStore, AppStoreEvent};
 use crate::views::{CatalogosView, CuentasView, MovimientosView, ResumenView};
 
@@ -177,11 +178,7 @@ impl Render for GfpApp {
                                     } else {
                                         IconName::Moon
                                     })
-                                    .label(if is_dark {
-                                        "Modo claro"
-                                    } else {
-                                        "Modo oscuro"
-                                    })
+                                    .label(if is_dark { "Modo claro" } else { "Modo oscuro" })
                                     .on_click(move |_, window, cx| {
                                         let nuevo_modo = if is_dark {
                                             ThemeMode::Light
@@ -208,17 +205,7 @@ impl Render for GfpApp {
                     .gap_4()
                     .overflow_hidden()
                     .when_some(ultimo_error, |el, err| {
-                        el.child(
-                            div()
-                                .px_4()
-                                .py_2()
-                                .rounded(theme.radius)
-                                .border_1()
-                                .border_color(theme.danger)
-                                .text_sm()
-                                .text_color(theme.danger)
-                                .child(format!("Error de base de datos: {}", err)),
-                        )
+                        el.child(error_banner(format!("Error de base de datos: {}", err), cx))
                     })
                     .child(self.render_contenido()),
             )

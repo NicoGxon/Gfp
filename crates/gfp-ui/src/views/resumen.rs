@@ -6,7 +6,7 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use crate::components::badges::{tag_clasificacion, tag_estado};
-use crate::components::{PageHeader, StatCard};
+use crate::components::{EmptyState, PageHeader, StatCard};
 use crate::format::formatear_dinero;
 use crate::store::{AppStore, AppStoreEvent};
 
@@ -86,15 +86,7 @@ impl Render for ResumenView {
                             .child("Saldos por moneda"),
                     )
                     .child(if totales.is_empty() {
-                        div()
-                            .p_4()
-                            .rounded(theme.radius_lg)
-                            .border_1()
-                            .border_color(theme.border)
-                            .text_sm()
-                            .text_color(theme.muted_foreground)
-                            .child("Aún no hay cuentas registradas.")
-                            .into_any_element()
+                        EmptyState::new("Aún no hay cuentas registradas.").into_any_element()
                     } else {
                         h_flex()
                             .flex_wrap()
@@ -145,14 +137,7 @@ impl Render for ResumenView {
                             .child("Últimos movimientos"),
                     )
                     .child(if recientes.is_empty() {
-                        div()
-                            .p_4()
-                            .rounded(theme.radius_lg)
-                            .border_1()
-                            .border_color(theme.border)
-                            .text_sm()
-                            .text_color(theme.muted_foreground)
-                            .child("No hay movimientos registrados todavía.")
+                        EmptyState::new("No hay movimientos registrados todavía.")
                             .into_any_element()
                     } else {
                         v_flex()

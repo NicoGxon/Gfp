@@ -1,7 +1,9 @@
 use std::collections::BTreeMap;
 
 use gfp_db::BaseDatosSqlite;
-use gfp_dominio::entidades::{Categoria, CategoriaId, Cuenta, CuentaId, Moneda, Movimiento};
+use gfp_dominio::entidades::{
+    Categoria, CategoriaId, Cuenta, CuentaId, DireccionFlujo, Moneda, Movimiento, NuevaCategoria,
+};
 use gfp_dominio::errores::ErrorFinanzas;
 use gfp_dominio::servicios::categoria_servicio::ServicioCategorias;
 use gfp_dominio::servicios::cuenta_servicio::ServicioCuentas;
@@ -118,5 +120,98 @@ impl AppStore {
                 .or_insert_with(|| (cuenta.moneda.clone(), cuenta.saldo));
         }
         acumulados.into_values().collect()
+    }
+
+    // ============================================================
+    // CRUD CATEGORÍAS
+    // ============================================================
+
+    pub fn crear_categoria(
+        &mut self,
+        nombre: String,
+        tipo: DireccionFlujo,
+        cx: &mut Context<Self>,
+    ) -> Result<Categoria, ErrorFinanzas> {
+        let mut repo = self.db.categorias();
+        let creada = ServicioCategorias::crear(&mut repo, NuevaCategoria { nombre, tipo })?;
+        self.cargar_datos()?;
+        cx.emit(AppStoreEvent::Actualizado);
+        cx.notify();
+        Ok(creada)
+    }
+
+    pub fn actualizar_categoria(
+        &mut self,
+        id: CategoriaId,
+        nombre: String,
+        tipo: DireccionFlujo,
+        cx: &mut Context<Self>,
+    ) -> Result<Categoria, ErrorFinanzas> {
+        let mut repo = self.db.categorias();
+        let actualizada = ServicioCategorias::actualizar(&mut repo, id, nombre, tipo)?;
+        self.cargar_datos()?;
+        cx.emit(AppStoreEvent::Actualizado);
+        cx.notify();
+        Ok(actualizada)
+    }
+
+    pub fn eliminar_categoria(
+        &mut self,
+        id: CategoriaId,
+        cx: &mut Context<Self>,
+    ) -> Result<Categoria, ErrorFinanzas> {
+        let mut repo_cat = self.db.categorias();
+        let repo_mov = self.db.movimientos();
+        let eliminada = ServicioCategorias::eliminar(&mut repo_cat, &repo_mov, id)?;
+        self.cargar_datos()?;
+        cx.emit(AppStoreEvent::Actualizado);
+        cx.notify();
+        Ok(eliminada)
+    }
+
+    // ============================================================
+    // CRUD MONEDAS
+    // ============================================================
+
+    pub fn crear_moneda(
+        &mut self,
+        codigo: String,
+        decimales: u8,
+        cx: &mut Context<Self>,
+    ) -> Result<Moneda, ErrorFinanzas> {
+        let mut repo = self.db.monedas();
+        let creada = ServicioMonedas::crear(&mut repo, Moneda { codigo, decimales })?;
+        self.cargar_datos()?;
+        cx.emit(AppStoreEvent::Actualizado);
+        cx.notify();
+        Ok(creada)
+    }
+
+    pub fn actualizar_moneda(
+        &mut self,
+        codigo: &str,
+        decimales: u8,
+        cx: &mut Context<Self>,
+    ) -> Result<Moneda, ErrorFinanzas> {
+        let mut repo = self.db.monedas();
+        let actualizada = ServicioMonedas::actualizar(&mut repo, codigo, decimales)?;
+        self.cargar_datos()?;
+        cx.emit(AppStoreEvent::Actualizado);
+        cx.notify();
+        Ok(actualizada)
+    }
+
+    pub fn eliminar_moneda(
+        &mut self,
+        codigo: &str,
+        cx: &mut Context<Self>,
+    ) -> Result<Moneda, ErrorFinanzas> {
+        let mut repo_mon = self.db.monedas();
+        let repo_cta = self.db.cuentas();
+        let eliminada = ServicioMonedas::eliminar(&mut repo_mon, &repo_cta, codigo)?;
+        self.cargar_datos()?;
+        cx.emit(AppStoreEvent::Actualizado);
+        cx.notify();
+        Ok(eliminada)
     }
 }

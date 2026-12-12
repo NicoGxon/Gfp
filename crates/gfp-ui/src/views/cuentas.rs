@@ -4,7 +4,7 @@ use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::component::{ActiveTheme, Disableable, Icon, StyledExt, h_flex, v_flex};
 use gpui_kit::*;
 
-use crate::components::PageHeader;
+use crate::components::{EmptyState, PageHeader};
 use crate::components::badges::{icono_tipo_cuenta, tag_tipo_cuenta};
 use crate::format::formatear_dinero;
 use crate::store::{AppStore, AppStoreEvent};
@@ -57,15 +57,7 @@ impl Render for CuentasView {
                     ),
             )
             .child(if cuentas.is_empty() {
-                div()
-                    .p_6()
-                    .rounded(theme.radius_lg)
-                    .border_1()
-                    .border_color(theme.border)
-                    .text_sm()
-                    .text_color(theme.muted_foreground)
-                    .child("Aún no hay cuentas registradas.")
-                    .into_any_element()
+                EmptyState::new("Aún no hay cuentas registradas.").into_any_element()
             } else {
                 v_flex()
                     .flex_1()
