@@ -1,0 +1,175 @@
+mod formulario;
+
+use gfp_dominio::entidades::Cuenta;
+use gpui_kit::assets::IconName;
+use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::scroll::ScrollableElement;
+use gpui_kit::component::{h_flex, v_flex, ActiveTheme, Icon, StyledExt};
+use gpui_kit::*;
+
+use crate::components::badges::{icono_tipo_cuenta, tag_tipo_cuenta};
+use crate::components::{EmptyState, PageHeader, RowActions};
+use crate::format::formatear_dinero;
+use crate::store::{AppStore, AppStoreEvent};
+
+use self::formulario::{abrir_dialog_cuenta, abrir_dialog_eliminar_cuenta};
+
+pub struct CuentasView {
+    store: Entity<AppStore>,
+    _subscription: Subscription,
+}
+
+impl CuentasView {
+    pub fn new(store: Entity<AppStore>, cx: &mut Context<Self>) -> Self {
+        let subscription = cx.subscribe(&store, |_this, _store, _event: &AppStoreEvent, cx| {
+            cx.notify();
+        });
+        Self {
+            store,
+            _subscription: subscription,
+        }
+    }
+}
+
+impl Render for CuentasView {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let cuentas = self.store.read(cx).cuentas().to_vec();
+        let total = cuentas.len();
+        let store_recargar = self.store.clone();
+        let store_nueva = self.store.clone();
+
+        let contenido = if cuentas.is_empty() {
+            EmptyState::new(
+                "Aún no hay cuentas registradas. Usa 'Nueva cuenta' para crear la primera.",
+            )
+            .into_any_element()
+        } else {
+            let store_lista = self.store.clone();
+            v_flex()
+                .flex_1()
+                .gap_3()
+                .overflow_y_scrollbar()
+                .children(
+                    cuentas
+                        .into_iter()
+                        .map(|cuenta| render_tarjeta_cuenta(store_lista.clone(), cuenta, cx)),
+                )
+                .into_any_element()
+        };
+
+        v_flex()
+            .size_full()
+            .gap_4()
+            .child(
+                PageHeader::new("Cuentas")
+                    .subtitle(format!("{} cuentas registradas", total))
+                    .action(
+                        Button::new("cuentas-recargar")
+                            .outline()
+                            .icon(IconName::RefreshCw)
+                            .label("Recargar")
+                            .on_click(move |_, _, cx| {
+                                store_recargar.update(cx, |s, cx| s.recargar(cx));
+                            }),
+                    )
+                    .action(
+                        Button::new("cuentas-nueva")
+                            .primary()
+                            .icon(IconName::Plus)
+                            .label("Nueva cuenta")
+                            .on_click(move |_, window, cx| {
+                                abrir_dialog_cuenta(store_nueva.clone(), None, window, cx);
+                            }),
+                    ),
+            )
+            .child(contenido)
+    }
+}
+
+fn render_tarjeta_cuenta(store: Entity<AppStore>, cuenta: Cuenta, cx: &App) -> impl IntoElement {
+    let theme = cx.theme();
+    let cuenta_editar = cuenta.clone();
+    let cuenta_eliminar = cuenta.clone();
+    let store_editar = store.clone();
+    let store_eliminar = store;
+
+    let icono = div()
+        .p_2()
+        .rounded(theme.radius)
+        .bg(theme.background)
+        .border_1()
+        .border_color(theme.border)
+        .child(
+            Icon::new(icono_tipo_cuenta(&cuenta.tipo))
+                .size_5()
+                .text_color(theme.foreground),
+        );
+
+    let info = v_flex()
+        .gap_1()
+        .child(
+            h_flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    div()
+                        .text_base()
+                        .font_semibold()
+                        .text_color(theme.foreground)
+                        .child(cuenta.nombre),
+                )
+                .child(tag_tipo_cuenta(&cuenta.tipo)),
+        )
+        .child(
+            div()
+                .text_xs()
+                .text_color(theme.muted_foreground)
+                .child(format!(
+                    "ID #{} · Moneda {}",
+                    cuenta.id, cuenta.moneda.codigo
+                )),
+        );
+
+    let saldo_y_acciones = h_flex()
+        .items_center()
+        .gap_3()
+        .child(
+            div()
+                .text_lg()
+                .font_semibold()
+                .text_color(theme.foreground)
+                .child(formatear_dinero(cuenta.saldo, &cuenta.moneda)),
+        )
+        .child(
+            RowActions::new("cta", cuenta.id.0 as usize)
+                .on_edit(move |window, cx| {
+                    abrir_dialog_cuenta(
+                        store_editar.clone(),
+                        Some(cuenta_editar.clone()),
+                        window,
+                        cx,
+                    );
+                })
+                .on_delete(move |window, cx| {
+                    abrir_dialog_eliminar_cuenta(
+                        store_eliminar.clone(),
+                        cuenta_eliminar.clone(),
+                        window,
+                        cx,
+                    );
+                }),
+        );
+
+    h_flex()
+        .w_full()
+        .items_center()
+        .justify_between()
+        .gap_4()
+        .p_4()
+        .rounded(theme.radius_lg)
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.secondary)
+        .child(h_flex().items_center().gap_3().child(icono).child(info))
+        .child(saldo_y_acciones)
+}

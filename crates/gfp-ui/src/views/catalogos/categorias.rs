@@ -1,17 +1,16 @@
 use gfp_dominio::entidades::{Categoria, CategoriaId, DireccionFlujo};
 use gpui_kit::assets::IconName;
-use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::scroll::ScrollableElement;
-use gpui_kit::component::{ActiveTheme, StyledExt, h_flex, v_flex};
+use gpui_kit::component::{h_flex, v_flex, ActiveTheme, StyledExt};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use crate::components::badges::tag_flujo;
 use crate::components::dialogs::{
-    FormularioDialog, abrir_dialog_confirmar, abrir_dialog_formulario,
+    abrir_dialog_confirmar, abrir_dialog_formulario, FormularioDialog,
 };
-use crate::components::form::{error_banner, form_field};
+use crate::components::form::{error_banner, form_field, toggle_button};
 use crate::components::{EmptyState, RowActions};
 use crate::store::AppStore;
 
@@ -100,28 +99,30 @@ impl Render for CategoriaForm {
                 h_flex()
                     .gap_2()
                     .child(
-                        Button::new("cat-tipo-entrada")
-                            .flex_1()
-                            .when(es_entrada, |b| b.primary())
-                            .when(!es_entrada, |b| b.outline())
-                            .icon(IconName::ArrowDownLeft)
-                            .label("Entrada (Ingreso)")
-                            .on_click(cx.listener(|this, _, _, cx| {
+                        toggle_button(
+                            "cat-tipo-entrada",
+                            "Entrada (Ingreso)",
+                            Some(IconName::ArrowDownLeft),
+                            es_entrada,
+                            cx.listener(|this, _, _, cx| {
                                 this.tipo = DireccionFlujo::Entrada;
                                 cx.notify();
-                            })),
+                            }),
+                        )
+                        .flex_1(),
                     )
                     .child(
-                        Button::new("cat-tipo-salida")
-                            .flex_1()
-                            .when(es_salida, |b| b.primary())
-                            .when(!es_salida, |b| b.outline())
-                            .icon(IconName::ArrowUpRight)
-                            .label("Salida (Gasto)")
-                            .on_click(cx.listener(|this, _, _, cx| {
+                        toggle_button(
+                            "cat-tipo-salida",
+                            "Salida (Gasto)",
+                            Some(IconName::ArrowUpRight),
+                            es_salida,
+                            cx.listener(|this, _, _, cx| {
                                 this.tipo = DireccionFlujo::Salida;
                                 cx.notify();
-                            })),
+                            }),
+                        )
+                        .flex_1(),
                     ),
                 cx,
             ))

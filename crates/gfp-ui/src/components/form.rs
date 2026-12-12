@@ -1,4 +1,7 @@
+use gpui_kit::assets::IconName;
+use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::{v_flex, ActiveTheme, StyledExt};
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 /// Campo de formulario con etiqueta superior consistente.
@@ -32,4 +35,20 @@ pub fn error_banner(mensaje: impl Into<SharedString>, cx: &App) -> impl IntoElem
         .text_sm()
         .text_color(theme.danger)
         .child(mensaje.into())
+}
+
+/// Botón de selección (activo = `primary`, inactivo = `outline`) reutilizable en formularios.
+pub fn toggle_button(
+    id: impl Into<ElementId>,
+    etiqueta: impl Into<SharedString>,
+    icono: Option<IconName>,
+    seleccionado: bool,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Button {
+    Button::new(id)
+        .when(seleccionado, |b| b.primary())
+        .when(!seleccionado, |b| b.outline())
+        .when_some(icono, |b, ic| b.icon(ic))
+        .label(etiqueta)
+        .on_click(on_click)
 }

@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use gfp_db::BaseDatosSqlite;
 use gfp_dominio::entidades::{
     Categoria, CategoriaId, Cuenta, CuentaId, DireccionFlujo, Moneda, Movimiento, NuevaCategoria,
+    NuevaCuenta, TipoCuenta,
 };
 use gfp_dominio::errores::ErrorFinanzas;
 use gfp_dominio::servicios::categoria_servicio::ServicioCategorias;
@@ -209,6 +210,52 @@ impl AppStore {
         let mut repo_mon = self.db.monedas();
         let repo_cta = self.db.cuentas();
         let eliminada = ServicioMonedas::eliminar(&mut repo_mon, &repo_cta, codigo)?;
+        self.cargar_datos()?;
+        cx.emit(AppStoreEvent::Actualizado);
+        cx.notify();
+        Ok(eliminada)
+    }
+
+    // ============================================================
+    // CRUD CUENTAS
+    // ============================================================
+
+    pub fn crear_cuenta(
+        &mut self,
+        nueva: NuevaCuenta,
+        cx: &mut Context<Self>,
+    ) -> Result<Cuenta, ErrorFinanzas> {
+        let mut repo_cta = self.db.cuentas();
+        let repo_mon = self.db.monedas();
+        let creada = ServicioCuentas::crear(&mut repo_cta, &repo_mon, nueva)?;
+        self.cargar_datos()?;
+        cx.emit(AppStoreEvent::Actualizado);
+        cx.notify();
+        Ok(creada)
+    }
+
+    pub fn actualizar_cuenta(
+        &mut self,
+        id: CuentaId,
+        nombre: String,
+        tipo: TipoCuenta,
+        cx: &mut Context<Self>,
+    ) -> Result<Cuenta, ErrorFinanzas> {
+        let mut repo_cta = self.db.cuentas();
+        let actualizada = ServicioCuentas::actualizar(&mut repo_cta, id, nombre, tipo)?;
+        self.cargar_datos()?;
+        cx.emit(AppStoreEvent::Actualizado);
+        cx.notify();
+        Ok(actualizada)
+    }
+
+    pub fn eliminar_cuenta(
+        &mut self,
+        id: CuentaId,
+        cx: &mut Context<Self>,
+    ) -> Result<Cuenta, ErrorFinanzas> {
+        let mut repo_cta = self.db.cuentas();
+        let eliminada = ServicioCuentas::eliminar(&mut repo_cta, id)?;
         self.cargar_datos()?;
         cx.emit(AppStoreEvent::Actualizado);
         cx.notify();

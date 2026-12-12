@@ -7,7 +7,12 @@ pub fn formatear_dinero(monto: i64, moneda: &Moneda) -> String {
     let abs = monto.unsigned_abs();
 
     if moneda.decimales == 0 {
-        return format!("{}{} {}", signo, formatear_entero_con_miles(abs), moneda.codigo);
+        return format!(
+            "{}{} {}",
+            signo,
+            formatear_entero_con_miles(abs),
+            moneda.codigo
+        );
     }
 
     let factor = 10_u64.pow(moneda.decimales as u32);
@@ -36,7 +41,6 @@ fn formatear_entero_con_miles(valor: u64) -> String {
     salida
 }
 
-#[allow(dead_code)]
 pub fn parsear_monto(
     texto: &str,
     decimales: u8,
