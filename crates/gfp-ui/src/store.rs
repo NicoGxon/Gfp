@@ -1,0 +1,122 @@
+use std::collections::BTreeMap;
+
+use gfp_db::BaseDatosSqlite;
+use gfp_dominio::entidades::{Categoria, CategoriaId, Cuenta, CuentaId, Moneda, Movimiento};
+use gfp_dominio::errores::ErrorFinanzas;
+use gfp_dominio::servicios::categoria_servicio::ServicioCategorias;
+use gfp_dominio::servicios::cuenta_servicio::ServicioCuentas;
+use gfp_dominio::servicios::moneda_servicio::ServicioMonedas;
+use gfp_dominio::servicios::movimiento_servicio::ServicioMovimientos;
+use gpui_kit::*;
+
+#[derive(Debug, Clone, Copy)]
+pub enum AppStoreEvent {
+    Actualizado,
+}
+
+pub struct AppStore {
+    db: BaseDatosSqlite,
+    ruta_db: String,
+    monedas: Vec<Moneda>,
+    categorias: Vec<Categoria>,
+    cuentas: Vec<Cuenta>,
+    movimientos: Vec<Movimiento>,
+    ultimo_error: Option<String>,
+}
+
+impl EventEmitter<AppStoreEvent> for AppStore {}
+
+impl AppStore {
+    pub fn abrir(ruta_db: impl Into<String>) -> Result<Self, ErrorFinanzas> {
+        let ruta_db = ruta_db.into();
+        let db = BaseDatosSqlite::abrir(&ruta_db)?;
+        let mut store = Self {
+            db,
+            ruta_db,
+            monedas: Vec::new(),
+            categorias: Vec::new(),
+            cuentas: Vec::new(),
+            movimientos: Vec::new(),
+            ultimo_error: None,
+        };
+        store.cargar_datos()?;
+        Ok(store)
+    }
+
+    fn cargar_datos(&mut self) -> Result<(), ErrorFinanzas> {
+        let repo_monedas = self.db.monedas();
+        let repo_categorias = self.db.categorias();
+        let repo_cuentas = self.db.cuentas();
+        let repo_movimientos = self.db.movimientos();
+
+        self.monedas = ServicioMonedas::listar(&repo_monedas)?;
+        self.categorias = ServicioCategorias::listar(&repo_categorias)?;
+        self.cuentas = ServicioCuentas::listar(&repo_cuentas)?;
+        self.movimientos = ServicioMovimientos::listar(&repo_movimientos)?;
+        self.ultimo_error = None;
+        Ok(())
+    }
+
+    pub fn recargar(&mut self, cx: &mut Context<Self>) {
+        if let Err(err) = self.cargar_datos() {
+            self.ultimo_error = Some(err.to_string());
+        }
+        cx.emit(AppStoreEvent::Actualizado);
+        cx.notify();
+    }
+
+    pub fn ruta_db(&self) -> &str {
+        &self.ruta_db
+    }
+
+    pub fn monedas(&self) -> &[Moneda] {
+        &self.monedas
+    }
+
+    pub fn categorias(&self) -> &[Categoria] {
+        &self.categorias
+    }
+
+    pub fn cuentas(&self) -> &[Cuenta] {
+        &self.cuentas
+    }
+
+    pub fn movimientos(&self) -> &[Movimiento] {
+        &self.movimientos
+    }
+
+    pub fn ultimo_error(&self) -> Option<&str> {
+        self.ultimo_error.as_deref()
+    }
+
+    pub fn nombre_cuenta(&self, id: CuentaId) -> String {
+        self.cuentas
+            .iter()
+            .find(|c| c.id == id)
+            .map(|c| c.nombre.clone())
+            .unwrap_or_else(|| format!("Cuenta #{}", id))
+    }
+
+    pub fn nombre_categoria(&self, id: Option<CategoriaId>) -> String {
+        match id {
+            None => "Sin categoría".to_string(),
+            Some(cat_id) => self
+                .categorias
+                .iter()
+                .find(|c| c.id == cat_id)
+                .map(|c| c.nombre.clone())
+                .unwrap_or_else(|| format!("Categoría #{}", cat_id)),
+        }
+    }
+
+    pub fn totales_por_moneda(&self) -> Vec<(Moneda, i64)> {
+        let mut acumulados: BTreeMap<String, (Moneda, i64)> = BTreeMap::new();
+        for cuenta in &self.cuentas {
+            acumulados
+                .entry(cuenta.moneda.codigo.clone())
+                .and_modify(|(_, total)| *total = total.saturating_add(cuenta.saldo))
+                .or_insert_with(|| (cuenta.moneda.clone(), cuenta.saldo));
+        }
+        acumulados.into_values().collect()
+    }
+}

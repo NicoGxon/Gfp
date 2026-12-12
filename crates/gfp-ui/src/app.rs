@@ -1,0 +1,226 @@
+use gpui_kit::assets::IconName;
+use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::sidebar::{
+    Sidebar, SidebarFooter, SidebarGroup, SidebarHeader, SidebarMenu, SidebarMenuItem,
+    SidebarToggleButton,
+};
+use gpui_kit::component::theme::{Theme, ThemeMode};
+use gpui_kit::component::{ActiveTheme, Icon, Sizable, StyledExt, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder;
+use gpui_kit::*;
+
+use crate::store::{AppStore, AppStoreEvent};
+use crate::views::{CatalogosView, CuentasView, MovimientosView, ResumenView};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Seccion {
+    Resumen,
+    Movimientos,
+    Cuentas,
+    Catalogos,
+}
+
+impl Seccion {
+    const TODAS: [Seccion; 4] = [
+        Seccion::Resumen,
+        Seccion::Movimientos,
+        Seccion::Cuentas,
+        Seccion::Catalogos,
+    ];
+
+    fn etiqueta(self) -> &'static str {
+        match self {
+            Seccion::Resumen => "Resumen",
+            Seccion::Movimientos => "Movimientos",
+            Seccion::Cuentas => "Cuentas",
+            Seccion::Catalogos => "Catálogos",
+        }
+    }
+
+    fn icono(self) -> IconName {
+        match self {
+            Seccion::Resumen => IconName::LayoutDashboard,
+            Seccion::Movimientos => IconName::ArrowLeftRight,
+            Seccion::Cuentas => IconName::Wallet,
+            Seccion::Catalogos => IconName::Tags,
+        }
+    }
+}
+
+pub struct GfpApp {
+    store: Entity<AppStore>,
+    seccion_activa: Seccion,
+    sidebar_collapsed: bool,
+    resumen: Entity<ResumenView>,
+    movimientos: Entity<MovimientosView>,
+    cuentas: Entity<CuentasView>,
+    catalogos: Entity<CatalogosView>,
+    _subscription: Subscription,
+}
+
+impl GfpApp {
+    pub fn new(store: Entity<AppStore>, cx: &mut Context<Self>) -> Self {
+        let resumen = cx.new(|cx| ResumenView::new(store.clone(), cx));
+        let movimientos = cx.new(|cx| MovimientosView::new(store.clone(), cx));
+        let cuentas = cx.new(|cx| CuentasView::new(store.clone(), cx));
+        let catalogos = cx.new(|cx| CatalogosView::new(store.clone(), cx));
+
+        let subscription = cx.subscribe(&store, |_this, _store, _event: &AppStoreEvent, cx| {
+            cx.notify();
+        });
+
+        Self {
+            store,
+            seccion_activa: Seccion::Resumen,
+            sidebar_collapsed: false,
+            resumen,
+            movimientos,
+            cuentas,
+            catalogos,
+            _subscription: subscription,
+        }
+    }
+
+    fn seleccionar(&mut self, seccion: Seccion, cx: &mut Context<Self>) {
+        if self.seccion_activa != seccion {
+            self.seccion_activa = seccion;
+            cx.notify();
+        }
+    }
+
+    fn render_contenido(&self) -> AnyElement {
+        match self.seccion_activa {
+            Seccion::Resumen => self.resumen.clone().into_any_element(),
+            Seccion::Movimientos => self.movimientos.clone().into_any_element(),
+            Seccion::Cuentas => self.cuentas.clone().into_any_element(),
+            Seccion::Catalogos => self.catalogos.clone().into_any_element(),
+        }
+    }
+}
+
+impl Render for GfpApp {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        let is_dark = theme.is_dark();
+        let ultimo_error = self.store.read(cx).ultimo_error().map(str::to_string);
+
+        let menu_items = Seccion::TODAS.into_iter().map(|seccion| {
+            SidebarMenuItem::new(seccion.etiqueta())
+                .icon(seccion.icono())
+                .active(self.seccion_activa == seccion)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.seleccionar(seccion, cx);
+                }))
+        });
+
+        let sidebar = Sidebar::new("gfp-sidebar")
+            .collapsed(self.sidebar_collapsed)
+            .header(
+                SidebarHeader::new().child(
+                    h_flex()
+                        .w_full()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .child(
+                            h_flex()
+                                .items_center()
+                                .gap_2()
+                                .child(Icon::new(IconName::Wallet).size_5())
+                                .when(!self.sidebar_collapsed, |el| {
+                                    el.child(
+                                        div()
+                                            .text_base()
+                                            .font_semibold()
+                                            .text_color(theme.foreground)
+                                            .child("GFP"),
+                                    )
+                                }),
+                        )
+                        .when(!self.sidebar_collapsed, |el| {
+                            el.child(
+                                SidebarToggleButton::new()
+                                    .collapsed(self.sidebar_collapsed)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.sidebar_collapsed = !this.sidebar_collapsed;
+                                        cx.notify();
+                                    })),
+                            )
+                        }),
+                ),
+            )
+            .child(SidebarGroup::new("Finanzas").child(SidebarMenu::new().children(menu_items)))
+            .footer(
+                SidebarFooter::new().child(
+                    h_flex()
+                        .w_full()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .when(self.sidebar_collapsed, |el| {
+                            el.justify_center().child(
+                                SidebarToggleButton::new()
+                                    .collapsed(self.sidebar_collapsed)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.sidebar_collapsed = !this.sidebar_collapsed;
+                                        cx.notify();
+                                    })),
+                            )
+                        })
+                        .when(!self.sidebar_collapsed, |el| {
+                            el.child(
+                                Button::new("toggle-tema")
+                                    .ghost()
+                                    .small()
+                                    .icon(if is_dark {
+                                        IconName::Sun
+                                    } else {
+                                        IconName::Moon
+                                    })
+                                    .label(if is_dark {
+                                        "Modo claro"
+                                    } else {
+                                        "Modo oscuro"
+                                    })
+                                    .on_click(move |_, window, cx| {
+                                        let nuevo_modo = if is_dark {
+                                            ThemeMode::Light
+                                        } else {
+                                            ThemeMode::Dark
+                                        };
+                                        Theme::change(nuevo_modo, Some(window), cx);
+                                    }),
+                            )
+                        }),
+                ),
+            );
+
+        h_flex()
+            .size_full()
+            .bg(theme.background)
+            .text_color(theme.foreground)
+            .child(sidebar)
+            .child(
+                v_flex()
+                    .flex_1()
+                    .size_full()
+                    .p_6()
+                    .gap_4()
+                    .overflow_hidden()
+                    .when_some(ultimo_error, |el, err| {
+                        el.child(
+                            div()
+                                .px_4()
+                                .py_2()
+                                .rounded(theme.radius)
+                                .border_1()
+                                .border_color(theme.danger)
+                                .text_sm()
+                                .text_color(theme.danger)
+                                .child(format!("Error de base de datos: {}", err)),
+                        )
+                    })
+                    .child(self.render_contenido()),
+            )
+    }
+}

@@ -1,0 +1,10 @@
+[package]
+name = "gfp-ui"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+chrono = { workspace = true }
+gfp-db = { path = "../gfp-db" }
+gfp-dominio = { path = "../gfp-dominio" }
+gpui-kit = { workspace = true }
