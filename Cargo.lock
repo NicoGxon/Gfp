@@ -2022,6 +2022,7 @@ dependencies = [
  "gfp-dominio",
  "gpui-kit",
  "serde_json",
+ "ttf-parser",
 ]
 
 [[package]]

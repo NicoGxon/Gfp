@@ -1,11 +1,11 @@
-use std::path::PathBuf;
+use gfp_config::DirectorioApp;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::ActiveTheme;
 use gpui_kit::component::setting::{SettingField, SettingGroup, SettingItem, SettingPage};
 use gpui_kit::*;
 
-use crate::apariencia::TemaDisponible;
+use crate::apariencia::CatalogoApariencia;
 use crate::app::Seccion;
 
 use super::campos::{Campos, abrir_carpeta};
@@ -32,13 +32,11 @@ fn grupo(
 
 pub(super) fn apariencia(
     campos: &Campos,
-    temas: &[TemaDisponible],
-    fuentes_ui: &[String],
-    fuentes_mono: &[String],
-    carpeta_temas: PathBuf,
-    carpeta_fuentes: PathBuf,
+    catalogo: &CatalogoApariencia,
+    directorio: &DirectorioApp,
 ) -> SettingPage {
-    let opciones_temas: Vec<(String, String)> = temas
+    let opciones_temas = catalogo
+        .temas
         .iter()
         .map(|t| {
             let etiqueta = if t.es_usuario {
@@ -48,17 +46,17 @@ pub(super) fn apariencia(
             };
             (t.nombre.clone(), etiqueta)
         })
-        .collect();
+        .collect::<Vec<_>>();
 
-    let mut opciones_ui: Vec<(Option<String>, String)> = vec![(None, "Sistema".to_string())];
-    for nombre in fuentes_ui {
-        opciones_ui.push((Some(nombre.clone()), nombre.clone()));
-    }
-
-    let mut opciones_mono: Vec<(Option<String>, String)> = vec![(None, "Sistema".to_string())];
-    for nombre in fuentes_mono {
-        opciones_mono.push((Some(nombre.clone()), nombre.clone()));
-    }
+    let opciones_fuente = |familias: &[String]| {
+        std::iter::once((None, "Sistema".to_owned()))
+            .chain(
+                familias
+                    .iter()
+                    .map(|nombre| (Some(nombre.clone()), nombre.clone())),
+            )
+            .collect::<Vec<_>>()
+    };
 
     let interfaz = grupo(
         "Interfaz",
@@ -84,7 +82,7 @@ pub(super) fn apariencia(
                     |p, v| p.bordes = v,
                 )
                 .description("Forma de las esquinas en botones y paneles."),
-            abrir_carpeta("Temas personalizados", carpeta_temas)
+            abrir_carpeta("Temas personalizados", directorio.carpeta_themes())
                 .description("Carpeta para archivos de tema .json."),
         ],
     );
@@ -95,14 +93,14 @@ pub(super) fn apariencia(
         [
             campos.selector(
                 "Fuente de la interfaz",
-                opciones_ui,
+                opciones_fuente(&catalogo.fuentes_ui),
                 |p| p.fuente_ui.clone(),
                 |p, v| p.fuente_ui = v,
             ),
             campos
                 .selector(
                     "Fuente monoespaciada",
-                    opciones_mono,
+                    opciones_fuente(&catalogo.fuentes_mono),
                     |p| p.fuente_mono.clone(),
                     |p, v| p.fuente_mono = v,
                 )
@@ -117,7 +115,7 @@ pub(super) fn apariencia(
                 |p| p.tamano_px,
                 |p, v| p.tamano_px = v,
             ),
-            abrir_carpeta("Fuentes personalizadas", carpeta_fuentes)
+            abrir_carpeta("Fuentes personalizadas", directorio.carpeta_fonts())
                 .description("Carpeta para archivos de fuente .ttf y .otf."),
         ],
     );

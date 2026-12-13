@@ -3,8 +3,6 @@ mod campos;
 mod paginas;
 mod preferencias;
 
-use std::rc::Rc;
-
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::group_box::GroupBoxVariant;
@@ -13,10 +11,7 @@ use gpui_kit::component::setting::Settings;
 use gpui_kit::component::{ActiveTheme, Icon, Sizable, WindowExt, h_flex};
 use gpui_kit::*;
 
-use crate::apariencia::{
-    FUENTES_MONO_EMBEBIDAS, FUENTES_UI_EMBEBIDAS, aplicar_apariencia, cargar_catalogo_temas,
-    registrar_fuentes_usuario,
-};
+use crate::apariencia::{CatalogoApariencia, actualizar_catalogo, aplicar_apariencia};
 use crate::store::AppStore;
 
 use campos::Campos;
@@ -25,53 +20,17 @@ use preferencias::Preferencias;
 pub fn abrir_dialog_configuracion(store: Entity<AppStore>, window: &mut Window, cx: &mut App) {
     let directorio = store.read(cx).directorio().clone();
 
-    // Detecta fuentes .ttf/.otf nuevas añadidas por el usuario antes de abrir el panel.
-    let nuevas_fuentes = registrar_fuentes_usuario(&directorio, cx);
-    if !nuevas_fuentes.is_empty() {
-        store.update(cx, |s, _| s.agregar_fuentes_usuario(nuevas_fuentes));
-    }
-
-    let (config, ruta_db, monedas, fuentes_usuario) = {
-        let s = store.read(cx);
-        (
-            s.configuracion().clone(),
-            s.ruta_db().to_owned(),
-            s.monedas()
-                .iter()
-                .map(|m| m.codigo.clone())
-                .collect::<Vec<_>>(),
-            s.fuentes_usuario().to_vec(),
-        )
-    };
-
-    let temas = Rc::new(cargar_catalogo_temas(&directorio, cx));
-
-    let mut fuentes_ui: Vec<String> = FUENTES_UI_EMBEBIDAS
-        .iter()
-        .map(|s| (*s).to_string())
-        .collect();
-    let mut fuentes_mono: Vec<String> = FUENTES_MONO_EMBEBIDAS
-        .iter()
-        .map(|s| (*s).to_string())
-        .collect();
-    for f in &fuentes_usuario {
-        if !fuentes_ui.contains(f) {
-            fuentes_ui.push(f.clone());
-        }
-        if !fuentes_mono.contains(f) {
-            fuentes_mono.push(f.clone());
-        }
-    }
-
-    // Cada apertura tiene su propio borrador. El diálogo puede reconstruirse
-    // al buscar o redimensionar sin volver a leer el disco ni perder elecciones.
-    let preferencias = Preferencias::desde_config(&config, &monedas);
-    let temas_preview = Rc::clone(&temas);
+    actualizar_catalogo(&directorio, cx);
+    let datos = store.read(cx);
+    let ruta_db = datos.ruta_db().to_owned();
+    let monedas: Vec<_> = datos.monedas().iter().map(|m| m.codigo.clone()).collect();
+    let mut config = datos.configuracion().clone();
+    config.apariencia = cx
+        .global::<CatalogoApariencia>()
+        .resolver(&config.apariencia);
     let campos = Campos::new(
-        preferencias,
-        move |pref, cx| {
-            aplicar_apariencia(&pref.a_apariencia(), &temas_preview, cx);
-        },
+        Preferencias::desde_config(&config, &monedas),
+        |pref, cx| aplicar_apariencia(&pref.a_apariencia(), cx),
         cx,
     );
 
@@ -79,14 +38,7 @@ pub fn abrir_dialog_configuracion(store: Entity<AppStore>, window: &mut Window, 
     let borrador = campos.borrador();
 
     let paginas = [
-        paginas::apariencia(
-            &campos,
-            &temas,
-            &fuentes_ui,
-            &fuentes_mono,
-            directorio.carpeta_themes(),
-            directorio.carpeta_fonts(),
-        ),
+        paginas::apariencia(&campos, cx.global::<CatalogoApariencia>(), &directorio),
         paginas::general(&campos, &monedas),
         bases_de_datos::pagina(&directorio, ruta_db, window, cx),
     ];
@@ -100,8 +52,6 @@ pub fn abrir_dialog_configuracion(store: Entity<AppStore>, window: &mut Window, 
             .small()
             .pages(paginas.clone());
 
-        let temas_cancelar = Rc::clone(&temas);
-        let temas_guardar = Rc::clone(&temas);
         let apariencia_restaurar = apariencia_inicial.clone();
         let borrador_guardar = borrador.clone();
         let store_guardar = store.clone();
@@ -141,7 +91,7 @@ pub fn abrir_dialog_configuracion(store: Entity<AppStore>, window: &mut Window, 
                             .outline()
                             .label("Cancelar")
                             .on_click(move |_, window, cx| {
-                                aplicar_apariencia(&apariencia_restaurar, &temas_cancelar, cx);
+                                aplicar_apariencia(&apariencia_restaurar, cx);
                                 window.close_dialog(cx);
                             }),
                     )
@@ -156,7 +106,7 @@ pub fn abrir_dialog_configuracion(store: Entity<AppStore>, window: &mut Window, 
                                 });
                                 match res {
                                     Ok(()) => {
-                                        aplicar_apariencia(&apariencia, &temas_guardar, cx);
+                                        aplicar_apariencia(&apariencia, cx);
                                         window.close_dialog(cx);
                                         window.push_notification(
                                             Notification::success(

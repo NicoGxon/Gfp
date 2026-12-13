@@ -24,7 +24,6 @@ pub enum AppStoreEvent {
 pub struct AppStore {
     directorio: DirectorioApp,
     config: Configuracion,
-    fuentes_usuario: Vec<String>,
     db: BaseDatosSqlite,
     ruta_db: String,
     monedas: Vec<Moneda>,
@@ -40,7 +39,6 @@ impl AppStore {
     pub fn abrir(
         directorio: DirectorioApp,
         config: Configuracion,
-        fuentes_usuario: Vec<String>,
         ruta_db: impl Into<String>,
     ) -> Result<Self, ErrorFinanzas> {
         let ruta_db = ruta_db.into();
@@ -48,7 +46,6 @@ impl AppStore {
         let mut store = Self {
             directorio,
             config,
-            fuentes_usuario,
             db,
             ruta_db,
             monedas: Vec::new(),
@@ -93,19 +90,6 @@ impl AppStore {
 
     pub fn configuracion(&self) -> &Configuracion {
         &self.config
-    }
-
-    pub fn fuentes_usuario(&self) -> &[String] {
-        &self.fuentes_usuario
-    }
-
-    pub fn agregar_fuentes_usuario(&mut self, nuevas: Vec<String>) {
-        for nombre in nuevas {
-            if !self.fuentes_usuario.contains(&nombre) {
-                self.fuentes_usuario.push(nombre);
-            }
-        }
-        self.fuentes_usuario.sort();
     }
 
     pub fn guardar_apariencia(
