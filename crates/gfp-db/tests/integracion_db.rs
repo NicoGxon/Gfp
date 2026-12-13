@@ -740,3 +740,151 @@ fn atomicidad_transferencia_rollback_ante_error_intermedio() {
         "No debe persistir ningún movimiento parcial tras el rollback"
     );
 }
+
+#[test]
+fn eliminar_movimiento_de_transferencia_en_sqlite_elimina_par_y_hace_rollback_si_falla() {
+    let db = BaseDatosSqlite::en_memoria().expect("Error al abrir BD en memoria");
+    let mut repo_monedas = db.monedas();
+    let mut repo_categorias = db.categorias();
+    let mut repo_cuentas = db.cuentas();
+    let mut repo_movimientos = db.movimientos();
+
+    let usd = ServicioMonedas::crear(
+        &mut repo_monedas,
+        Moneda {
+            codigo: "USD".to_string(),
+            decimales: 2,
+        },
+    )
+    .unwrap();
+
+    let origen = ServicioCuentas::crear(
+        &mut repo_cuentas,
+        &repo_monedas,
+        NuevaCuenta {
+            nombre: "Banco".to_string(),
+            tipo: TipoCuenta::Banco,
+            moneda: usd.clone(),
+            saldo: 50_000,
+        },
+    )
+    .unwrap();
+    let destino = ServicioCuentas::crear(
+        &mut repo_cuentas,
+        &repo_monedas,
+        NuevaCuenta {
+            nombre: "Efectivo".to_string(),
+            tipo: TipoCuenta::Efectivo,
+            moneda: usd.clone(),
+            saldo: 10_000,
+        },
+    )
+    .unwrap();
+
+    let (salida, entrada) = db
+        .ejecutar_en_transaccion(|| {
+            ServicioTransferencias::transferir(
+                &mut repo_cuentas,
+                &mut repo_movimientos,
+                SolicitudTransferencia {
+                    origen_id: origen.id,
+                    destino_id: destino.id,
+                    fecha: fecha(2026, 3, 21),
+                    monto: 20_000,
+                    descripcion: "Retiro".to_string(),
+                },
+            )
+        })
+        .unwrap();
+
+    assert_eq!(salida.movimiento_asociado_id, Some(entrada.id));
+    assert_eq!(entrada.movimiento_asociado_id, Some(salida.id));
+
+    // Eliminar la salida debe borrar también la entrada y restaurar ambos saldos
+    db.ejecutar_en_transaccion(|| {
+        ServicioMovimientos::eliminar(&mut repo_cuentas, &mut repo_movimientos, salida.id)
+    })
+    .unwrap();
+
+    assert!(ServicioMovimientos::listar(&repo_movimientos)
+        .unwrap()
+        .is_empty());
+    assert_eq!(
+        ServicioCuentas::obtener(&repo_cuentas, origen.id)
+            .unwrap()
+            .unwrap()
+            .saldo,
+        50_000
+    );
+    assert_eq!(
+        ServicioCuentas::obtener(&repo_cuentas, destino.id)
+            .unwrap()
+            .unwrap()
+            .saldo,
+        10_000
+    );
+
+    // Nueva transferencia, luego se gasta dinero en destino para provocar SaldoInsuficiente al revertir
+    let (salida2, entrada2) = db
+        .ejecutar_en_transaccion(|| {
+            ServicioTransferencias::transferir(
+                &mut repo_cuentas,
+                &mut repo_movimientos,
+                SolicitudTransferencia {
+                    origen_id: origen.id,
+                    destino_id: destino.id,
+                    fecha: fecha(2026, 3, 22),
+                    monto: 20_000,
+                    descripcion: "Retiro 2".to_string(),
+                },
+            )
+        })
+        .unwrap();
+
+    ServicioMovimientos::registrar(
+        &mut repo_cuentas,
+        &mut repo_categorias,
+        &mut repo_movimientos,
+        SolicitudMovimiento {
+            cuenta_id: destino.id,
+            categoria_id: None,
+            fecha: fecha(2026, 3, 22),
+            monto: Dinero {
+                monto: 25_000,
+                moneda: usd,
+            },
+            transaccion: ClasificacionTransaccion::Gasto,
+            tipo: DireccionFlujo::Salida,
+            descripcion: "Gasto grande".to_string(),
+            estado: EstadoTransaccion::Completado,
+        },
+    )
+    .unwrap();
+
+    let err = db.ejecutar_en_transaccion(|| {
+        ServicioMovimientos::eliminar(&mut repo_cuentas, &mut repo_movimientos, salida2.id)
+    });
+    assert!(matches!(err, Err(ErrorFinanzas::SaldoInsuficiente { .. })));
+
+    // Tras rollback, ambos movimientos de la transferencia siguen existiendo y los saldos no cambian
+    assert!(ServicioMovimientos::obtener(&repo_movimientos, salida2.id)
+        .unwrap()
+        .is_some());
+    assert!(ServicioMovimientos::obtener(&repo_movimientos, entrada2.id)
+        .unwrap()
+        .is_some());
+    assert_eq!(
+        ServicioCuentas::obtener(&repo_cuentas, origen.id)
+            .unwrap()
+            .unwrap()
+            .saldo,
+        30_000
+    );
+    assert_eq!(
+        ServicioCuentas::obtener(&repo_cuentas, destino.id)
+            .unwrap()
+            .unwrap()
+            .saldo,
+        5_000
+    );
+}

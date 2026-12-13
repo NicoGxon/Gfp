@@ -39,6 +39,7 @@ type FilaMovimiento = (
     String,
     String,
     String,
+    Option<i64>,
 );
 
 fn fila_a_movimiento(fila: FilaMovimiento) -> Result<Movimiento, ErrorFinanzas> {
@@ -54,6 +55,7 @@ fn fila_a_movimiento(fila: FilaMovimiento) -> Result<Movimiento, ErrorFinanzas> 
         tipo_txt,
         descripcion,
         estado_txt,
+        movimiento_asociado_id,
     ) = fila;
 
     Ok(Movimiento {
@@ -72,6 +74,7 @@ fn fila_a_movimiento(fila: FilaMovimiento) -> Result<Movimiento, ErrorFinanzas> 
         tipo: str_a_direccion(&tipo_txt)?,
         descripcion,
         estado: str_a_estado(&estado_txt)?,
+        movimiento_asociado_id: movimiento_asociado_id.map(MovimientoId),
     })
 }
 
@@ -88,6 +91,7 @@ fn extraer_fila(row: &rusqlite::Row<'_>) -> rusqlite::Result<FilaMovimiento> {
         row.get(8)?,
         row.get(9)?,
         row.get(10)?,
+        row.get(11)?,
     ))
 }
 
@@ -98,13 +102,14 @@ impl RepositorioMovimientos for SqliteRepoMovimientos {
         let tipo_txt = direccion_a_str(&nuevo.tipo);
         let estado_txt = estado_a_str(&nuevo.estado);
         let cat_id_raw = nuevo.categoria_id.map(|c| c.0);
+        let asociado_id_raw = nuevo.movimiento_asociado_id.map(|m| m.0);
 
         let conn = self.conn.borrow();
         conn.execute(
             "INSERT INTO movimientos (
                 fecha, monto, moneda_codigo, cuenta_id, categoria_id,
-                transaccion, tipo, descripcion, estado
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                transaccion, tipo, descripcion, estado, movimiento_asociado_id
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
             params![
                 fecha_txt,
                 nuevo.monto.monto,
@@ -115,6 +120,7 @@ impl RepositorioMovimientos for SqliteRepoMovimientos {
                 tipo_txt,
                 nuevo.descripcion,
                 estado_txt,
+                asociado_id_raw,
             ],
         )
         .map_err(error_persistencia)?;
@@ -130,6 +136,7 @@ impl RepositorioMovimientos for SqliteRepoMovimientos {
             tipo: nuevo.tipo,
             descripcion: nuevo.descripcion,
             estado: nuevo.estado,
+            movimiento_asociado_id: nuevo.movimiento_asociado_id,
         })
     }
 
@@ -139,7 +146,7 @@ impl RepositorioMovimientos for SqliteRepoMovimientos {
             .query_row(
                 "SELECT mv.id, mv.fecha, mv.monto, mo.codigo, mo.decimales,
                         mv.cuenta_id, mv.categoria_id, mv.transaccion, mv.tipo,
-                        mv.descripcion, mv.estado
+                        mv.descripcion, mv.estado, mv.movimiento_asociado_id
                  FROM movimientos mv
                  INNER JOIN monedas mo ON mo.codigo = mv.moneda_codigo
                  WHERE mv.id = ?1",
@@ -158,7 +165,7 @@ impl RepositorioMovimientos for SqliteRepoMovimientos {
             .prepare(
                 "SELECT mv.id, mv.fecha, mv.monto, mo.codigo, mo.decimales,
                         mv.cuenta_id, mv.categoria_id, mv.transaccion, mv.tipo,
-                        mv.descripcion, mv.estado
+                        mv.descripcion, mv.estado, mv.movimiento_asociado_id
                  FROM movimientos mv
                  INNER JOIN monedas mo ON mo.codigo = mv.moneda_codigo
                  ORDER BY mv.id",
@@ -181,7 +188,7 @@ impl RepositorioMovimientos for SqliteRepoMovimientos {
             .prepare(
                 "SELECT mv.id, mv.fecha, mv.monto, mo.codigo, mo.decimales,
                         mv.cuenta_id, mv.categoria_id, mv.transaccion, mv.tipo,
-                        mv.descripcion, mv.estado
+                        mv.descripcion, mv.estado, mv.movimiento_asociado_id
                  FROM movimientos mv
                  INNER JOIN monedas mo ON mo.codigo = mv.moneda_codigo
                  WHERE mv.cuenta_id = ?1
@@ -205,6 +212,7 @@ impl RepositorioMovimientos for SqliteRepoMovimientos {
         let tipo_txt = direccion_a_str(&movimiento.tipo);
         let estado_txt = estado_a_str(&movimiento.estado);
         let cat_id_raw = movimiento.categoria_id.map(|c| c.0);
+        let asociado_id_raw = movimiento.movimiento_asociado_id.map(|m| m.0);
 
         let filas = self
             .conn
@@ -213,8 +221,8 @@ impl RepositorioMovimientos for SqliteRepoMovimientos {
                 "UPDATE movimientos
                  SET fecha = ?1, monto = ?2, moneda_codigo = ?3, cuenta_id = ?4,
                      categoria_id = ?5, transaccion = ?6, tipo = ?7,
-                     descripcion = ?8, estado = ?9
-                 WHERE id = ?10",
+                     descripcion = ?8, estado = ?9, movimiento_asociado_id = ?10
+                 WHERE id = ?11",
                 params![
                     fecha_txt,
                     movimiento.monto.monto,
@@ -225,6 +233,7 @@ impl RepositorioMovimientos for SqliteRepoMovimientos {
                     tipo_txt,
                     movimiento.descripcion,
                     estado_txt,
+                    asociado_id_raw,
                     movimiento.id.0,
                 ],
             )
@@ -318,6 +327,7 @@ mod tests {
                 tipo: DireccionFlujo::Entrada,
                 descripcion: "Primero".to_string(),
                 estado: EstadoTransaccion::Completado,
+                movimiento_asociado_id: None,
             })
             .unwrap();
 
@@ -334,6 +344,7 @@ mod tests {
                 tipo: DireccionFlujo::Entrada,
                 descripcion: "Segundo".to_string(),
                 estado: EstadoTransaccion::Completado,
+                movimiento_asociado_id: None,
             })
             .unwrap();
 
@@ -360,6 +371,7 @@ mod tests {
                 tipo: DireccionFlujo::Entrada,
                 descripcion: "Depósito".to_string(),
                 estado: EstadoTransaccion::Completado,
+                movimiento_asociado_id: None,
             })
             .expect("Debe guardar mov1");
 
@@ -376,6 +388,7 @@ mod tests {
                 tipo: DireccionFlujo::Salida,
                 descripcion: "Café".to_string(),
                 estado: EstadoTransaccion::Pendiente,
+                movimiento_asociado_id: None,
             })
             .expect("Debe guardar mov2");
 
@@ -411,6 +424,7 @@ mod tests {
             tipo: DireccionFlujo::Salida,
             descripcion: "Huérfano".to_string(),
             estado: EstadoTransaccion::Completado,
+            movimiento_asociado_id: None,
         });
 
         assert!(
@@ -438,6 +452,7 @@ mod tests {
                 tipo: DireccionFlujo::Salida,
                 descripcion: "Almuerzo".to_string(),
                 estado: EstadoTransaccion::Completado,
+                movimiento_asociado_id: None,
             })
             .unwrap();
 

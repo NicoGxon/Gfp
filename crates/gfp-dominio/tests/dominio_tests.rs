@@ -179,6 +179,7 @@ impl RepositorioMovimientos for FakeRepoMovimientos {
             tipo: nuevo.tipo,
             descripcion: nuevo.descripcion,
             estado: nuevo.estado,
+            movimiento_asociado_id: nuevo.movimiento_asociado_id,
         };
         self.movimientos.push(movimiento.clone());
         Ok(movimiento)
@@ -1190,4 +1191,100 @@ fn eliminar_movimiento_revierte_saldo_si_completado() {
     assert!(ServicioMovimientos::obtener(&ctx.movimientos, mov.id)
         .unwrap()
         .is_none());
+}
+
+#[test]
+fn eliminar_movimiento_de_transferencia_elimina_asociado_y_revierte_ambos_saldos() {
+    let mut ctx = ContextoPrueba::con_cuentas_usd();
+
+    // Caso 1: eliminar desde el movimiento de salida
+    let (salida, entrada) = ServicioTransferencias::transferir(
+        &mut ctx.cuentas,
+        &mut ctx.movimientos,
+        SolicitudTransferencia {
+            origen_id: ctx.cta_banco,
+            destino_id: ctx.cta_efectivo,
+            fecha: fecha(2026, 12, 11),
+            monto: 25_000,
+            descripcion: "Retiro ATM".to_string(),
+        },
+    )
+    .unwrap();
+
+    assert_eq!(salida.movimiento_asociado_id, Some(entrada.id));
+    assert_eq!(entrada.movimiento_asociado_id, Some(salida.id));
+    assert_eq!(
+        ServicioCuentas::obtener(&ctx.cuentas, ctx.cta_banco)
+            .unwrap()
+            .unwrap()
+            .saldo,
+        75_000
+    );
+    assert_eq!(
+        ServicioCuentas::obtener(&ctx.cuentas, ctx.cta_efectivo)
+            .unwrap()
+            .unwrap()
+            .saldo,
+        45_000
+    );
+
+    ServicioMovimientos::eliminar(&mut ctx.cuentas, &mut ctx.movimientos, salida.id).unwrap();
+
+    assert!(ServicioMovimientos::obtener(&ctx.movimientos, salida.id)
+        .unwrap()
+        .is_none());
+    assert!(ServicioMovimientos::obtener(&ctx.movimientos, entrada.id)
+        .unwrap()
+        .is_none());
+    assert_eq!(
+        ServicioCuentas::obtener(&ctx.cuentas, ctx.cta_banco)
+            .unwrap()
+            .unwrap()
+            .saldo,
+        100_000
+    );
+    assert_eq!(
+        ServicioCuentas::obtener(&ctx.cuentas, ctx.cta_efectivo)
+            .unwrap()
+            .unwrap()
+            .saldo,
+        20_000
+    );
+
+    // Caso 2: eliminar desde el movimiento de entrada
+    let (salida2, entrada2) = ServicioTransferencias::transferir(
+        &mut ctx.cuentas,
+        &mut ctx.movimientos,
+        SolicitudTransferencia {
+            origen_id: ctx.cta_banco,
+            destino_id: ctx.cta_efectivo,
+            fecha: fecha(2026, 12, 12),
+            monto: 10_000,
+            descripcion: "Otro retiro".to_string(),
+        },
+    )
+    .unwrap();
+
+    ServicioMovimientos::eliminar(&mut ctx.cuentas, &mut ctx.movimientos, entrada2.id).unwrap();
+
+    assert!(ServicioMovimientos::obtener(&ctx.movimientos, salida2.id)
+        .unwrap()
+        .is_none());
+    assert!(ServicioMovimientos::obtener(&ctx.movimientos, entrada2.id)
+        .unwrap()
+        .is_none());
+    assert_eq!(
+        ServicioCuentas::obtener(&ctx.cuentas, ctx.cta_banco)
+            .unwrap()
+            .unwrap()
+            .saldo,
+        100_000
+    );
+    assert_eq!(
+        ServicioCuentas::obtener(&ctx.cuentas, ctx.cta_efectivo)
+            .unwrap()
+            .unwrap()
+            .saldo,
+        20_000
+    );
 }

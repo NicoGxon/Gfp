@@ -44,13 +44,14 @@ impl ServicioMovimientos {
             }
         }
 
-        Self::registrar_interno(repo_cuentas, repo_movimientos, solicitud)
+        Self::registrar_interno(repo_cuentas, repo_movimientos, solicitud, None)
     }
 
     pub(crate) fn registrar_interno<C: RepositorioCuentas, M: RepositorioMovimientos>(
         repo_cuentas: &mut C,
         repo_movimientos: &mut M,
         solicitud: SolicitudMovimiento,
+        movimiento_asociado_id: Option<MovimientoId>,
     ) -> Result<Movimiento, ErrorFinanzas> {
         if solicitud.monto.monto <= 0 {
             return Err(ErrorFinanzas::MontoInvalido(solicitud.monto.monto));
@@ -76,6 +77,7 @@ impl ServicioMovimientos {
             tipo: solicitud.tipo,
             descripcion: solicitud.descripcion,
             estado: solicitud.estado,
+            movimiento_asociado_id,
         };
 
         repo_movimientos.guardar(nuevo)
@@ -161,6 +163,7 @@ impl ServicioMovimientos {
             tipo: solicitud.tipo,
             descripcion: solicitud.descripcion,
             estado: solicitud.estado,
+            movimiento_asociado_id: anterior.movimiento_asociado_id,
         })
     }
 
@@ -173,6 +176,11 @@ impl ServicioMovimientos {
             .obtener(id)?
             .ok_or(ErrorFinanzas::MovimientoNoEncontrado(id))?;
 
+        let asociado = match anterior.movimiento_asociado_id {
+            Some(asociado_id) if asociado_id != id => repo_movimientos.obtener(asociado_id)?,
+            _ => None,
+        };
+
         if anterior.estado == EstadoTransaccion::Completado {
             let mut cuenta = repo_cuentas
                 .obtener(anterior.cuenta_id)?
@@ -181,7 +189,23 @@ impl ServicioMovimientos {
             repo_cuentas.actualizar(cuenta)?;
         }
 
-        repo_movimientos.eliminar(id)
+        if let Some(ref mov_asociado) = asociado {
+            if mov_asociado.estado == EstadoTransaccion::Completado {
+                let mut cuenta = repo_cuentas
+                    .obtener(mov_asociado.cuenta_id)?
+                    .ok_or(ErrorFinanzas::CuentaNoEncontrada(mov_asociado.cuenta_id))?;
+                cuenta.aplicar_flujo(&mov_asociado.monto, &flujo_inverso(&mov_asociado.tipo))?;
+                repo_cuentas.actualizar(cuenta)?;
+            }
+        }
+
+        let eliminado = repo_movimientos.eliminar(id)?;
+
+        if let Some(mov_asociado) = asociado {
+            repo_movimientos.eliminar(mov_asociado.id)?;
+        }
+
+        Ok(eliminado)
     }
 }
 

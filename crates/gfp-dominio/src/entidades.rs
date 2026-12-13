@@ -42,6 +42,7 @@ pub struct Movimiento {
     pub tipo: DireccionFlujo,
     pub descripcion: String,
     pub estado: EstadoTransaccion,
+    pub movimiento_asociado_id: Option<MovimientoId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -54,6 +55,7 @@ pub struct NuevoMovimiento {
     pub tipo: DireccionFlujo,
     pub descripcion: String,
     pub estado: EstadoTransaccion,
+    pub movimiento_asociado_id: Option<MovimientoId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

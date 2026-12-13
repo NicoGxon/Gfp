@@ -373,11 +373,18 @@ pub fn abrir_dialog_eliminar_movimiento(
     cx: &mut App,
 ) {
     let id = movimiento.id;
+    let asociado_id = movimiento.movimiento_asociado_id;
     let monto_fmt = formatear_dinero(movimiento.monto.monto, &movimiento.monto.moneda);
-    let mensaje = format!(
-        "¿Seguro que deseas eliminar el movimiento #{} ({})? Si estaba completado, el saldo de la cuenta se revertirá automáticamente.",
-        id, monto_fmt
-    );
+    let mensaje = match asociado_id {
+        Some(asoc_id) => format!(
+            "¿Seguro que deseas eliminar el movimiento #{} ({})? También se eliminará el movimiento asociado #{} y se revertirán automáticamente los saldos de ambas cuentas.",
+            id, monto_fmt, asoc_id
+        ),
+        None => format!(
+            "¿Seguro que deseas eliminar el movimiento #{} ({})? Si estaba completado, el saldo de la cuenta se revertirá automáticamente.",
+            id, monto_fmt
+        ),
+    };
 
     abrir_dialog_confirmar(
         "Eliminar movimiento",
@@ -386,7 +393,10 @@ pub fn abrir_dialog_eliminar_movimiento(
         move |_window, cx| {
             store
                 .update(cx, |s, cx| s.eliminar_movimiento(id, cx))
-                .map(|_| format!("Movimiento #{} eliminado.", id))
+                .map(|_| match asociado_id {
+                    Some(asoc_id) => format!("Movimientos #{} y #{} eliminados.", id, asoc_id),
+                    None => format!("Movimiento #{} eliminado.", id),
+                })
                 .map_err(|err| err.to_string())
         },
         window,

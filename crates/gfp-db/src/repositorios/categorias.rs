@@ -231,6 +231,7 @@ mod tests {
                 tipo: DireccionFlujo::Salida,
                 descripcion: "Renta marzo".to_string(),
                 estado: EstadoTransaccion::Completado,
+                movimiento_asociado_id: None,
             })
             .unwrap();
 

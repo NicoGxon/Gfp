@@ -60,7 +60,7 @@ impl ServicioTransferencias {
             format!("Transferencia desde {}: {}", origen.nombre, descripcion_limpia)
         };
 
-        let mov_salida = ServicioMovimientos::registrar_interno(
+        let mut mov_salida = ServicioMovimientos::registrar_interno(
             repo_cuentas,
             repo_movimientos,
             SolicitudMovimiento {
@@ -76,6 +76,7 @@ impl ServicioTransferencias {
                 descripcion: desc_salida,
                 estado: EstadoTransaccion::Completado,
             },
+            None,
         )?;
 
         let mov_entrada = ServicioMovimientos::registrar_interno(
@@ -94,7 +95,11 @@ impl ServicioTransferencias {
                 descripcion: desc_entrada,
                 estado: EstadoTransaccion::Completado,
             },
+            Some(mov_salida.id),
         )?;
+
+        mov_salida.movimiento_asociado_id = Some(mov_entrada.id);
+        let mov_salida = repo_movimientos.actualizar(mov_salida)?;
 
         Ok((mov_salida, mov_entrada))
     }

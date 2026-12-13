@@ -33,7 +33,8 @@ CREATE TABLE IF NOT EXISTS movimientos (
     transaccion TEXT NOT NULL,
     tipo TEXT NOT NULL,
     descripcion TEXT NOT NULL,
-    estado TEXT NOT NULL
+    estado TEXT NOT NULL,
+    movimiento_asociado_id INTEGER REFERENCES movimientos(id) ON DELETE SET NULL
 );
 ";
 
