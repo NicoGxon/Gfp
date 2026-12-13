@@ -319,7 +319,7 @@ fn crud_moneda_completo() {
     assert_eq!(obtenida, moneda_usd());
     assert_eq!(ServicioMonedas::listar(&ctx.monedas).unwrap().len(), 2);
 
-    let actualizada = ServicioMonedas::actualizar(&mut ctx.monedas, "COP", 2).unwrap();
+    let actualizada = ServicioMonedas::actualizar(&mut ctx.monedas, &ctx.cuentas, "COP", 2).unwrap();
     assert_eq!(actualizada.decimales, 2);
 
     let eliminada = ServicioMonedas::eliminar(&mut ctx.monedas, &ctx.cuentas, "COP").unwrap();
@@ -348,11 +348,33 @@ fn eliminar_moneda_en_uso_falla() {
 }
 
 #[test]
+fn actualizar_decimales_moneda_en_uso_falla() {
+    let mut ctx = ContextoPrueba::con_cuentas_usd();
+
+    let res = ServicioMonedas::actualizar(&mut ctx.monedas, &ctx.cuentas, "USD", 0);
+    assert_eq!(
+        res,
+        Err(ErrorFinanzas::DecimalesMonedaEnUso("USD".to_string()))
+    );
+    assert_eq!(
+        ServicioMonedas::obtener(&ctx.monedas, "USD")
+            .unwrap()
+            .unwrap()
+            .decimales,
+        2
+    );
+
+    // Guardar sin cambiar los decimales sigue siendo válido
+    let sin_cambio = ServicioMonedas::actualizar(&mut ctx.monedas, &ctx.cuentas, "USD", 2).unwrap();
+    assert_eq!(sin_cambio.decimales, 2);
+}
+
+#[test]
 fn actualizar_y_eliminar_moneda_inexistente_falla() {
     let mut ctx = ContextoPrueba::vacio();
 
     assert_eq!(
-        ServicioMonedas::actualizar(&mut ctx.monedas, "EUR", 2),
+        ServicioMonedas::actualizar(&mut ctx.monedas, &ctx.cuentas, "EUR", 2),
         Err(ErrorFinanzas::MonedaNoEncontrada("EUR".to_string()))
     );
     assert_eq!(

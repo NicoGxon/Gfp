@@ -107,6 +107,10 @@ impl AppStore {
         &self.monedas
     }
 
+    pub fn moneda_en_uso(&self, codigo: &str) -> bool {
+        self.cuentas.iter().any(|c| c.moneda.codigo == codigo)
+    }
+
     pub fn categorias(&self) -> &[Categoria] {
         &self.categorias
     }
@@ -225,8 +229,9 @@ impl AppStore {
         decimales: u8,
         cx: &mut Context<Self>,
     ) -> Result<Moneda, ErrorFinanzas> {
-        let mut repo = self.db.monedas();
-        let actualizada = ServicioMonedas::actualizar(&mut repo, codigo, decimales)?;
+        let mut repo_mon = self.db.monedas();
+        let repo_cta = self.db.cuentas();
+        let actualizada = ServicioMonedas::actualizar(&mut repo_mon, &repo_cta, codigo, decimales)?;
         self.cargar_datos()?;
         cx.emit(AppStoreEvent::Actualizado);
         cx.notify();

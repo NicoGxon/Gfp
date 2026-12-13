@@ -202,7 +202,8 @@ fn flujo_completo_end_to_end() {
     .unwrap();
 
     // Actualizaciones de moneda y cuenta
-    let eur_act = ServicioMonedas::actualizar(&mut repo_monedas, &eur.codigo, 4).unwrap();
+    let eur_act =
+        ServicioMonedas::actualizar(&mut repo_monedas, &repo_cuentas, &eur.codigo, 4).unwrap();
     assert_eq!(eur_act.decimales, 4);
 
     let banco_act = ServicioCuentas::actualizar(
@@ -258,7 +259,20 @@ fn flujo_completo_end_to_end() {
         1
     );
 
-    // Moneda y categoría en uso no se pueden eliminar
+    // Moneda en uso no permite cambiar decimales ni eliminarse
+    let err_decimales = ServicioMonedas::actualizar(&mut repo_monedas, &repo_cuentas, "USD", 0);
+    assert_eq!(
+        err_decimales,
+        Err(ErrorFinanzas::DecimalesMonedaEnUso("USD".to_string()))
+    );
+    assert_eq!(
+        ServicioMonedas::obtener(&repo_monedas, "USD")
+            .unwrap()
+            .unwrap()
+            .decimales,
+        2
+    );
+
     let err_en_uso = ServicioMonedas::eliminar(&mut repo_monedas, &repo_cuentas, "USD");
     assert_eq!(
         err_en_uso,

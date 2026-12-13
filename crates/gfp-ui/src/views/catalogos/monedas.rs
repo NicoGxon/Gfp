@@ -15,6 +15,7 @@ use crate::store::AppStore;
 pub struct MonedaForm {
     store: Entity<AppStore>,
     editar_codigo: Option<String>,
+    moneda_en_uso: bool,
     codigo_input: Entity<InputState>,
     decimales_input: Entity<InputState>,
     error: Option<String>,
@@ -28,6 +29,9 @@ impl MonedaForm {
         cx: &mut Context<Self>,
     ) -> Self {
         let editar_codigo = inicial.map(|m| m.codigo.clone());
+        let moneda_en_uso = editar_codigo
+            .as_deref()
+            .is_some_and(|codigo| store.read(cx).moneda_en_uso(codigo));
         let decimales_inicial = inicial
             .map(|m| m.decimales.to_string())
             .unwrap_or_else(|| "2".to_string());
@@ -49,6 +53,7 @@ impl MonedaForm {
         Self {
             store,
             editar_codigo,
+            moneda_en_uso,
             codigo_input,
             decimales_input,
             error: None,
@@ -95,6 +100,8 @@ impl FormularioDialog for MonedaForm {
 impl Render for MonedaForm {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let editando = self.editar_codigo.is_some();
+        let bloqueada = self.moneda_en_uso;
+        let theme = cx.theme();
 
         v_flex()
             .gap_4()
@@ -106,9 +113,22 @@ impl Render for MonedaForm {
             ))
             .child(form_field(
                 "Decimales (0 a 8)",
-                Input::new(&self.decimales_input),
+                Input::new(&self.decimales_input).disabled(bloqueada),
                 cx,
             ))
+            .when(bloqueada, |el| {
+                el.child(
+                    div()
+                        .px_3()
+                        .py_2()
+                        .rounded(theme.radius)
+                        .border_1()
+                        .border_color(theme.border)
+                        .text_sm()
+                        .text_color(theme.muted_foreground)
+                        .child("No se pueden modificar los decimales porque esta moneda está en uso por una o más cuentas."),
+                )
+            })
             .when_some(self.error.clone(), |el, err| {
                 el.child(error_banner(err, cx))
             })

@@ -8,6 +8,7 @@ pub enum ErrorFinanzas {
     MonedaYaExiste(String),
     MonedaNoEncontrada(String),
     MonedaEnUso(String),
+    DecimalesMonedaEnUso(String),
     CategoriaNoEncontrada(CategoriaId),
     CategoriaEnUso(CategoriaId),
     CategoriaIncompatible {
@@ -41,6 +42,13 @@ impl fmt::Display for ErrorFinanzas {
                 write!(
                     f,
                     "No se puede eliminar la moneda '{}' porque está en uso",
+                    codigo
+                )
+            }
+            Self::DecimalesMonedaEnUso(codigo) => {
+                write!(
+                    f,
+                    "No se pueden modificar los decimales de la moneda '{}' porque está en uso por una o más cuentas",
                     codigo
                 )
             }

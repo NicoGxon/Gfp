@@ -26,16 +26,20 @@ impl ServicioMonedas {
         repo.listar()
     }
 
-    pub fn actualizar<R: RepositorioMonedas>(
-        repo: &mut R,
+    pub fn actualizar<M: RepositorioMonedas, C: RepositorioCuentas>(
+        repo_monedas: &mut M,
+        repo_cuentas: &C,
         codigo: &str,
         decimales: u8,
     ) -> Result<Moneda, ErrorFinanzas> {
-        let mut moneda = repo
+        let mut moneda = repo_monedas
             .obtener(codigo)?
             .ok_or_else(|| ErrorFinanzas::MonedaNoEncontrada(codigo.to_string()))?;
+        if moneda.decimales != decimales && repo_cuentas.existe_con_moneda(codigo)? {
+            return Err(ErrorFinanzas::DecimalesMonedaEnUso(codigo.to_string()));
+        }
         moneda.decimales = decimales;
-        repo.actualizar(moneda)
+        repo_monedas.actualizar(moneda)
     }
 
     pub fn eliminar<M: RepositorioMonedas, C: RepositorioCuentas>(
