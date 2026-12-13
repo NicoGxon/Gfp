@@ -18,7 +18,8 @@ const DB_POR_DEFECTO: &str = "principal.db";
 /// ├── config.toml
 /// ├── databases/
 /// │   └── principal.db
-/// └── fonts/
+/// ├── fonts/
+/// └── themes/
 /// ```
 ///
 /// Resolución de `<raiz>`:
@@ -177,6 +178,7 @@ mod tests {
         assert!(dir.raiz().is_dir());
         assert!(dir.carpeta_databases().is_dir());
         assert!(dir.carpeta_fonts().is_dir());
+        assert!(dir.carpeta_themes().is_dir());
         assert_eq!(dir.archivo_config(), base.join("config.toml"));
         assert_eq!(
             dir.db_por_defecto(),

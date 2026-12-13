@@ -113,10 +113,7 @@ impl AppStore {
         apariencia: AparienciaConfig,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
-        let mut nueva_config = self.config.clone();
-        nueva_config.apariencia = apariencia;
-        nueva_config.guardar(&self.directorio)?;
-        self.config = nueva_config;
+        self.config.guardar_apariencia(&self.directorio, apariencia)?;
         cx.emit(AppStoreEvent::Actualizado);
         cx.notify();
         Ok(())
