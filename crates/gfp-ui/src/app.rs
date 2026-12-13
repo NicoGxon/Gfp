@@ -1,3 +1,4 @@
+use gfp_config::VistaInicial as Seccion;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::sidebar::{
@@ -14,38 +15,12 @@ use crate::views::{
     abrir_dialog_configuracion, CatalogosView, CuentasView, MovimientosView, ResumenView,
 };
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Seccion {
-    Resumen,
-    Movimientos,
-    Cuentas,
-    Catalogos,
-}
-
-impl Seccion {
-    pub(crate) const TODAS: [Seccion; 4] = [
-        Seccion::Resumen,
-        Seccion::Movimientos,
-        Seccion::Cuentas,
-        Seccion::Catalogos,
-    ];
-
-    pub(crate) fn etiqueta(self) -> &'static str {
-        match self {
-            Seccion::Resumen => "Resumen",
-            Seccion::Movimientos => "Movimientos",
-            Seccion::Cuentas => "Cuentas",
-            Seccion::Catalogos => "Catálogos",
-        }
-    }
-
-    fn icono(self) -> IconName {
-        match self {
-            Seccion::Resumen => IconName::LayoutDashboard,
-            Seccion::Movimientos => IconName::ArrowLeftRight,
-            Seccion::Cuentas => IconName::Wallet,
-            Seccion::Catalogos => IconName::Tags,
-        }
+fn icono_seccion(seccion: Seccion) -> IconName {
+    match seccion {
+        Seccion::Resumen => IconName::LayoutDashboard,
+        Seccion::Movimientos => IconName::ArrowLeftRight,
+        Seccion::Cuentas => IconName::Wallet,
+        Seccion::Catalogos => IconName::Tags,
     }
 }
 
@@ -116,7 +91,7 @@ impl Render for GfpApp {
 
         let menu_items = Seccion::TODAS.into_iter().map(|seccion| {
             SidebarMenuItem::new(seccion.etiqueta())
-                .icon(seccion.icono())
+                .icon(icono_seccion(seccion))
                 .active(self.seccion_activa == seccion)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.seleccionar(seccion, cx);

@@ -1,0 +1,120 @@
+use gfp_config::{AparienciaConfig, Configuracion};
+use gpui_kit::Context;
+use gpui_kit::component::theme::Theme;
+
+use crate::apariencia::aplicar_apariencia;
+
+/// El borrador nunca modifica el estado persistente hasta confirmar.
+/// El tema capturado incluye los atributos de GPUI ajenos al archivo TOML.
+pub(super) struct SesionConfiguracion {
+    borrador: Configuracion,
+    tema_anterior: Option<Theme>,
+}
+
+impl SesionConfiguracion {
+    pub fn new(mut borrador: Configuracion, monedas: &[String]) -> Self {
+        borrador.formato.moneda_predeterminada = borrador
+            .formato
+            .moneda_predeterminada
+            .filter(|codigo| monedas.contains(codigo))
+            .or_else(|| monedas.first().cloned());
+        Self {
+            borrador,
+            tema_anterior: None,
+        }
+    }
+
+    pub fn borrador(&self) -> &Configuracion {
+        &self.borrador
+    }
+
+    fn editar(&mut self, cambio: impl FnOnce(&mut Configuracion)) -> bool {
+        let mut anterior = self.borrador.apariencia.clone();
+        cambio(&mut self.borrador);
+        // El estado inicial de la barra no altera la ventana actual.
+        anterior.sidebar_colapsada_inicio = self.borrador.apariencia.sidebar_colapsada_inicio;
+        anterior != self.borrador.apariencia
+    }
+
+    pub fn actualizar(&mut self, cambio: impl FnOnce(&mut Configuracion), cx: &mut Context<Self>) {
+        if self.editar(cambio) {
+            self.tema_anterior
+                .get_or_insert_with(|| Theme::global(cx).clone());
+            aplicar_apariencia(&self.borrador.apariencia, cx);
+        }
+        cx.notify();
+    }
+
+    pub fn guardar(
+        &mut self,
+        persistir: impl FnOnce(AparienciaConfig) -> Result<(), String>,
+    ) -> Result<(), String> {
+        persistir(self.borrador.apariencia.clone())?;
+        self.tema_anterior = None;
+        Ok(())
+    }
+
+    /// GPUI notifica el cierre tanto al aceptar como al descartar el diálogo.
+    /// Solo una previsualización sin confirmar necesita restauración.
+    pub fn cerrar(&mut self) -> Option<Theme> {
+        self.tema_anterior.take()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gfp_config::FormatoFecha;
+
+    #[test]
+    fn la_moneda_del_borrador_debe_existir_en_el_catalogo() {
+        let mut config = Configuracion::default();
+        config.formato.moneda_predeterminada = Some("EUR".into());
+        let crear = |monedas: &[String]| {
+            SesionConfiguracion::new(config.clone(), monedas)
+                .borrador
+                .formato
+                .moneda_predeterminada
+        };
+        assert_eq!(crear(&[]), None);
+        assert_eq!(crear(&["USD".into(), "COP".into()]).as_deref(), Some("USD"));
+        assert_eq!(crear(&["USD".into(), "EUR".into()]).as_deref(), Some("EUR"));
+    }
+
+    #[test]
+    fn solo_los_cambios_visuales_necesitan_previsualizacion() {
+        let mut sesion = SesionConfiguracion::new(Configuracion::default(), &[]);
+        assert!(!sesion.editar(|c| c.formato.formato_fecha = FormatoFecha::Latam));
+        assert!(!sesion.editar(|c| c.apariencia.sidebar_colapsada_inicio = true));
+        assert!(sesion.editar(|c| c.apariencia.tema = "Neon".into()));
+        assert!(!sesion.editar(|c| c.apariencia.tema = "Neon".into()));
+        assert!(sesion.editar(|c| c.apariencia.fuente_ui = None));
+    }
+
+    #[test]
+    fn cancelar_devuelve_una_sola_vez_el_tema_original() {
+        let mut sesion = SesionConfiguracion::new(Configuracion::default(), &[]);
+        let mut original = Theme::default();
+        original.font_family = "Minipax".into();
+        sesion.tema_anterior = Some(original);
+        sesion.editar(|c| c.apariencia.fuente_ui = None);
+        assert_eq!(sesion.cerrar().unwrap().font_family, "Minipax");
+        assert!(sesion.cerrar().is_none());
+    }
+
+    #[test]
+    fn solo_se_descarta_el_respaldo_al_guardar_con_exito() {
+        let mut sesion = SesionConfiguracion::new(Configuracion::default(), &[]);
+        sesion.tema_anterior = Some(Theme::default());
+        sesion.editar(|c| c.apariencia.tema = "Neon".into());
+        assert!(sesion.guardar(|_| Err("Disco lleno".into())).is_err());
+        assert!(sesion.tema_anterior.is_some());
+        sesion
+            .guardar(|apariencia| {
+                assert_eq!(apariencia.tema, "Neon");
+                Ok(())
+            })
+            .unwrap();
+        assert!(sesion.cerrar().is_none());
+    }
+}
