@@ -1,12 +1,14 @@
+use super::campos::CamposOperacion;
+use crate::components::form::{desplegable, fila_campos, segmentos};
 use chrono::Local;
 use gfp_dominio::entidades::{
     Categoria, CategoriaId, ClasificacionTransaccion, Cuenta, Dinero, DireccionFlujo,
-    EstadoTransaccion, Movimiento, MovimientoId, NaiveDate,
+    EstadoTransaccion, Movimiento, MovimientoId,
 };
 use gfp_dominio::servicios::movimiento_servicio::SolicitudMovimiento;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{Input, InputState};
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::component::v_flex;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
@@ -14,7 +16,7 @@ use crate::components::dialogs::{
     FormularioDialog, abrir_dialog_confirmar, abrir_dialog_formulario,
 };
 use crate::components::form::{error_banner, form_field, toggle_button};
-use crate::format::{formatear_dinero, formatear_monto_editable, parsear_monto};
+use crate::format::{formatear_dinero, formatear_monto_editable};
 use crate::store::AppStore;
 
 pub struct MovimientoForm {
@@ -27,8 +29,7 @@ pub struct MovimientoForm {
     tipo: DireccionFlujo,
     categoria_id: Option<CategoriaId>,
     estado: EstadoTransaccion,
-    fecha_input: Entity<InputState>,
-    monto_input: Entity<InputState>,
+    operacion: CamposOperacion,
     descripcion_input: Entity<InputState>,
     error: Option<String>,
 }
@@ -60,8 +61,8 @@ impl MovimientoForm {
             .unwrap_or(EstadoTransaccion::Completado);
 
         let fecha_inicial = inicial
-            .map(|m| m.fecha.format("%Y-%m-%d").to_string())
-            .unwrap_or_else(|| Local::now().date_naive().format("%Y-%m-%d").to_string());
+            .map(|m| m.fecha)
+            .unwrap_or_else(|| Local::now().date_naive());
 
         let monto_inicial = inicial
             .map(|m| {
@@ -75,15 +76,10 @@ impl MovimientoForm {
 
         let descripcion_inicial = inicial.map(|m| m.descripcion.clone()).unwrap_or_default();
 
-        let fecha_input = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder("YYYY-MM-DD")
-                .default_value(fecha_inicial)
-        });
-
-        let monto_input = crate::components::money_input::campo_monto(
+        let operacion = CamposOperacion::new(
+            fecha_inicial,
             monto_inicial,
-            store.read(cx).formato_numero(),
+            store.read(cx).configuracion().formato.clone(),
             window,
             cx,
         );
@@ -107,8 +103,7 @@ impl MovimientoForm {
             tipo,
             categoria_id,
             estado,
-            fecha_input,
-            monto_input,
+            operacion,
             descripcion_input,
             error: None,
         }
@@ -126,12 +121,11 @@ impl MovimientoForm {
         let es_entrada = self.tipo == DireccionFlujo::Entrada;
         let es_salida = self.tipo == DireccionFlujo::Salida;
 
-        h_flex()
-            .gap_2()
+        segmentos(cx)
             .child(
                 toggle_button(
                     "mov-tipo-gasto",
-                    "Gasto (Salida)",
+                    "Gasto",
                     Some(IconName::ArrowUpRight),
                     es_salida,
                     cx.listener(|this, _, _, cx| this.cambiar_tipo(DireccionFlujo::Salida, cx)),
@@ -141,7 +135,7 @@ impl MovimientoForm {
             .child(
                 toggle_button(
                     "mov-tipo-ingreso",
-                    "Ingreso (Entrada)",
+                    "Ingreso",
                     Some(IconName::ArrowDownLeft),
                     es_entrada,
                     cx.listener(|this, _, _, cx| this.cambiar_tipo(DireccionFlujo::Entrada, cx)),
@@ -159,68 +153,45 @@ impl MovimientoForm {
             .into_any_element();
         }
 
-        let cuenta_idx = self.cuenta_idx;
-        h_flex()
-            .flex_wrap()
-            .gap_2()
-            .children(self.cuentas.iter().enumerate().map(|(idx, cuenta)| {
-                toggle_button(
-                    ("mov-cta", idx),
-                    format!("{} ({})", cuenta.nombre, cuenta.moneda.codigo),
-                    None,
-                    idx == cuenta_idx,
-                    cx.listener(move |this, _, _, cx| {
-                        this.cuenta_idx = idx;
-                        cx.notify();
-                    }),
-                )
-            }))
-            .into_any_element()
+        let opciones = self
+            .cuentas
+            .iter()
+            .enumerate()
+            .map(|(idx, cuenta)| (idx, format!("{} ({})", cuenta.nombre, cuenta.moneda.codigo)))
+            .collect();
+        desplegable(
+            "mov-cuenta",
+            opciones,
+            self.cuenta_idx,
+            |this, idx| this.cuenta_idx = idx,
+            cx,
+        )
+        .into_any_element()
     }
 
     fn render_selector_categoria(&self, cx: &Context<Self>) -> impl IntoElement {
-        let cat_sel = self.categoria_id;
-        let compatibles: Vec<_> = self
-            .categorias
-            .iter()
-            .filter(|c| c.tipo == self.tipo)
-            .cloned()
+        let opciones = std::iter::once((None, "Sin categoría".into()))
+            .chain(
+                self.categorias
+                    .iter()
+                    .filter(|cat| cat.tipo == self.tipo)
+                    .map(|cat| (Some(cat.id), cat.nombre.clone())),
+            )
             .collect();
-
-        h_flex()
-            .flex_wrap()
-            .gap_2()
-            .child(toggle_button(
-                "mov-cat-ninguna",
-                "Sin categoría",
-                None,
-                cat_sel.is_none(),
-                cx.listener(|this, _, _, cx| {
-                    this.categoria_id = None;
-                    cx.notify();
-                }),
-            ))
-            .children(compatibles.into_iter().map(|cat| {
-                let id = cat.id;
-                toggle_button(
-                    ("mov-cat", id.0 as usize),
-                    cat.nombre,
-                    None,
-                    cat_sel == Some(id),
-                    cx.listener(move |this, _, _, cx| {
-                        this.categoria_id = Some(id);
-                        cx.notify();
-                    }),
-                )
-            }))
+        desplegable(
+            "mov-categoria",
+            opciones,
+            self.categoria_id,
+            |this, id| this.categoria_id = id,
+            cx,
+        )
     }
 
     fn render_selector_estado(&self, cx: &Context<Self>) -> impl IntoElement {
         let completado = self.estado == EstadoTransaccion::Completado;
         let pendiente = self.estado == EstadoTransaccion::Pendiente;
 
-        h_flex()
-            .gap_2()
+        segmentos(cx)
             .child(
                 toggle_button(
                     "mov-est-completado",
@@ -256,21 +227,7 @@ impl FormularioDialog for MovimientoForm {
             return Err("Primero debes crear al menos una cuenta.".to_string());
         };
 
-        let fecha_str = self.fecha_input.read(cx).value().trim().to_string();
-        let fecha = NaiveDate::parse_from_str(&fecha_str, "%Y-%m-%d")
-            .map_err(|_| "Fecha inválida. Usa el formato YYYY-MM-DD.".to_string())?;
-
-        let monto_str = self.monto_input.read(cx).value();
-        let monto = parsear_monto(
-            &monto_str,
-            cuenta.moneda.decimales,
-            false,
-            self.store.read(cx).formato_numero(),
-        )
-        .map_err(|msg| format!("Monto inválido: {}", msg))?;
-        if monto <= 0 {
-            return Err("El monto debe ser mayor que cero.".to_string());
-        }
+        let (fecha, monto) = self.operacion.validar(&cuenta.moneda, cx)?;
 
         let descripcion = self.descripcion_input.read(cx).value().trim().to_string();
         let tipo = self.tipo.clone();
@@ -320,7 +277,7 @@ impl FormularioDialog for MovimientoForm {
     }
 
     fn establecer_error(&mut self, error: Option<String>, cx: &mut Context<Self>) {
-        self.error = error;
+        self.error = error.filter(|_| !self.operacion.tiene_errores());
         cx.notify();
     }
 }
@@ -333,30 +290,20 @@ impl Render for MovimientoForm {
         };
 
         v_flex()
-            .gap_4()
-            .py_2()
-            .child(form_field("Tipo", self.render_selector_flujo(cx), cx))
-            .child(form_field("Cuenta", self.render_selector_cuenta(cx), cx))
-            .child(form_field(
-                "Categoría (opcional)",
-                self.render_selector_categoria(cx),
-                cx,
+            .gap_3()
+            .child(fila_campos(
+                form_field("Tipo", self.render_selector_flujo(cx), cx),
+                form_field("Estado", self.render_selector_estado(cx), cx),
             ))
-            .child(
-                h_flex()
-                    .gap_3()
-                    .child(div().flex_1().child(form_field(
-                        "Fecha (YYYY-MM-DD)",
-                        Input::new(&self.fecha_input),
-                        cx,
-                    )))
-                    .child(div().flex_1().child(form_field(
-                        etiqueta_monto,
-                        Input::new(&self.monto_input).text_right(),
-                        cx,
-                    ))),
-            )
-            .child(form_field("Estado", self.render_selector_estado(cx), cx))
+            .child(fila_campos(
+                form_field("Cuenta", self.render_selector_cuenta(cx), cx),
+                form_field(
+                    "Categoría (opcional)",
+                    self.render_selector_categoria(cx),
+                    cx,
+                ),
+            ))
+            .child(self.operacion.fila(etiqueta_monto, cx))
             .child(form_field(
                 "Descripción",
                 Input::new(&self.descripcion_input),

@@ -33,11 +33,11 @@ impl Configuracion {
         &mut self,
         directorio: &DirectorioApp,
         apariencia: AparienciaConfig,
-        numero: crate::FormatoNumero,
+        formato: crate::FormatoConfig,
     ) -> Result<(), String> {
         let mut nueva = Self::leer(directorio)?.unwrap_or_else(|| self.clone());
         nueva.apariencia = apariencia;
-        nueva.formato.formato_numero = numero;
+        nueva.formato = formato;
         nueva.guardar(directorio)?;
         *self = nueva;
         Ok(())
@@ -132,7 +132,7 @@ mod tests {
         };
         assert!(
             config
-                .guardar_interfaz(&dir, cambio, FormatoNumero::PuntoDecimal)
+                .guardar_interfaz(&dir, cambio, Default::default())
                 .is_err()
         );
         assert_eq!(config, Configuracion::default());
@@ -148,17 +148,15 @@ mod tests {
         let dir = dir_temporal("solo_apariencia");
         let mut config = Configuracion::cargar(&dir).unwrap();
         let mut editada = config.clone();
-        editada.formato.vista_inicial = VistaInicial::Cuentas;
         editada.base_datos_activa = Some("otra.db".into());
         editada.guardar(&dir).unwrap();
+        editada.formato.vista_inicial = VistaInicial::Cuentas;
+        editada.formato.moneda_predeterminada = Some("COP".into());
+        editada.formato.formato_fecha = FormatoFecha::Latam;
         editada.formato.formato_numero = FormatoNumero::PuntoDecimal;
         editada.apariencia.tema = "Neon".into();
         config
-            .guardar_interfaz(
-                &dir,
-                editada.apariencia.clone(),
-                FormatoNumero::PuntoDecimal,
-            )
+            .guardar_interfaz(&dir, editada.apariencia.clone(), editada.formato.clone())
             .unwrap();
         assert_eq!(config, editada);
         assert_eq!(Configuracion::cargar(&dir).unwrap(), editada);

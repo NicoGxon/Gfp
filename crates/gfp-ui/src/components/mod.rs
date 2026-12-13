@@ -1,5 +1,6 @@
 pub mod badges;
 pub mod dialogs;
+pub mod fecha;
 pub mod form;
 pub mod list;
 pub mod money_input;

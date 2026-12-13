@@ -70,9 +70,9 @@ pub fn abrir_dialog_configuracion(store: Entity<AppStore>, window: &mut Window, 
             .footer(pie(cx))
             .on_ok(move |_, window, cx| {
                 let resultado = guardar.update(cx, |s, cx| {
-                    s.guardar(|apariencia, numero| {
+                    s.guardar(|apariencia, formato| {
                         store.update(cx, |datos, cx| {
-                            datos.guardar_interfaz(apariencia, numero, cx)
+                            datos.guardar_interfaz(apariencia, formato, cx)
                         })
                     })
                 });
@@ -113,7 +113,7 @@ fn pie(cx: &App) -> impl IntoElement + use<> {
                 .flex_1()
                 .text_sm()
                 .text_color(cx.theme().muted_foreground)
-                .child("Se guardan la apariencia, el formato numérico y el estado inicial de la barra."),
+                .child("La vista y la barra de inicio se aplican al volver a abrir GFP."),
         )
         .child(
             Button::new("cfg-cancelar")

@@ -5,6 +5,7 @@ edition = "2024"
 
 [dependencies]
 chrono = { workspace = true }
+jiff = "1"
 gfp-config = { path = "../gfp-config" }
 gfp-db = { path = "../gfp-db" }
 gfp-dominio = { path = "../gfp-dominio" }

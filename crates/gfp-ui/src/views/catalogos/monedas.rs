@@ -104,17 +104,10 @@ impl Render for MonedaForm {
         let theme = cx.theme();
 
         v_flex()
-            .gap_4()
-            .py_2()
-            .child(form_field(
-                "Código ISO",
-                Input::new(&self.codigo_input).disabled(editando),
-                cx,
-            ))
-            .child(form_field(
-                "Decimales (0 a 8)",
-                Input::new(&self.decimales_input).disabled(bloqueada),
-                cx,
+            .gap_3()
+            .child(crate::components::form::fila_campos(
+                form_field("Código ISO", Input::new(&self.codigo_input).disabled(editando), cx),
+                form_field("Decimales (0 a 8)", Input::new(&self.decimales_input).disabled(bloqueada), cx),
             ))
             .when(bloqueada, |el| {
                 el.child(

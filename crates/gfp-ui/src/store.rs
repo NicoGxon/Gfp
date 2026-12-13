@@ -92,6 +92,10 @@ impl AppStore {
         &self.config
     }
 
+    pub fn formato_fecha(&self) -> gfp_config::FormatoFecha {
+        self.config.formato.formato_fecha
+    }
+
     pub fn formato_numero(&self) -> gfp_config::FormatoNumero {
         self.config.formato.formato_numero
     }
@@ -99,11 +103,11 @@ impl AppStore {
     pub fn guardar_interfaz(
         &mut self,
         apariencia: AparienciaConfig,
-        numero: gfp_config::FormatoNumero,
+        formato: gfp_config::FormatoConfig,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
         self.config
-            .guardar_interfaz(&self.directorio, apariencia, numero)?;
+            .guardar_interfaz(&self.directorio, apariencia, formato)?;
         cx.emit(AppStoreEvent::Actualizado);
         cx.notify();
         Ok(())

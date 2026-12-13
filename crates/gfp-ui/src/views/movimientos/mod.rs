@@ -1,3 +1,4 @@
+mod campos;
 pub(super) mod formulario;
 mod transferencia;
 
@@ -5,14 +6,12 @@ use gfp_dominio::entidades::{CuentaId, Movimiento};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::scroll::ScrollableElement;
-use gpui_kit::component::{
-    ActiveTheme, Disableable, Sizable, StyledExt, WindowExt, h_flex, v_flex,
-};
+use gpui_kit::component::{ActiveTheme, Disableable, StyledExt, WindowExt, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use crate::components::badges::{tag_clasificacion, tag_estado};
-use crate::components::form::toggle_button;
+use crate::components::form::desplegable;
 use crate::components::{EmptyState, PageHeader, RowActions};
 use crate::format::{etiqueta_clasificacion, etiqueta_estado, formatear_dinero};
 use crate::store::{AppStore, AppStoreEvent};
@@ -55,7 +54,13 @@ pub struct MovimientosView {
 
 impl MovimientosView {
     pub fn new(store: Entity<AppStore>, cx: &mut Context<Self>) -> Self {
-        let subscription = cx.subscribe(&store, |_this, _store, _event: &AppStoreEvent, cx| {
+        let subscription = cx.subscribe(&store, |this, store, _event: &AppStoreEvent, cx| {
+            if this
+                .filtro_cuenta
+                .is_some_and(|id| !store.read(cx).cuentas().iter().any(|c| c.id == id))
+            {
+                this.filtro_cuenta = None;
+            }
             cx.notify();
         });
         Self {
@@ -66,41 +71,22 @@ impl MovimientosView {
     }
 
     fn render_filtros(&self, cx: &Context<Self>) -> impl IntoElement {
-        let cuentas = self.store.read(cx).cuentas().to_vec();
-        let filtro_actual = self.filtro_cuenta;
-
-        h_flex()
-            .w_full()
-            .flex_wrap()
-            .items_center()
-            .gap_2()
-            .child(
-                toggle_button(
-                    "filtro-cta-todas",
-                    "Todas las cuentas",
-                    None,
-                    filtro_actual.is_none(),
-                    cx.listener(|this, _, _, cx| {
-                        this.filtro_cuenta = None;
-                        cx.notify();
-                    }),
-                )
-                .small(),
+        let opciones = std::iter::once((None, "Todas las cuentas".into()))
+            .chain(
+                self.store
+                    .read(cx)
+                    .cuentas()
+                    .iter()
+                    .map(|c| (Some(c.id), format!("{} ({})", c.nombre, c.moneda.codigo))),
             )
-            .children(cuentas.into_iter().map(|cuenta| {
-                let id = cuenta.id;
-                toggle_button(
-                    ("filtro-cta", id.0 as usize),
-                    cuenta.nombre,
-                    None,
-                    filtro_actual == Some(id),
-                    cx.listener(move |this, _, _, cx| {
-                        this.filtro_cuenta = Some(id);
-                        cx.notify();
-                    }),
-                )
-                .small()
-            }))
+            .collect();
+        div().w(px(260.)).child(desplegable(
+            "filtro-cuenta",
+            opciones,
+            self.filtro_cuenta,
+            |this, id| this.filtro_cuenta = id,
+            cx,
+        ))
     }
 }
 
@@ -117,7 +103,7 @@ impl Render for MovimientosView {
             .filter(|m| filtro_cuenta.is_none_or(|id| m.cuenta_id == id))
             .map(|m| FilaMovimiento {
                 movimiento: m.clone(),
-                fecha: m.fecha.to_string(),
+                fecha: m.fecha.format(store.formato_fecha().patron()).to_string(),
                 descripcion: if m.descripcion.is_empty() {
                     "(Sin descripción)".to_string()
                 } else {

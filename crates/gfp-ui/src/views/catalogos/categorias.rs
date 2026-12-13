@@ -91,17 +91,15 @@ impl Render for CategoriaForm {
         let es_salida = self.tipo == DireccionFlujo::Salida;
 
         v_flex()
-            .gap_4()
-            .py_2()
+            .gap_3()
             .child(form_field("Nombre", Input::new(&self.nombre_input), cx))
             .child(form_field(
                 "Tipo de flujo",
-                h_flex()
-                    .gap_2()
+                crate::components::form::segmentos(cx)
                     .child(
                         toggle_button(
                             "cat-tipo-entrada",
-                            "Entrada (Ingreso)",
+                            "Ingreso",
                             Some(IconName::ArrowDownLeft),
                             es_entrada,
                             cx.listener(|this, _, _, cx| {
@@ -114,7 +112,7 @@ impl Render for CategoriaForm {
                     .child(
                         toggle_button(
                             "cat-tipo-salida",
-                            "Salida (Gasto)",
+                            "Gasto",
                             Some(IconName::ArrowUpRight),
                             es_salida,
                             cx.listener(|this, _, _, cx| {

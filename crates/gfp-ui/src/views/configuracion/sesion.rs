@@ -47,11 +47,11 @@ impl SesionConfiguracion {
 
     pub fn guardar(
         &mut self,
-        persistir: impl FnOnce(AparienciaConfig, gfp_config::FormatoNumero) -> Result<(), String>,
+        persistir: impl FnOnce(AparienciaConfig, gfp_config::FormatoConfig) -> Result<(), String>,
     ) -> Result<(), String> {
         persistir(
             self.borrador.apariencia.clone(),
-            self.borrador.formato.formato_numero,
+            self.borrador.formato.clone(),
         )?;
         self.tema_anterior = None;
         Ok(())
@@ -106,6 +106,30 @@ mod tests {
     }
 
     #[test]
+    fn al_guardar_se_envian_todas_las_preferencias_generales() {
+        let mut sesion =
+            SesionConfiguracion::new(Configuracion::default(), &["COP".into(), "USD".into()]);
+        sesion.editar(|cfg| {
+            cfg.formato.vista_inicial = gfp_config::VistaInicial::Cuentas;
+            cfg.formato.moneda_predeterminada = Some("USD".into());
+            cfg.formato.formato_fecha = FormatoFecha::Latam;
+            cfg.formato.formato_numero = gfp_config::FormatoNumero::PuntoDecimal;
+        });
+        sesion
+            .guardar(|_, formato| {
+                assert_eq!(formato.vista_inicial, gfp_config::VistaInicial::Cuentas);
+                assert_eq!(formato.moneda_predeterminada.as_deref(), Some("USD"));
+                assert_eq!(formato.formato_fecha, FormatoFecha::Latam);
+                assert_eq!(
+                    formato.formato_numero,
+                    gfp_config::FormatoNumero::PuntoDecimal
+                );
+                Ok(())
+            })
+            .unwrap();
+    }
+
+    #[test]
     fn solo_se_descarta_el_respaldo_al_guardar_con_exito() {
         let mut sesion = SesionConfiguracion::new(Configuracion::default(), &[]);
         sesion.tema_anterior = Some(Theme::default());
@@ -113,8 +137,11 @@ mod tests {
         assert!(sesion.guardar(|_, _| Err("Disco lleno".into())).is_err());
         assert!(sesion.tema_anterior.is_some());
         sesion
-            .guardar(|apariencia, numero| {
-                assert_eq!(numero, gfp_config::FormatoNumero::ComaDecimal);
+            .guardar(|apariencia, formato| {
+                assert_eq!(
+                    formato.formato_numero,
+                    gfp_config::FormatoNumero::ComaDecimal
+                );
                 assert_eq!(apariencia.tema, "Neon");
                 Ok(())
             })

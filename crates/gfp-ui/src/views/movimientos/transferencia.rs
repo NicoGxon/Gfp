@@ -1,14 +1,15 @@
+use super::campos::CamposOperacion;
 use chrono::Local;
-use gfp_dominio::entidades::{Cuenta, NaiveDate};
+use gfp_dominio::entidades::Cuenta;
 use gfp_dominio::servicios::transferencia_servicio::SolicitudTransferencia;
 use gpui_kit::component::input::{Input, InputState};
-use gpui_kit::component::{ActiveTheme, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use crate::components::dialogs::{FormularioDialog, abrir_dialog_formulario};
-use crate::components::form::{error_banner, form_field, toggle_button};
-use crate::format::{formatear_dinero, parsear_monto};
+use crate::components::form::{desplegable, error_banner, fila_campos, form_field};
+use crate::format::formatear_dinero;
 use crate::store::AppStore;
 
 pub struct TransferenciaForm {
@@ -16,8 +17,7 @@ pub struct TransferenciaForm {
     cuentas: Vec<Cuenta>,
     origen_idx: usize,
     destino_idx: usize,
-    fecha_input: Entity<InputState>,
-    monto_input: Entity<InputState>,
+    operacion: CamposOperacion,
     descripcion_input: Entity<InputState>,
     error: Option<String>,
 }
@@ -25,18 +25,18 @@ pub struct TransferenciaForm {
 impl TransferenciaForm {
     pub fn new(store: Entity<AppStore>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let cuentas = store.read(cx).cuentas().to_vec();
-        let destino_idx = if cuentas.len() > 1 { 1 } else { 0 };
-        let hoy = Local::now().date_naive().format("%Y-%m-%d").to_string();
-
-        let fecha_input = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder("YYYY-MM-DD")
-                .default_value(hoy)
-        });
-
-        let monto_input = crate::components::money_input::campo_monto(
+        let destino_idx = cuentas
+            .first()
+            .and_then(|origen| {
+                cuentas
+                    .iter()
+                    .position(|c| c.id != origen.id && c.moneda == origen.moneda)
+            })
+            .unwrap_or(usize::from(cuentas.len() > 1));
+        let operacion = CamposOperacion::new(
+            Local::now().date_naive(),
             String::new(),
-            store.read(cx).formato_numero(),
+            store.read(cx).configuracion().formato.clone(),
             window,
             cx,
         );
@@ -50,8 +50,7 @@ impl TransferenciaForm {
             cuentas,
             origen_idx: 0,
             destino_idx,
-            fecha_input,
-            monto_input,
+            operacion,
             descripcion_input,
             error: None,
         }
@@ -64,26 +63,24 @@ impl TransferenciaForm {
         es_origen: bool,
         cx: &Context<Self>,
     ) -> AnyElement {
-        h_flex()
-            .flex_wrap()
-            .gap_2()
-            .children(self.cuentas.iter().enumerate().map(|(idx, cuenta)| {
-                toggle_button(
-                    (id_prefix, idx),
-                    format!("{} ({})", cuenta.nombre, cuenta.moneda.codigo),
-                    None,
-                    idx == seleccionada,
-                    cx.listener(move |this, _, _, cx| {
-                        if es_origen {
-                            this.origen_idx = idx;
-                        } else {
-                            this.destino_idx = idx;
-                        }
-                        cx.notify();
-                    }),
-                )
-            }))
-            .into_any_element()
+        let opciones = self
+            .cuentas
+            .iter()
+            .enumerate()
+            .map(|(idx, cuenta)| (idx, format!("{} ({})", cuenta.nombre, cuenta.moneda.codigo)))
+            .collect();
+        desplegable(
+            id_prefix,
+            opciones,
+            seleccionada,
+            if es_origen {
+                |this: &mut Self, idx| this.origen_idx = idx
+            } else {
+                |this: &mut Self, idx| this.destino_idx = idx
+            },
+            cx,
+        )
+        .into_any_element()
     }
 }
 
@@ -96,20 +93,12 @@ impl FormularioDialog for TransferenciaForm {
             return Err("Necesitas al menos 2 cuentas registradas.".to_string());
         };
 
-        let fecha_str = self.fecha_input.read(cx).value().trim().to_string();
-        let fecha = NaiveDate::parse_from_str(&fecha_str, "%Y-%m-%d")
-            .map_err(|_| "Fecha inválida. Usa el formato YYYY-MM-DD.".to_string())?;
-
-        let monto_str = self.monto_input.read(cx).value();
-        let monto = parsear_monto(
-            &monto_str,
-            origen.moneda.decimales,
-            false,
-            self.store.read(cx).formato_numero(),
-        )
-        .map_err(|msg| format!("Monto inválido: {}", msg))?;
-        if monto <= 0 {
-            return Err("El monto a transferir debe ser mayor que cero.".to_string());
+        let (fecha, monto) = self.operacion.validar(&origen.moneda, cx)?;
+        if origen.id == destino.id {
+            return Err("Elige una cuenta de destino distinta de la de origen.".into());
+        }
+        if origen.moneda.codigo != destino.moneda.codigo {
+            return Err("Las cuentas deben tener la misma moneda.".into());
         }
 
         let descripcion = self.descripcion_input.read(cx).value().trim().to_string();
@@ -138,7 +127,7 @@ impl FormularioDialog for TransferenciaForm {
     }
 
     fn establecer_error(&mut self, error: Option<String>, cx: &mut Context<Self>) {
-        self.error = error;
+        self.error = error.filter(|_| !self.operacion.tiene_errores());
         cx.notify();
     }
 }
@@ -160,7 +149,7 @@ impl Render for TransferenciaForm {
                 .text_sm()
                 .text_color(cx.theme().muted_foreground)
                 .child(format!(
-                    "Saldo actual: {}",
+                    "Saldo: {}",
                     formatear_dinero(cuenta.saldo, &cuenta.moneda, formato)
                 ))
         };
@@ -170,34 +159,26 @@ impl Render for TransferenciaForm {
         };
 
         v_flex()
-            .gap_4()
-            .py_2()
-            .child(form_field(
-                "Cuenta de origen",
-                self.render_selector_cuentas("trf-origen", self.origen_idx, true, cx),
-                cx,
-            ))
-            .child(saldo(&self.cuentas[self.origen_idx]))
-            .child(form_field(
-                "Cuenta de destino",
-                self.render_selector_cuentas("trf-destino", self.destino_idx, false, cx),
-                cx,
-            ))
-            .child(saldo(&self.cuentas[self.destino_idx]))
-            .child(
-                h_flex()
-                    .gap_3()
-                    .child(div().flex_1().child(form_field(
-                        "Fecha (YYYY-MM-DD)",
-                        Input::new(&self.fecha_input),
+            .gap_3()
+            .child(fila_campos(
+                v_flex()
+                    .gap_1()
+                    .child(form_field(
+                        "Cuenta de origen",
+                        self.render_selector_cuentas("trf-origen", self.origen_idx, true, cx),
                         cx,
-                    )))
-                    .child(div().flex_1().child(form_field(
-                        etiqueta_monto,
-                        Input::new(&self.monto_input).text_right(),
+                    ))
+                    .child(saldo(&self.cuentas[self.origen_idx])),
+                v_flex()
+                    .gap_1()
+                    .child(form_field(
+                        "Cuenta de destino",
+                        self.render_selector_cuentas("trf-destino", self.destino_idx, false, cx),
                         cx,
-                    ))),
-            )
+                    ))
+                    .child(saldo(&self.cuentas[self.destino_idx])),
+            ))
+            .child(self.operacion.fila(etiqueta_monto, cx))
             .child(form_field(
                 "Descripción",
                 Input::new(&self.descripcion_input),

@@ -8,7 +8,7 @@ use crate::components::badges::icono_tipo_cuenta;
 use crate::components::dialogs::{
     FormularioDialog, abrir_dialog_confirmar, abrir_dialog_formulario,
 };
-use crate::components::form::{error_banner, form_field, toggle_button};
+use crate::components::form::{desplegable, error_banner, fila_campos, form_field, toggle_button};
 use crate::format::{etiqueta_tipo_cuenta, formatear_dinero, parsear_monto};
 use crate::store::AppStore;
 
@@ -39,6 +39,16 @@ impl CuentaForm {
         cx: &mut Context<Self>,
     ) -> Self {
         let monedas = store.read(cx).monedas().to_vec();
+        let preferida = store
+            .read(cx)
+            .configuracion()
+            .formato
+            .moneda_predeterminada
+            .as_deref();
+        let moneda_idx = monedas
+            .iter()
+            .position(|m| Some(m.codigo.as_str()) == preferida)
+            .unwrap_or(0);
         let editar_id = inicial.map(|c| c.id);
         let nombre_inicial = inicial.map(|c| c.nombre.clone()).unwrap_or_default();
         let tipo = inicial.map(|c| c.tipo.clone()).unwrap_or(TipoCuenta::Banco);
@@ -73,7 +83,7 @@ impl CuentaForm {
             saldo_input,
             tipo,
             monedas,
-            moneda_idx: 0,
+            moneda_idx,
             resumen_edicion,
             error: None,
         }
@@ -109,23 +119,20 @@ impl CuentaForm {
             )
             .into_any_element()
         } else {
-            let moneda_idx = self.moneda_idx;
-            h_flex()
-                .flex_wrap()
-                .gap_2()
-                .children(self.monedas.iter().enumerate().map(|(idx, m)| {
-                    toggle_button(
-                        ("cta-moneda", idx),
-                        m.codigo.clone(),
-                        None,
-                        idx == moneda_idx,
-                        cx.listener(move |this, _, _, cx| {
-                            this.moneda_idx = idx;
-                            cx.notify();
-                        }),
-                    )
-                }))
-                .into_any_element()
+            let opciones = self
+                .monedas
+                .iter()
+                .enumerate()
+                .map(|(idx, m)| (idx, m.codigo.clone()))
+                .collect();
+            desplegable(
+                "cta-moneda",
+                opciones,
+                self.moneda_idx,
+                |this, idx| this.moneda_idx = idx,
+                cx,
+            )
+            .into_any_element()
         };
 
         let etiqueta_saldo = match self.monedas.get(self.moneda_idx) {
@@ -133,15 +140,15 @@ impl CuentaForm {
             None => "Saldo inicial".to_string(),
         };
 
-        v_flex()
-            .gap_4()
-            .child(form_field("Moneda", selector_moneda, cx))
-            .child(form_field(
+        fila_campos(
+            form_field("Moneda", selector_moneda, cx),
+            form_field(
                 etiqueta_saldo,
                 Input::new(&self.saldo_input).text_right(),
                 cx,
-            ))
-            .into_any_element()
+            ),
+        )
+        .into_any_element()
     }
 
     fn render_nota_edicion(&self, cx: &App) -> Option<AnyElement> {
@@ -224,8 +231,7 @@ impl Render for CuentaForm {
         };
 
         v_flex()
-            .gap_4()
-            .py_2()
+            .gap_3()
             .child(form_field("Nombre", Input::new(&self.nombre_input), cx))
             .child(form_field(
                 "Tipo de cuenta",

@@ -2021,6 +2021,7 @@ dependencies = [
  "gfp-db",
  "gfp-dominio",
  "gpui-kit",
+ "jiff 1.1.1",
  "serde_json",
  "ttf-parser",
 ]

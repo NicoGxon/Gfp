@@ -29,6 +29,14 @@ pub enum FormatoFecha {
 }
 
 impl FormatoFecha {
+    pub fn patron(self) -> &'static str {
+        match self {
+            Self::Iso => "%Y-%m-%d",
+            Self::Latam => "%d/%m/%Y",
+            Self::Usa => "%m/%d/%Y",
+        }
+    }
+
     pub const TODOS: [FormatoFecha; 3] =
         [FormatoFecha::Iso, FormatoFecha::Latam, FormatoFecha::Usa];
 

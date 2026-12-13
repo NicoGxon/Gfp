@@ -45,7 +45,7 @@ impl Render for ResumenView {
             .take(5)
             .map(|m| {
                 (
-                    m.fecha.to_string(),
+                    m.fecha.format(store.formato_fecha().patron()).to_string(),
                     m.descripcion.clone(),
                     store.nombre_cuenta(m.cuenta_id),
                     store.categoria_movimiento(m),

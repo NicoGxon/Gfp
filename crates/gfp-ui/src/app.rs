@@ -44,6 +44,7 @@ impl GfpApp {
             cx.notify();
         });
 
+        let seccion_activa = store.read(cx).configuracion().formato.vista_inicial;
         let sidebar_collapsed = store
             .read(cx)
             .configuracion()
@@ -52,7 +53,7 @@ impl GfpApp {
 
         Self {
             store,
-            seccion_activa: Seccion::Resumen,
+            seccion_activa,
             sidebar_collapsed,
             resumen,
             movimientos,

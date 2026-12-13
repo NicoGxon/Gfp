@@ -9,7 +9,7 @@
 - **Movimientos:** encabezado de tabla fijo, filtros visibles y detalle al pulsar una fila. Priorizar descripción, tipo e importe; las columnas secundarias pueden ocultarse si falta espacio, pero sus datos deben seguir en el detalle.
 - **Cuentas:** nombre y tipo a la izquierda, saldo y acciones a la derecha. Si el nombre es largo, preservar el espacio del saldo.
 - **Catálogos:** pestañas con recuentos y una acción de creación que corresponda a la pestaña. Filas compactas con acciones a la derecha.
-- **Configuración:** agrupar por finalidad, explicar el alcance de Guardar y restaurar la apariencia anterior al cancelar. El cambio de formato numérico se aplica al guardar.
+- **Configuración:** agrupar por finalidad, explicar el alcance de Guardar y restaurar la apariencia anterior al cancelar. Los formatos de fecha y número se aplican al guardar. La moneda predeterminada se usa al crear cuentas; la vista y el estado de la barra se aplican al iniciar GFP.
 
 ## Sistema visual
 
@@ -30,6 +30,9 @@ Reutilizar `PageHeader`, `StatCard`, `EmptyState`, `RowActions`, `form_field` y 
 - Una acción principal por contexto. Recargar y Transferir son secundarias en la vista; Transferir es primaria en su diálogo. Usar verbos concretos: «Crear cuenta», «Guardar cambios», «Eliminar».
 - Mostrar ayudas en acciones de fila que solo tienen icono. Los estados vacíos deben indicar un siguiente paso viable. Explicar requisitos antes de solicitar datos.
 - Modales centrados. Referencias de ancho: 420 px para catálogos y confirmaciones, 460 para detalles, 520 para cuentas y operaciones, 912 para Configuración. Comprobar el espacio disponible y poder alcanzar las acciones con la fuente grande.
+- En los formularios, agrupar campos relacionados en dos columnas con 12 px de separación y 4 px entre etiqueta y control. Reservar todo el ancho para descripciones y errores generales. Usar controles segmentados para tipo y estado; reservar el acento principal para la acción de confirmación.
+- Usar desplegables para cuentas y categorías, con el valor a la izquierda y la flecha a la derecha. Identificar cada cuenta por nombre y moneda, mantener la selección por identificador y limitar las categorías al tipo de movimiento.
+- La fecha se puede escribir o elegir en el calendario. Abrir el calendario no reemplaza el texto. Validar fecha e importe al pulsar Guardar, sin deshabilitar el botón ni cerrar el formulario si hay errores.
 - Etiquetas sobre los campos; Cancelar antes de la acción principal, ambas a la derecha. Un fallo de validación mantiene los datos y el diálogo abierto. En eliminaciones explicar qué se revierte y si afecta a otra cuenta.
 - Notificaciones breves centradas arriba. Las confirmaciones que requieren una decisión son modales, no notificaciones.
 
