@@ -4,7 +4,7 @@ use gfp_dominio::entidades::Cuenta;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::scroll::ScrollableElement;
-use gpui_kit::component::{h_flex, v_flex, ActiveTheme, Icon, StyledExt};
+use gpui_kit::component::{ActiveTheme, Icon, StyledExt, h_flex, v_flex};
 use gpui_kit::*;
 
 use crate::components::badges::{icono_tipo_cuenta, tag_tipo_cuenta};
@@ -62,7 +62,11 @@ impl Render for CuentasView {
             .gap_4()
             .child(
                 PageHeader::new("Cuentas")
-                    .subtitle(format!("{} cuentas registradas", total))
+                    .subtitle(if total == 1 {
+                        "1 cuenta registrada".into()
+                    } else {
+                        format!("{total} cuentas registradas")
+                    })
                     .action(
                         Button::new("cuentas-recargar")
                             .outline()
@@ -88,6 +92,7 @@ impl Render for CuentasView {
 
 fn render_tarjeta_cuenta(store: Entity<AppStore>, cuenta: Cuenta, cx: &App) -> impl IntoElement {
     let theme = cx.theme();
+    let formato = store.read(cx).formato_numero();
     let cuenta_editar = cuenta.clone();
     let cuenta_eliminar = cuenta.clone();
     let store_editar = store.clone();
@@ -116,6 +121,9 @@ fn render_tarjeta_cuenta(store: Entity<AppStore>, cuenta: Cuenta, cx: &App) -> i
                         .text_base()
                         .font_semibold()
                         .text_color(theme.foreground)
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
                         .child(cuenta.nombre),
                 )
                 .child(tag_tipo_cuenta(&cuenta.tipo)),
@@ -131,6 +139,7 @@ fn render_tarjeta_cuenta(store: Entity<AppStore>, cuenta: Cuenta, cx: &App) -> i
         );
 
     let saldo_y_acciones = h_flex()
+        .flex_shrink_0()
         .items_center()
         .gap_3()
         .child(
@@ -139,7 +148,7 @@ fn render_tarjeta_cuenta(store: Entity<AppStore>, cuenta: Cuenta, cx: &App) -> i
                 .font_semibold()
                 .font_family(theme.mono_font_family.clone())
                 .text_color(theme.foreground)
-                .child(formatear_dinero(cuenta.saldo, &cuenta.moneda)),
+                .child(formatear_dinero(cuenta.saldo, &cuenta.moneda, formato)),
         )
         .child(
             RowActions::new("cta", cuenta.id.0 as usize)
@@ -171,6 +180,14 @@ fn render_tarjeta_cuenta(store: Entity<AppStore>, cuenta: Cuenta, cx: &App) -> i
         .border_1()
         .border_color(theme.border)
         .bg(theme.secondary)
-        .child(h_flex().items_center().gap_3().child(icono).child(info))
+        .child(
+            h_flex()
+                .min_w_0()
+                .overflow_hidden()
+                .items_center()
+                .gap_3()
+                .child(icono)
+                .child(info),
+        )
         .child(saldo_y_acciones)
 }

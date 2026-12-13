@@ -6,6 +6,7 @@ use gpui_kit::*;
 /// Tarjeta reutilizable para mostrar saldos, totales o métricas clave.
 #[derive(IntoElement)]
 pub struct StatCard {
+    destacado: bool,
     label: SharedString,
     value: SharedString,
     hint: Option<SharedString>,
@@ -15,11 +16,17 @@ pub struct StatCard {
 impl StatCard {
     pub fn new(label: impl Into<SharedString>, value: impl Into<SharedString>) -> Self {
         Self {
+            destacado: false,
             label: label.into(),
             value: value.into(),
             hint: None,
             icon: None,
         }
+    }
+
+    pub fn destacado(mut self) -> Self {
+        self.destacado = true;
+        self
     }
 
     pub fn hint(mut self, hint: impl Into<SharedString>) -> Self {
@@ -45,7 +52,11 @@ impl RenderOnce for StatCard {
             .rounded(theme.radius_lg)
             .border_1()
             .border_color(theme.border)
-            .bg(theme.secondary)
+            .bg(if self.destacado {
+                theme.secondary
+            } else {
+                theme.background
+            })
             .child(
                 h_flex()
                     .items_center()
@@ -58,16 +69,13 @@ impl RenderOnce for StatCard {
                             .child(self.label),
                     )
                     .when_some(self.icon, |el, icon| {
-                        el.child(
-                            Icon::new(icon)
-                                .size_4()
-                                .text_color(theme.muted_foreground),
-                        )
+                        el.child(Icon::new(icon).size_4().text_color(theme.muted_foreground))
                     }),
             )
             .child(
                 div()
                     .text_xl()
+                    .when(self.destacado, |el| el.text_2xl())
                     .font_semibold()
                     .font_family(theme.mono_font_family.clone())
                     .text_color(theme.foreground)

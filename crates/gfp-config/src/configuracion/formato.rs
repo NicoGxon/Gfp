@@ -13,7 +13,7 @@ impl Default for FormatoConfig {
     fn default() -> Self {
         Self {
             formato_fecha: FormatoFecha::Iso,
-            formato_numero: FormatoNumero::PuntoDecimal,
+            formato_numero: FormatoNumero::ComaDecimal,
             moneda_predeterminada: None,
             vista_inicial: VistaInicial::Resumen,
         }
@@ -49,6 +49,13 @@ pub enum FormatoNumero {
 }
 
 impl FormatoNumero {
+    pub fn separadores(self) -> (char, char) {
+        match self {
+            Self::ComaDecimal => ('.', ','),
+            Self::PuntoDecimal => (',', '.'),
+        }
+    }
+
     pub const TODOS: [FormatoNumero; 2] = [FormatoNumero::PuntoDecimal, FormatoNumero::ComaDecimal];
 
     pub fn etiqueta(self) -> &'static str {

@@ -2,7 +2,7 @@ use std::rc::Rc;
 
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::notification::Notification;
-use gpui_kit::component::{h_flex, WindowExt};
+use gpui_kit::component::{WindowExt, h_flex};
 use gpui_kit::*;
 
 /// Contrato común para cualquier formulario renderizado dentro de un `Dialog`.
@@ -20,6 +20,7 @@ pub trait FormularioDialog: Render + 'static {
 pub fn abrir_dialog_formulario<F: FormularioDialog>(
     titulo: impl Into<SharedString>,
     ancho: Pixels,
+    accion: &'static str,
     form: Entity<F>,
     window: &mut Window,
     cx: &mut App,
@@ -31,6 +32,7 @@ pub fn abrir_dialog_formulario<F: FormularioDialog>(
 
         dialog
             .title(titulo.clone())
+            .centered()
             .w(ancho)
             .child(form.clone())
             .footer(
@@ -49,22 +51,28 @@ pub fn abrir_dialog_formulario<F: FormularioDialog>(
                     .child(
                         Button::new("dialog-form-guardar")
                             .primary()
-                            .label("Guardar")
-                            .on_click(move |_, window, cx| {
-                                let resultado = form_ok.update(cx, |f, cx| f.guardar(cx));
-                                match resultado {
-                                    Ok(msg) => {
-                                        window.close_dialog(cx);
-                                        window.push_notification(Notification::success(msg), cx);
-                                    }
-                                    Err(err) => {
-                                        form_ok.update(cx, |f, cx| {
-                                            f.establecer_error(Some(err), cx);
-                                        });
-                                    }
-                                }
+                            .label(accion)
+                            .on_click(|_, window, cx| {
+                                window.dispatch_action(
+                                    Box::new(gpui_kit::component::dialog::Confirm {
+                                        secondary: false,
+                                    }),
+                                    cx,
+                                );
                             }),
                     ),
+            )
+            .on_ok(
+                move |_, window, cx| match form_ok.update(cx, |f, cx| f.guardar(cx)) {
+                    Ok(msg) => {
+                        window.push_notification(Notification::success(msg), cx);
+                        true
+                    }
+                    Err(err) => {
+                        form_ok.update(cx, |f, cx| f.establecer_error(Some(err), cx));
+                        false
+                    }
+                },
             )
     });
 }
@@ -88,6 +96,7 @@ pub fn abrir_dialog_confirmar(
 
         dialog
             .title(titulo.clone())
+            .centered()
             .w(px(420.))
             .child(div().py_2().text_sm().child(mensaje.clone()))
             .footer(

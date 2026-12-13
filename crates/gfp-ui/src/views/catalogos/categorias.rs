@@ -2,13 +2,13 @@ use gfp_dominio::entidades::{Categoria, CategoriaId, DireccionFlujo};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::scroll::ScrollableElement;
-use gpui_kit::component::{h_flex, v_flex, ActiveTheme, StyledExt};
+use gpui_kit::component::{ActiveTheme, StyledExt, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use crate::components::badges::tag_flujo;
 use crate::components::dialogs::{
-    abrir_dialog_confirmar, abrir_dialog_formulario, FormularioDialog,
+    FormularioDialog, abrir_dialog_confirmar, abrir_dialog_formulario,
 };
 use crate::components::form::{error_banner, form_field, toggle_button};
 use crate::components::{EmptyState, RowActions};
@@ -144,7 +144,18 @@ pub fn abrir_dialog_categoria(
         "Nueva categoría"
     };
     let form = cx.new(|cx| CategoriaForm::new(store, editar.as_ref(), window, cx));
-    abrir_dialog_formulario(titulo, px(440.), form, window, cx);
+    abrir_dialog_formulario(
+        titulo,
+        px(420.),
+        if editar.is_some() {
+            "Guardar cambios"
+        } else {
+            "Crear categoría"
+        },
+        form,
+        window,
+        cx,
+    );
 }
 
 pub fn abrir_dialog_eliminar_categoria(
@@ -207,6 +218,7 @@ pub fn render_lista_categorias(
                 .justify_between()
                 .px_4()
                 .py_3()
+                .hover(|el| el.bg(theme.secondary))
                 .when(idx > 0, |el| el.border_t_1().border_color(theme.border))
                 .child(
                     h_flex()

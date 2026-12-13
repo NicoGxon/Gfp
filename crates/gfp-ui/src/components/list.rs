@@ -25,6 +25,7 @@ impl RenderOnce for EmptyState {
         let theme = cx.theme();
         div()
             .p_6()
+            .text_center()
             .rounded(theme.radius_lg)
             .border_1()
             .border_color(theme.border)
@@ -79,6 +80,7 @@ impl RenderOnce for RowActions {
                         .ghost()
                         .small()
                         .icon(IconName::Pencil)
+                        .tooltip("Editar")
                         .on_click(move |_, window, cx| on_edit(window, cx)),
                 )
             })
@@ -88,6 +90,7 @@ impl RenderOnce for RowActions {
                         .ghost()
                         .small()
                         .icon(IconName::Trash)
+                        .tooltip("Eliminar")
                         .on_click(move |_, window, cx| on_delete(window, cx)),
                 )
             })

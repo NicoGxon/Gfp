@@ -1,11 +1,13 @@
-mod formulario;
+pub(super) mod formulario;
 mod transferencia;
 
 use gfp_dominio::entidades::{CuentaId, Movimiento};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::scroll::ScrollableElement;
-use gpui_kit::component::{ActiveTheme, Sizable, StyledExt, WindowExt, h_flex, v_flex};
+use gpui_kit::component::{
+    ActiveTheme, Disableable, Sizable, StyledExt, WindowExt, h_flex, v_flex,
+};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
@@ -122,8 +124,8 @@ impl Render for MovimientosView {
                     m.descripcion.clone()
                 },
                 cuenta: store.nombre_cuenta(m.cuenta_id),
-                categoria: store.nombre_categoria(m.categoria_id),
-                monto: formatear_dinero(m.monto.monto, &m.monto.moneda),
+                categoria: store.categoria_movimiento(m),
+                monto: formatear_dinero(m.monto.monto, &m.monto.moneda, store.formato_numero()),
             })
             .collect();
 
@@ -138,7 +140,11 @@ impl Render for MovimientosView {
             .gap_4()
             .child(
                 PageHeader::new("Movimientos")
-                    .subtitle(format!("{} registros encontrados", total))
+                    .subtitle(if total == 1 {
+                        "1 movimiento".into()
+                    } else {
+                        format!("{total} movimientos")
+                    })
                     .action(
                         Button::new("mov-recargar")
                             .outline()
@@ -153,6 +159,10 @@ impl Render for MovimientosView {
                             .outline()
                             .icon(IconName::ArrowLeftRight)
                             .label("Transferir")
+                            .when(store.cuentas().len() < 2, |b| {
+                                b.disabled(true)
+                                    .tooltip("Registra dos cuentas para transferir")
+                            })
                             .on_click(move |_, window, cx| {
                                 abrir_dialog_transferencia(store_transferir.clone(), window, cx);
                             }),
@@ -162,6 +172,9 @@ impl Render for MovimientosView {
                             .primary()
                             .icon(IconName::Plus)
                             .label("Nuevo movimiento")
+                            .when(store.cuentas().is_empty(), |b| {
+                                b.disabled(true).tooltip("Crea una cuenta primero")
+                            })
                             .on_click(move |_, window, cx| {
                                 abrir_dialog_movimiento(store_nuevo.clone(), None, window, cx);
                             }),
@@ -184,7 +197,12 @@ fn render_tabla_movimientos(
     cx: &App,
 ) -> AnyElement {
     if filas.is_empty() {
-        return EmptyState::new("No hay movimientos para mostrar.").into_any_element();
+        let mensaje = if store.read(cx).cuentas().is_empty() {
+            "Crea una cuenta en Cuentas para registrar tu primer movimiento."
+        } else {
+            "No hay movimientos para esta selección. Prueba otra cuenta o usa «Nuevo movimiento»."
+        };
+        return EmptyState::new(mensaje).into_any_element();
     }
 
     let theme = cx.theme();
@@ -198,13 +216,12 @@ fn render_tabla_movimientos(
         .overflow_hidden()
         .child(render_encabezado_tabla(cols, cx))
         .child(
-            v_flex()
-                .flex_1()
-                .min_w_0()
-                .overflow_y_scrollbar()
-                .children(filas.into_iter().enumerate().map(|(idx, fila)| {
-                    render_fila_movimiento(store.clone(), idx, fila, cols, cx)
-                })),
+            v_flex().flex_1().min_w_0().overflow_y_scrollbar().children(
+                filas
+                    .into_iter()
+                    .enumerate()
+                    .map(|(idx, fila)| render_fila_movimiento(store.clone(), idx, fila, cols, cx)),
+            ),
         )
         .into_any_element()
 }
@@ -232,7 +249,7 @@ fn render_encabezado_tabla(cols: ColumnasVisibles, cx: &App) -> impl IntoElement
         })
         .child(celda_fija(px(105.), "Tipo"))
         .when(cols.estado, |el| el.child(celda_fija(px(100.), "Estado")))
-        .child(celda_fija(px(120.), "Monto").text_right())
+        .child(celda_fija(px(168.), "Monto").text_right())
         .child(celda_fija(px(64.), "").text_right())
 }
 
@@ -299,7 +316,7 @@ fn render_fila_movimiento(
             )
         })
         .child(
-            celda_fija(px(120.), fila.monto)
+            celda_fija(px(168.), fila.monto)
                 .text_right()
                 .font_semibold()
                 .font_family(theme.mono_font_family.clone())
@@ -378,6 +395,7 @@ fn abrir_dialog_detalle(fila: FilaMovimiento, window: &mut Window, cx: &mut App)
         };
 
         dialog
+            .centered()
             .title(format!("Movimiento #{}", fila.movimiento.id))
             .w(px(460.))
             .child(
@@ -386,7 +404,17 @@ fn abrir_dialog_detalle(fila: FilaMovimiento, window: &mut Window, cx: &mut App)
                     .py_2()
                     .child(linea("Fecha", fila.fecha.clone()))
                     .child(linea("Cuenta", fila.cuenta.clone()))
-                    .child(linea("Categoría", fila.categoria.clone()))
+                    .child(linea(
+                        "Categoría",
+                        if matches!(
+                            fila.movimiento.transaccion,
+                            gfp_dominio::entidades::ClasificacionTransaccion::Transferencia
+                        ) {
+                            "Movimiento entre cuentas".into()
+                        } else {
+                            fila.categoria.clone()
+                        },
+                    ))
                     .child(linea(
                         "Tipo",
                         etiqueta_clasificacion(&fila.movimiento.transaccion).to_string(),
@@ -394,6 +422,10 @@ fn abrir_dialog_detalle(fila: FilaMovimiento, window: &mut Window, cx: &mut App)
                     .child(linea(
                         "Estado",
                         etiqueta_estado(&fila.movimiento.estado).to_string(),
+                    ))
+                    .child(linea(
+                        "Flujo",
+                        crate::format::etiqueta_flujo(&fila.movimiento.tipo).into(),
                     ))
                     .child(linea("Monto", fila.monto.clone()))
                     .child(

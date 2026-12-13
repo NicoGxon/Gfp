@@ -1,5 +1,5 @@
 use gpui_kit::assets::IconName;
-use gpui_kit::component::button::Button;
+use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::component::{ActiveTheme, StyledExt, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
@@ -36,7 +36,7 @@ impl Render for ResumenView {
         let num_movimientos = store.movimientos().len();
         let num_categorias = store.categorias().len();
         let num_monedas = store.monedas().len();
-        let ruta_db = store.ruta_db().to_string();
+        let store_nuevo = self.store.clone();
 
         let recientes: Vec<_> = store
             .movimientos()
@@ -48,10 +48,10 @@ impl Render for ResumenView {
                     m.fecha.to_string(),
                     m.descripcion.clone(),
                     store.nombre_cuenta(m.cuenta_id),
-                    store.nombre_categoria(m.categoria_id),
+                    store.categoria_movimiento(m),
                     m.transaccion.clone(),
                     m.estado.clone(),
-                    formatear_dinero(m.monto.monto, &m.monto.moneda),
+                    formatear_dinero(m.monto.monto, &m.monto.moneda, store.formato_numero()),
                 )
             })
             .collect();
@@ -64,7 +64,7 @@ impl Render for ResumenView {
             .overflow_y_scrollbar()
             .child(
                 PageHeader::new("Resumen")
-                    .subtitle(format!("Base de datos activa: {}", ruta_db))
+                    .subtitle("Saldos actuales y actividad reciente")
                     .action(
                         Button::new("resumen-recargar")
                             .outline()
@@ -73,20 +73,31 @@ impl Render for ResumenView {
                             .on_click(move |_, _, cx| {
                                 store_ref.update(cx, |s, cx| s.recargar(cx));
                             }),
-                    ),
+                    )
+                    .when(num_cuentas > 0, |header| {
+                        header.action(
+                            Button::new("resumen-nuevo")
+                                .primary()
+                                .icon(IconName::Plus)
+                                .label("Nuevo movimiento")
+                                .on_click(move |_, window, cx| {
+                                    super::movimientos::formulario::abrir_dialog_movimiento(
+                                        store_nuevo.clone(),
+                                        None,
+                                        window,
+                                        cx,
+                                    )
+                                }),
+                        )
+                    }),
             )
             .child(
                 v_flex()
                     .gap_3()
-                    .child(
-                        div()
-                            .text_sm()
-                            .font_semibold()
-                            .text_color(theme.muted_foreground)
-                            .child("Saldos por moneda"),
-                    )
+                    .child(div().text_base().font_semibold().child("Saldos por moneda"))
                     .child(if totales.is_empty() {
-                        EmptyState::new("Aún no hay cuentas registradas.").into_any_element()
+                        EmptyState::new("Para ver tus saldos, crea tu primera cuenta en Cuentas.")
+                            .into_any_element()
                     } else {
                         h_flex()
                             .flex_wrap()
@@ -94,8 +105,9 @@ impl Render for ResumenView {
                             .children(totales.into_iter().map(|(moneda, total)| {
                                 StatCard::new(
                                     format!("Total {}", moneda.codigo),
-                                    formatear_dinero(total, &moneda),
+                                    formatear_dinero(total, &moneda, store.formato_numero()),
                                 )
+                                .destacado()
                                 .icon(IconName::Wallet)
                             }))
                             .into_any_element()
@@ -131,9 +143,8 @@ impl Render for ResumenView {
                     .gap_3()
                     .child(
                         div()
-                            .text_sm()
+                            .text_base()
                             .font_semibold()
-                            .text_color(theme.muted_foreground)
                             .child("Últimos movimientos"),
                     )
                     .child(if recientes.is_empty() {
@@ -159,12 +170,18 @@ impl Render for ResumenView {
                                         })
                                         .child(
                                             v_flex()
+                                                .min_w_0()
+                                                .flex_1()
+                                                .overflow_hidden()
                                                 .gap_1()
                                                 .child(
                                                     div()
                                                         .text_sm()
                                                         .font_medium()
                                                         .text_color(theme.foreground)
+                                                        .overflow_hidden()
+                                                        .whitespace_nowrap()
+                                                        .text_ellipsis()
                                                         .child(if desc.is_empty() {
                                                             "(Sin descripción)".to_string()
                                                         } else {
@@ -191,11 +208,12 @@ impl Render for ResumenView {
                                             h_flex()
                                                 .items_center()
                                                 .gap_2()
+                                                .flex_shrink_0()
                                                 .child(tag_clasificacion(&clasif))
                                                 .child(tag_estado(&estado))
                                                 .child(
                                                     div()
-                                                        .min_w(px(120.))
+                                                        .min_w(px(168.))
                                                         .text_right()
                                                         .text_sm()
                                                         .font_semibold()

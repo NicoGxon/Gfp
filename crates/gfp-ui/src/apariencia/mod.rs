@@ -42,6 +42,7 @@ pub(crate) fn aplicar_apariencia(config: &AparienciaConfig, cx: &mut App) {
         .unwrap_or_else(|| sistema.mono_font_family.clone());
     tema.font_size = px(config.tamano_fuente.pixeles());
     let (radio, grande) = config.estilo_bordes.radio_px();
+    tema.notification.placement = gpui_kit::Anchor::TopCenter;
     tema.radius = px(radio);
     tema.radius_lg = px(grande);
     instalar_tema(tema, cx);

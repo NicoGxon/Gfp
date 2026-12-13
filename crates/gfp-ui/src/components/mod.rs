@@ -2,6 +2,7 @@ pub mod badges;
 pub mod dialogs;
 pub mod form;
 pub mod list;
+pub mod money_input;
 pub mod page_header;
 pub mod stat_card;
 

@@ -92,12 +92,18 @@ impl AppStore {
         &self.config
     }
 
-    pub fn guardar_apariencia(
+    pub fn formato_numero(&self) -> gfp_config::FormatoNumero {
+        self.config.formato.formato_numero
+    }
+
+    pub fn guardar_interfaz(
         &mut self,
         apariencia: AparienciaConfig,
+        numero: gfp_config::FormatoNumero,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
-        self.config.guardar_apariencia(&self.directorio, apariencia)?;
+        self.config
+            .guardar_interfaz(&self.directorio, apariencia, numero)?;
         cx.emit(AppStoreEvent::Actualizado);
         cx.notify();
         Ok(())
@@ -135,8 +141,14 @@ impl AppStore {
             .unwrap_or_else(|| format!("Cuenta #{}", id))
     }
 
-    pub fn nombre_categoria(&self, id: Option<CategoriaId>) -> String {
-        match id {
+    pub fn categoria_movimiento(&self, movimiento: &Movimiento) -> String {
+        if matches!(
+            movimiento.transaccion,
+            gfp_dominio::entidades::ClasificacionTransaccion::Transferencia
+        ) {
+            return "Entre cuentas".into();
+        }
+        match movimiento.categoria_id {
             None => "Sin categoría".to_string(),
             Some(cat_id) => self
                 .categorias

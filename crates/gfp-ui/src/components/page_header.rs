@@ -51,7 +51,7 @@ impl RenderOnce for PageHeader {
                     .gap_1()
                     .child(
                         div()
-                            .text_xl()
+                            .text_2xl()
                             .font_semibold()
                             .text_color(theme.foreground)
                             .overflow_hidden()
@@ -74,7 +74,8 @@ impl RenderOnce for PageHeader {
             .when(!self.actions.is_empty(), |el| {
                 el.child(
                     h_flex()
-                        .flex_shrink_0()
+                        .flex_wrap()
+                        .justify_end()
                         .items_center()
                         .gap_2()
                         .children(self.actions),

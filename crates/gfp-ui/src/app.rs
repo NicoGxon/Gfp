@@ -1,18 +1,16 @@
 use gfp_config::VistaInicial as Seccion;
 use gpui_kit::assets::IconName;
-use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::sidebar::{
-    Sidebar, SidebarFooter, SidebarGroup, SidebarHeader, SidebarMenu, SidebarMenuItem,
-    SidebarToggleButton,
+    Sidebar, SidebarGroup, SidebarItem, SidebarMenu, SidebarMenuItem,
 };
-use gpui_kit::component::{h_flex, v_flex, ActiveTheme, Icon, Sizable, StyledExt, TitleBar};
+use gpui_kit::component::{ActiveTheme, Icon, StyledExt, TitleBar, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use crate::components::form::error_banner;
 use crate::store::{AppStore, AppStoreEvent};
 use crate::views::{
-    abrir_dialog_configuracion, CatalogosView, CuentasView, MovimientosView, ResumenView,
+    CatalogosView, CuentasView, MovimientosView, ResumenView, abrir_dialog_configuracion,
 };
 
 fn icono_seccion(seccion: Seccion) -> IconName {
@@ -82,12 +80,33 @@ impl GfpApp {
 }
 
 impl Render for GfpApp {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme();
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let ultimo_error = self.store.read(cx).ultimo_error().map(str::to_string);
         let ruta_db = self.store.read(cx).ruta_db().to_string();
         let store_cfg = self.store.clone();
-        let store_cfg_collapsed = self.store.clone();
+
+        let (etiqueta, icono) = if self.sidebar_collapsed {
+            ("Expandir barra lateral", IconName::PanelLeftOpen)
+        } else {
+            ("GFP", IconName::PanelLeftClose)
+        };
+        let despliegue = SidebarMenuItem::new(etiqueta)
+            .icon(icono)
+            .collapsed(self.sidebar_collapsed)
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.sidebar_collapsed = !this.sidebar_collapsed;
+                cx.notify();
+            }))
+            .render("alternar-barra", window, cx)
+            .into_any_element();
+        let configuracion = SidebarMenuItem::new("Configuración")
+            .icon(IconName::Settings)
+            .collapsed(self.sidebar_collapsed)
+            .on_click(move |_, window, cx| {
+                abrir_dialog_configuracion(store_cfg.clone(), window, cx);
+            })
+            .render("abrir-configuracion", window, cx)
+            .into_any_element();
 
         let menu_items = Seccion::TODAS.into_iter().map(|seccion| {
             SidebarMenuItem::new(seccion.etiqueta())
@@ -100,91 +119,11 @@ impl Render for GfpApp {
 
         let sidebar = Sidebar::new("gfp-sidebar")
             .collapsed(self.sidebar_collapsed)
-            .header(
-                SidebarHeader::new().child(
-                    h_flex()
-                        .w_full()
-                        .items_center()
-                        .justify_between()
-                        .gap_2()
-                        .child(
-                            h_flex()
-                                .items_center()
-                                .gap_2()
-                                .child(Icon::new(IconName::Wallet).size_5())
-                                .when(!self.sidebar_collapsed, |el| {
-                                    el.child(
-                                        div()
-                                            .text_base()
-                                            .font_semibold()
-                                            .text_color(theme.foreground)
-                                            .child("GFP"),
-                                    )
-                                }),
-                        )
-                        .when(!self.sidebar_collapsed, |el| {
-                            el.child(
-                                SidebarToggleButton::new()
-                                    .collapsed(self.sidebar_collapsed)
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.sidebar_collapsed = !this.sidebar_collapsed;
-                                        cx.notify();
-                                    })),
-                            )
-                        }),
-                ),
-            )
+            .header(despliegue)
             .child(SidebarGroup::new("Finanzas").child(SidebarMenu::new().children(menu_items)))
-            .footer(
-                SidebarFooter::new().child(
-                    h_flex()
-                        .w_full()
-                        .items_center()
-                        .justify_between()
-                        .gap_2()
-                        .when(self.sidebar_collapsed, |el| {
-                            el.justify_center().child(
-                                v_flex()
-                                    .items_center()
-                                    .gap_2()
-                                    .child(
-                                        Button::new("abrir-configuracion-colapsada")
-                                            .ghost()
-                                            .small()
-                                            .icon(IconName::Settings)
-                                            .on_click(move |_, window, cx| {
-                                                abrir_dialog_configuracion(
-                                                    store_cfg_collapsed.clone(),
-                                                    window,
-                                                    cx,
-                                                );
-                                            }),
-                                    )
-                                    .child(
-                                        SidebarToggleButton::new()
-                                            .collapsed(self.sidebar_collapsed)
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.sidebar_collapsed = !this.sidebar_collapsed;
-                                                cx.notify();
-                                            })),
-                                    ),
-                            )
-                        })
-                        .when(!self.sidebar_collapsed, |el| {
-                            el.child(
-                                Button::new("abrir-configuracion")
-                                    .ghost()
-                                    .small()
-                                    .icon(IconName::Settings)
-                                    .label("Configuración")
-                                    .on_click(move |_, window, cx| {
-                                        abrir_dialog_configuracion(store_cfg.clone(), window, cx);
-                                    }),
-                            )
-                        }),
-                ),
-            );
+            .footer(configuracion);
 
+        let theme = cx.theme();
         let title_bar = TitleBar::new().child(
             h_flex()
                 .items_center()
@@ -211,26 +150,18 @@ impl Render for GfpApp {
             .text_color(theme.foreground)
             .child(title_bar)
             .child(
-                h_flex()
-                    .flex_1()
-                    .min_h_0()
-                    .w_full()
-                    .child(sidebar)
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .size_full()
-                            .p_6()
-                            .gap_4()
-                            .overflow_hidden()
-                            .when_some(ultimo_error, |el, err| {
-                                el.child(error_banner(
-                                    format!("Error de base de datos: {}", err),
-                                    cx,
-                                ))
-                            })
-                            .child(self.render_contenido()),
-                    ),
+                h_flex().flex_1().min_h_0().w_full().child(sidebar).child(
+                    v_flex()
+                        .flex_1()
+                        .size_full()
+                        .p_6()
+                        .gap_4()
+                        .overflow_hidden()
+                        .when_some(ultimo_error, |el, err| {
+                            el.child(error_banner(format!("Error de base de datos: {}", err), cx))
+                        })
+                        .child(self.render_contenido()),
+                ),
             )
     }
 }

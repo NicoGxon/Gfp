@@ -68,13 +68,15 @@ impl TamanoFuente {
 #[serde(rename_all = "snake_case")]
 pub enum EstiloBordes {
     Cuadrado,
+    Sutil,
     Estandar,
     Redondeado,
 }
 
 impl EstiloBordes {
-    pub const TODOS: [EstiloBordes; 3] = [
+    pub const TODOS: [EstiloBordes; 4] = [
         EstiloBordes::Cuadrado,
+        EstiloBordes::Sutil,
         EstiloBordes::Estandar,
         EstiloBordes::Redondeado,
     ];
@@ -82,6 +84,7 @@ impl EstiloBordes {
     pub fn etiqueta(self) -> &'static str {
         match self {
             EstiloBordes::Cuadrado => "Cuadrado",
+            EstiloBordes::Sutil => "Sutil",
             EstiloBordes::Estandar => "Estándar",
             EstiloBordes::Redondeado => "Redondeado",
         }
@@ -89,7 +92,8 @@ impl EstiloBordes {
 
     pub fn radio_px(self) -> (f32, f32) {
         match self {
-            EstiloBordes::Cuadrado => (2.0, 4.0),
+            EstiloBordes::Cuadrado => (0.0, 0.0),
+            EstiloBordes::Sutil => (4.0, 6.0),
             EstiloBordes::Estandar => (6.0, 8.0),
             EstiloBordes::Redondeado => (12.0, 16.0),
         }

@@ -29,13 +29,15 @@ impl Configuracion {
 
     /// Revalida el archivo antes de guardar: la aplicación puede haberse
     /// iniciado con valores de respaldo o el usuario haber editado el TOML.
-    pub fn guardar_apariencia(
+    pub fn guardar_interfaz(
         &mut self,
         directorio: &DirectorioApp,
         apariencia: AparienciaConfig,
+        numero: crate::FormatoNumero,
     ) -> Result<(), String> {
         let mut nueva = Self::leer(directorio)?.unwrap_or_else(|| self.clone());
         nueva.apariencia = apariencia;
+        nueva.formato.formato_numero = numero;
         nueva.guardar(directorio)?;
         *self = nueva;
         Ok(())
@@ -128,7 +130,11 @@ mod tests {
             tema: "Neon".into(),
             ..Default::default()
         };
-        assert!(config.guardar_apariencia(&dir, cambio).is_err());
+        assert!(
+            config
+                .guardar_interfaz(&dir, cambio, FormatoNumero::PuntoDecimal)
+                .is_err()
+        );
         assert_eq!(config, Configuracion::default());
         assert_eq!(
             fs::read_to_string(dir.archivo_config()).unwrap(),
@@ -138,16 +144,21 @@ mod tests {
     }
 
     #[test]
-    fn guardar_apariencia_respeta_las_otras_secciones_del_disco() {
+    fn guardar_interfaz_respeta_las_otras_secciones_del_disco() {
         let dir = dir_temporal("solo_apariencia");
         let mut config = Configuracion::cargar(&dir).unwrap();
         let mut editada = config.clone();
         editada.formato.vista_inicial = VistaInicial::Cuentas;
         editada.base_datos_activa = Some("otra.db".into());
         editada.guardar(&dir).unwrap();
+        editada.formato.formato_numero = FormatoNumero::PuntoDecimal;
         editada.apariencia.tema = "Neon".into();
         config
-            .guardar_apariencia(&dir, editada.apariencia.clone())
+            .guardar_interfaz(
+                &dir,
+                editada.apariencia.clone(),
+                FormatoNumero::PuntoDecimal,
+            )
             .unwrap();
         assert_eq!(config, editada);
         assert_eq!(Configuracion::cargar(&dir).unwrap(), editada);

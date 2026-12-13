@@ -63,12 +63,14 @@ pub(super) fn pagina(
         "Tipografía",
         &["Apariencia", "tipografia"],
         [
-            campos.selector(
-                "Fuente de la interfaz",
-                opciones_fuente(&catalogo.fuentes_ui),
-                |p| p.apariencia.fuente_ui.clone(),
-                |p, v| p.apariencia.fuente_ui = v,
-            ),
+            campos
+                .selector(
+                    "Fuente de la interfaz",
+                    opciones_fuente(&catalogo.fuentes_ui),
+                    |p| p.apariencia.fuente_ui.clone(),
+                    |p, v| p.apariencia.fuente_ui = v,
+                )
+                .description("Fuentes proporcionales para menús, botones y formularios."),
             campos
                 .selector(
                     "Fuente monoespaciada",

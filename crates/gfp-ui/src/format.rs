@@ -1,59 +1,38 @@
+use gfp_config::FormatoNumero;
 use gfp_dominio::entidades::{
     ClasificacionTransaccion, DireccionFlujo, EstadoTransaccion, Moneda, TipoCuenta,
 };
 
-pub fn formatear_dinero(monto: i64, moneda: &Moneda) -> String {
-    let signo = if monto < 0 { "-" } else { "" };
-    let abs = monto.unsigned_abs();
-
-    if moneda.decimales == 0 {
-        return format!(
-            "{}{} {}",
-            signo,
-            formatear_entero_con_miles(abs),
-            moneda.codigo
-        );
-    }
-
-    let factor = 10_u64.pow(moneda.decimales as u32);
-    let entera = abs / factor;
-    let frac = abs % factor;
+pub fn formatear_dinero(monto: i64, moneda: &Moneda, formato: FormatoNumero) -> String {
     format!(
-        "{}{}.{:0width$} {}",
-        signo,
-        formatear_entero_con_miles(entera),
-        frac,
-        moneda.codigo,
-        width = moneda.decimales as usize
+        "{} {}",
+        formatear_monto_editable(monto, moneda.decimales, formato),
+        moneda.codigo
     )
 }
 
-/// Formatea un monto en unidades mínimas sin separadores ni símbolo, listo para editar en un `Input`.
-pub fn formatear_monto_editable(monto: i64, decimales: u8) -> String {
+pub fn formatear_monto_editable(monto: i64, decimales: u8, formato: FormatoNumero) -> String {
+    let (miles, decimal) = formato.separadores();
     let signo = if monto < 0 { "-" } else { "" };
-    let abs = monto.unsigned_abs();
-    if decimales == 0 {
-        return format!("{}{}", signo, abs);
+    let cifras = format!(
+        "{:0width$}",
+        monto.unsigned_abs(),
+        width = decimales as usize + 1
+    );
+    let (entero, fraccion) = cifras.split_at(cifras.len() - decimales as usize);
+    let mut salida = format!("{signo}{}", agrupar(entero, miles));
+    if !fraccion.is_empty() {
+        salida.push(decimal);
+        salida.push_str(fraccion);
     }
-    let factor = 10_u64.pow(decimales as u32);
-    let entera = abs / factor;
-    let frac = abs % factor;
-    format!(
-        "{}{}.{:0width$}",
-        signo,
-        entera,
-        frac,
-        width = decimales as usize
-    )
+    salida
 }
 
-fn formatear_entero_con_miles(valor: u64) -> String {
-    let digitos = valor.to_string();
-    let len = digitos.len();
-    let mut salida = String::with_capacity(len + len / 3);
-    for (idx, ch) in digitos.chars().enumerate() {
-        if idx > 0 && (len - idx).is_multiple_of(3) {
-            salida.push(',');
+pub(crate) fn agrupar(digitos: &str, miles: char) -> String {
+    let mut salida = String::with_capacity(digitos.len() + digitos.len() / 3);
+    for (i, ch) in digitos.char_indices() {
+        if i > 0 && (digitos.len() - i).is_multiple_of(3) {
+            salida.push(miles);
         }
         salida.push(ch);
     }
@@ -64,59 +43,45 @@ pub fn parsear_monto(
     texto: &str,
     decimales: u8,
     permitir_negativo: bool,
+    formato: FormatoNumero,
 ) -> Result<i64, &'static str> {
+    let (miles, decimal) = formato.separadores();
     let limpio = texto.trim();
     if limpio.is_empty() {
         return Err("el monto está vacío");
     }
-
-    let (negativo, resto) = match limpio.strip_prefix('-') {
-        Some(r) => {
-            if !permitir_negativo {
-                return Err("no se permiten valores negativos");
-            }
-            (true, r)
-        }
-        None => (false, limpio),
-    };
-
-    let mut partes = resto.split('.');
-    let entera_str = partes.next().unwrap_or("");
-    let frac_str = partes.next();
-    if partes.next().is_some() {
-        return Err("formato decimal inválido");
+    let negativo = limpio.starts_with('-');
+    if negativo && !permitir_negativo {
+        return Err("no se permiten valores negativos");
     }
-
-    let entera: i64 = entera_str.parse().map_err(|_| "parte entera inválida")?;
-    if entera < 0 {
-        return Err("signo inválido");
-    }
-
-    let factor = 10_i64
-        .checked_pow(decimales as u32)
-        .ok_or("demasiados decimales")?;
-
-    let fraccion: i64 = match frac_str {
-        None => 0,
+    let resto = limpio.strip_prefix('-').unwrap_or(limpio);
+    let (entero, fraccion) = match resto.split_once(decimal) {
+        None => (resto, ""),
         Some(_) if decimales == 0 => return Err("esta moneda no admite decimales"),
-        Some(f) => {
-            if f.len() > decimales as usize {
-                return Err("excede los decimales de la moneda");
-            }
-            if f.is_empty() || !f.chars().all(|c| c.is_ascii_digit()) {
-                return Err("parte decimal inválida");
-            }
-            let padded = format!("{:0<width$}", f, width = decimales as usize);
-            padded.parse().map_err(|_| "parte decimal inválida")?
-        }
+        Some((_, "")) => return Err("faltan los decimales"),
+        Some(partes) => partes,
     };
-
-    let total = entera
-        .checked_mul(factor)
-        .and_then(|v| v.checked_add(fraccion))
-        .ok_or("desbordamiento numérico")?;
-
-    Ok(if negativo { -total } else { total })
+    let cifras = entero.replace(miles, "");
+    if cifras.is_empty() || !cifras.bytes().all(|b| b.is_ascii_digit()) {
+        return Err("parte entera inválida");
+    }
+    if entero.contains(miles) && agrupar(&cifras, miles) != entero {
+        return Err("separadores de miles incorrectos");
+    }
+    if !fraccion.bytes().all(|b| b.is_ascii_digit()) {
+        return Err("parte decimal inválida");
+    }
+    if fraccion.len() > decimales as usize {
+        return Err("excede los decimales de la moneda");
+    }
+    // Convertir a unidades mínimas sin redondeos ni aritmética de punto flotante.
+    let signo = if negativo { "-" } else { "" };
+    format!(
+        "{signo}{cifras}{fraccion:0<width$}",
+        width = decimales as usize
+    )
+    .parse()
+    .map_err(|_| "desbordamiento numérico")
 }
 
 pub fn etiqueta_tipo_cuenta(tipo: &TipoCuenta) -> &'static str {
@@ -153,6 +118,39 @@ pub fn etiqueta_estado(estado: &EstadoTransaccion) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use FormatoNumero::{ComaDecimal, PuntoDecimal};
+
+    #[test]
+    fn formatos_monetarios_sin_perdida() {
+        assert_eq!(
+            formatear_monto_editable(1_000_000_050, 2, ComaDecimal),
+            "10.000.000,50"
+        );
+        assert_eq!(
+            parsear_monto("10.000.000", 0, false, ComaDecimal),
+            Ok(10_000_000)
+        );
+        for formato in FormatoNumero::TODOS {
+            for valor in [i64::MIN, -123456, 0, 5, 10000, i64::MAX] {
+                for d in [0, 2, 6] {
+                    let texto = formatear_monto_editable(valor, d, formato);
+                    assert_eq!(parsear_monto(&texto, d, true, formato), Ok(valor));
+                }
+            }
+        }
+        for invalido in [
+            "12.50",
+            "1.00.000",
+            "1,25.0",
+            "1,234",
+            "1,,2",
+            "1,",
+            "--1",
+            "9223372036854775808",
+        ] {
+            assert!(parsear_monto(invalido, 2, true, ComaDecimal).is_err());
+        }
+    }
 
     #[test]
     fn formatea_dinero_con_y_sin_decimales() {
@@ -165,16 +163,22 @@ mod tests {
             decimales: 0,
         };
 
-        assert_eq!(formatear_dinero(125_050, &usd), "1,250.50 USD");
-        assert_eq!(formatear_dinero(-500, &usd), "-5.00 USD");
-        assert_eq!(formatear_dinero(1_500_000, &cop), "1,500,000 COP");
+        assert_eq!(
+            formatear_dinero(125_050, &usd, PuntoDecimal),
+            "1,250.50 USD"
+        );
+        assert_eq!(formatear_dinero(-500, &usd, PuntoDecimal), "-5.00 USD");
+        assert_eq!(
+            formatear_dinero(1_500_000, &cop, PuntoDecimal),
+            "1,500,000 COP"
+        );
     }
 
     #[test]
     fn parsea_montos_validos_e_invalidos() {
-        assert_eq!(parsear_monto("125.5", 2, false), Ok(12_550));
-        assert_eq!(parsear_monto("-10.25", 2, true), Ok(-1_025));
-        assert!(parsear_monto("-10", 2, false).is_err());
-        assert!(parsear_monto("10.5", 0, false).is_err());
+        assert_eq!(parsear_monto("125.5", 2, false, PuntoDecimal), Ok(12_550));
+        assert_eq!(parsear_monto("-10.25", 2, true, PuntoDecimal), Ok(-1_025));
+        assert!(parsear_monto("-10", 2, false, PuntoDecimal).is_err());
+        assert!(parsear_monto("10.5", 0, false, PuntoDecimal).is_err());
     }
 }

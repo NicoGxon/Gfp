@@ -1,0 +1,50 @@
+# Guía de interfaz de GFP
+
+**Objetivo:** que el usuario pueda comprobar una cantidad, identificar su cuenta y anticipar el efecto de una acción sin perder su lugar. Densidad equilibrada, con más espacio para leer saldos y más filas visibles al revisar operaciones.
+
+## Composición
+
+- **Navegación:** un solo control de la barra lateral, arriba a la izquierda en ambos estados. Configuración permanece al pie. No desplazar controles porque cambie su acción.
+- **Resumen:** destacar los saldos por moneda, sin sumar monedas diferentes. Debajo, indicadores secundarios y actividad reciente. Ofrecer el registro de movimientos cuando ya existen cuentas.
+- **Movimientos:** encabezado de tabla fijo, filtros visibles y detalle al pulsar una fila. Priorizar descripción, tipo e importe; las columnas secundarias pueden ocultarse si falta espacio, pero sus datos deben seguir en el detalle.
+- **Cuentas:** nombre y tipo a la izquierda, saldo y acciones a la derecha. Si el nombre es largo, preservar el espacio del saldo.
+- **Catálogos:** pestañas con recuentos y una acción de creación que corresponda a la pestaña. Filas compactas con acciones a la derecha.
+- **Configuración:** agrupar por finalidad, explicar el alcance de Guardar y restaurar la apariencia anterior al cancelar. El cambio de formato numérico se aplica al guardar.
+
+## Sistema visual
+
+| Elemento | Regla |
+| --- | --- |
+| Espaciado | Escala de 4 px a tamaño normal. 8 entre controles relacionados, 12 dentro de filas, 16 entre campos, 24 entre bloques. Usar unidades del tema. |
+| Jerarquía | Título `text_2xl` seminegrita; sección `text_base` seminegrita; cuerpo `text_sm`; metadatos `text_xs`. Respetar el tamaño configurado. |
+| Importes | Fuente monoespaciada del usuario en listados y saldos. Alinear cifras a la derecha en tablas y campos. Mostrar el código de moneda en el valor o la etiqueta. |
+| Superficies | Fondo del tema, borde discreto y `secondary` para destacar saldos o indicar la fila bajo el puntero. Evitar tarjetas anidadas. |
+| Bordes | Usar `theme.radius` en controles y `theme.radius_lg` en contenedores. Pares en px: cuadrado 0/0, sutil 4/6, estándar 6/8 y redondeado 12/16. |
+| Temas | Mantener Catppuccin Latte y Mocha, Gruvbox Light y Dark, y Neon. No fijar colores ni fuentes por vista. |
+| Semántica | Ingreso: éxito; gasto: peligro; transferencia: información; pendiente: advertencia. Acompañar el color con texto, no usarlo como única señal. |
+
+## Componentes e interacción
+
+Reutilizar `PageHeader`, `StatCard`, `EmptyState`, `RowActions`, `form_field` y los diálogos de `crates/gfp-ui/src/components/`.
+
+- Una acción principal por contexto. Recargar y Transferir son secundarias en la vista; Transferir es primaria en su diálogo. Usar verbos concretos: «Crear cuenta», «Guardar cambios», «Eliminar».
+- Mostrar ayudas en acciones de fila que solo tienen icono. Los estados vacíos deben indicar un siguiente paso viable. Explicar requisitos antes de solicitar datos.
+- Modales centrados. Referencias de ancho: 420 px para catálogos y confirmaciones, 460 para detalles, 520 para cuentas y operaciones, 912 para Configuración. Comprobar el espacio disponible y poder alcanzar las acciones con la fuente grande.
+- Etiquetas sobre los campos; Cancelar antes de la acción principal, ambas a la derecha. Un fallo de validación mantiene los datos y el diálogo abierto. En eliminaciones explicar qué se revierte y si afecta a otra cuenta.
+- Notificaciones breves centradas arriba. Las confirmaciones que requieren una decisión son modales, no notificaciones.
+
+## Reglas financieras
+
+- La preferencia **General → Formato numérico** rige edición, tablas, saldos, detalles y mensajes de operaciones. Predeterminado nuevo: `10.000.000,50`. Alternativa: `10,000,000.50`. Respetar configuraciones ya guardadas.
+- Usar `campo_monto` para dinero, nunca para identificadores ni para el número de decimales de una moneda. Agrupar mientras se escribe, preservar el cursor y permitir fracciones incompletas durante la edición.
+- Al guardar, validar separadores, signo permitido, precisión de la moneda y rango. Nunca redondear ni adivinar una convención diferente al pegar. Persistir unidades mínimas enteras.
+- Transferencias: «Entre cuentas» en listados, «Movimiento entre cuentas» en detalle. Mostrar el flujo de entrada o salida. No crear categorías artificiales ni sustituir «Sin categoría» en gastos o ingresos sin clasificar.
+
+## Comprobación antes de publicar
+
+1. Ejecutar `cargo test --workspace`. Probar también con una base temporal y dos cuentas de la misma moneda.
+2. Alternar la barra sin mover el puntero. Comprobar navegación, foco visible, orden de tabulación y cierre de modales.
+3. Escribir `10000000`, insertar y borrar cifras en medio, pegar una cantidad agrupada y otra inválida. Probar saldo inicial negativo, moneda sin decimales y moneda con dos. Guardar y volver a editar.
+4. Cambiar separadores, reiniciar y comprobar que solo cambia la representación. Verificar que Cancelar no cambia el formato.
+5. Transferir y comparar las dos filas, sus detalles y los saldos. Comprobar que un ingreso sin categoría mantiene su etiqueta.
+6. Revisar notificaciones, errores, nombres largos y montos grandes en ventana estrecha y amplia. Probar los cinco temas, los cuatro bordes y fuente grande. No dar por validada la interfaz visual solo porque compile.

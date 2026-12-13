@@ -66,7 +66,7 @@ fn actualizar_archivos<T>(
 pub(crate) struct CatalogoApariencia {
     integrados: Vec<TemaDisponible>,
     archivos_tema: BTreeMap<PathBuf, Archivo<Vec<TemaDisponible>>>,
-    archivos_fuente: BTreeMap<PathBuf, Archivo<String>>,
+    archivos_fuente: BTreeMap<PathBuf, Archivo<fuentes::Fuente>>,
     pub temas: Vec<TemaDisponible>,
     pub fuentes_ui: Vec<String>,
     pub fuentes_mono: Vec<String>,
@@ -109,26 +109,11 @@ impl CatalogoApariencia {
             temas::incorporar(&mut self.temas, tema);
         }
 
-        let usuario: BTreeSet<_> = self
-            .archivos_fuente
-            .values()
-            .map(|a| a.recurso.as_str())
-            .collect();
-        let combinar = |integradas: &[&str]| {
-            integradas
-                .iter()
-                .copied()
-                .chain(
-                    usuario
-                        .iter()
-                        .copied()
-                        .filter(|nombre| !integradas.contains(nombre)),
-                )
-                .map(str::to_owned)
-                .collect()
-        };
-        self.fuentes_ui = combinar(fuentes::FUENTES_UI_EMBEBIDAS);
-        self.fuentes_mono = combinar(fuentes::FUENTES_MONO_EMBEBIDAS);
+        let disponibles = cx.text_system().all_font_names();
+        (self.fuentes_ui, self.fuentes_mono) = separar_fuentes(
+            &disponibles,
+            self.archivos_fuente.values().map(|a| &a.recurso),
+        );
     }
 
     pub fn resolver(&self, config: &AparienciaConfig) -> AparienciaConfig {
@@ -143,6 +128,44 @@ impl CatalogoApariencia {
     }
 }
 
+fn separar_fuentes<'a>(
+    disponibles: &[String],
+    usuario: impl Iterator<Item = &'a fuentes::Fuente>,
+) -> (Vec<String>, Vec<String>) {
+    let nombres: BTreeSet<_> = disponibles.iter().map(String::as_str).collect();
+    let mut ui = BTreeSet::new();
+    let mut mono = BTreeSet::new();
+    for fuente in usuario {
+        // Usar el nombre que admite el motor, no el nombre del archivo.
+        let Some(nombre) = std::iter::once(&fuente.familia)
+            .chain(fuente.alternativa.iter())
+            .find(|n| nombres.contains(n.as_str()))
+        else {
+            continue;
+        };
+        if fuente.mono {
+            mono.insert(nombre.as_str());
+        } else {
+            ui.insert(nombre.as_str());
+        }
+    }
+    let combinar = |integradas: &[&str], adicionales: BTreeSet<&str>| {
+        integradas
+            .iter()
+            .copied()
+            .filter(|n| nombres.contains(n))
+            .chain(adicionales.into_iter().filter(|n| !integradas.contains(n)))
+            .map(str::to_owned)
+            .collect()
+    };
+    ui.retain(|n| !mono.contains(n) && !fuentes::FUENTES_MONO_EMBEBIDAS.contains(n));
+    mono.retain(|n| !fuentes::FUENTES_UI_EMBEBIDAS.contains(n));
+    (
+        combinar(fuentes::FUENTES_UI_EMBEBIDAS, ui),
+        combinar(fuentes::FUENTES_MONO_EMBEBIDAS, mono),
+    )
+}
+
 fn familia_disponible(familias: &[String], nombre: Option<&str>) -> Option<String> {
     let nombre = nombre?.trim();
     familias
@@ -155,6 +178,30 @@ fn familia_disponible(familias: &[String], nombre: Option<&str>) -> Option<Strin
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn filtra_por_espaciado_y_nombre_registrado() {
+        let fuente = |nombre: &str, mono| fuentes::Fuente {
+            familia: nombre.into(),
+            alternativa: None,
+            mono,
+        };
+        let archivos = [
+            fuente("Texto", false),
+            fuente("Texto", false),
+            fuente("No registrada", false),
+            fuente("Código", true),
+            fuentes::Fuente {
+                alternativa: Some("Clásica".into()),
+                ..fuente("Tipográfica", true)
+            },
+        ];
+        let disponibles = ["Texto", "Código", "Clásica"].map(String::from);
+        let (ui, mono) = separar_fuentes(&disponibles, archivos.iter());
+        assert_eq!(ui, ["Texto"]);
+        assert_eq!(mono, ["Clásica", "Código"]);
+        assert!(familia_disponible(&ui, Some("Código")).is_none());
+    }
 
     #[test]
     fn fuentes_ausentes_utilizan_el_sistema() {

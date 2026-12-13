@@ -47,9 +47,12 @@ impl SesionConfiguracion {
 
     pub fn guardar(
         &mut self,
-        persistir: impl FnOnce(AparienciaConfig) -> Result<(), String>,
+        persistir: impl FnOnce(AparienciaConfig, gfp_config::FormatoNumero) -> Result<(), String>,
     ) -> Result<(), String> {
-        persistir(self.borrador.apariencia.clone())?;
+        persistir(
+            self.borrador.apariencia.clone(),
+            self.borrador.formato.formato_numero,
+        )?;
         self.tema_anterior = None;
         Ok(())
     }
@@ -107,10 +110,11 @@ mod tests {
         let mut sesion = SesionConfiguracion::new(Configuracion::default(), &[]);
         sesion.tema_anterior = Some(Theme::default());
         sesion.editar(|c| c.apariencia.tema = "Neon".into());
-        assert!(sesion.guardar(|_| Err("Disco lleno".into())).is_err());
+        assert!(sesion.guardar(|_, _| Err("Disco lleno".into())).is_err());
         assert!(sesion.tema_anterior.is_some());
         sesion
-            .guardar(|apariencia| {
+            .guardar(|apariencia, numero| {
+                assert_eq!(numero, gfp_config::FormatoNumero::ComaDecimal);
                 assert_eq!(apariencia.tema, "Neon");
                 Ok(())
             })

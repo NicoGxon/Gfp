@@ -70,13 +70,18 @@ pub fn abrir_dialog_configuracion(store: Entity<AppStore>, window: &mut Window, 
             .footer(pie(cx))
             .on_ok(move |_, window, cx| {
                 let resultado = guardar.update(cx, |s, cx| {
-                    s.guardar(|apariencia| {
-                        store.update(cx, |datos, cx| datos.guardar_apariencia(apariencia, cx))
+                    s.guardar(|apariencia, numero| {
+                        store.update(cx, |datos, cx| {
+                            datos.guardar_interfaz(apariencia, numero, cx)
+                        })
                     })
                 });
                 match resultado {
                     Ok(()) => {
-                        window.push_notification(Notification::success("Apariencia guardada."), cx);
+                        window.push_notification(
+                            Notification::success("Preferencias de interfaz guardadas."),
+                            cx,
+                        );
                         true
                     }
                     Err(error) => {
@@ -108,7 +113,7 @@ fn pie(cx: &App) -> impl IntoElement + use<> {
                 .flex_1()
                 .text_sm()
                 .text_color(cx.theme().muted_foreground)
-                .child("Solo se guardan la apariencia y el estado inicial de la barra lateral."),
+                .child("Se guardan la apariencia, el formato numérico y el estado inicial de la barra."),
         )
         .child(
             Button::new("cfg-cancelar")

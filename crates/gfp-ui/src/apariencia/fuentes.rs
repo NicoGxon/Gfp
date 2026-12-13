@@ -57,28 +57,46 @@ pub fn registrar_fuentes_embebidas(cx: &mut App) {
     }
 }
 
-/// Leer la familia desde el archivo también funciona si ya estaba instalada
-/// en el sistema o si varias variantes comparten el mismo nombre.
-fn familia(bytes: &[u8]) -> Option<String> {
-    let cara = Face::parse(bytes, 0).ok()?;
-    [name_id::TYPOGRAPHIC_FAMILY, name_id::FAMILY]
-        .into_iter()
-        .find_map(|id| {
-            cara.names()
-                .into_iter()
-                .filter(|nombre| nombre.name_id == id)
-                .filter_map(|nombre| nombre.to_string())
-                .find(|nombre| !nombre.trim().is_empty())
-        })
+pub(super) struct Fuente {
+    pub familia: String,
+    pub alternativa: Option<String>,
+    pub mono: bool,
 }
 
-pub(super) fn registrar(ruta: &Path, cx: &App) -> Result<String, String> {
+fn identificar(bytes: &[u8]) -> Option<Fuente> {
+    let cara = Face::parse(bytes, 0).ok()?;
+    let nombre = |id| {
+        cara.names()
+            .into_iter()
+            .filter(|n| n.name_id == id)
+            .filter_map(|n| n.to_string())
+            .find(|n| !n.trim().is_empty())
+    };
+    let clasica = nombre(name_id::FAMILY);
+    let familia = nombre(name_id::TYPOGRAPHIC_FAMILY).or_else(|| clasica.clone())?;
+    // No todas las fuentes personalizadas declaran correctamente el paso fijo.
+    // Los dígitos por sí solos también pueden ser tabulares en una proporcional.
+    let ancho = |c| cara.glyph_hor_advance(cara.glyph_index(c)?);
+    let m = ancho('m')?;
+    let mono = cara.is_monospaced()
+        || ['i', 'W', '0', ' ']
+            .into_iter()
+            .all(|c| ancho(c) == Some(m));
+    let alternativa = clasica.filter(|n| n != &familia);
+    Some(Fuente {
+        familia,
+        alternativa,
+        mono,
+    })
+}
+
+pub(super) fn registrar(ruta: &Path, cx: &App) -> Result<Fuente, String> {
     let bytes = fs::read(ruta).map_err(|e| e.to_string())?;
-    let nombre = familia(&bytes).ok_or("Fuente inválida o sin nombre de familia")?;
+    let fuente = identificar(&bytes).ok_or("Fuente inválida o sin familia de texto compatible")?;
     cx.text_system()
         .add_fonts(vec![Cow::Owned(bytes)])
         .map_err(|e| e.to_string())?;
-    Ok(nombre)
+    Ok(fuente)
 }
 
 #[cfg(test)]
@@ -90,7 +108,16 @@ mod tests {
     fn las_familias_embebidas_coinciden_con_el_selector() {
         let nombres: BTreeSet<_> = FUENTES_EMBEBIDAS_BYTES
             .iter()
-            .map(|datos| familia(datos).expect("Fuente embebida inválida"))
+            .map(|datos| {
+                let fuente = identificar(datos).expect("Fuente embebida inválida");
+                assert_eq!(
+                    fuente.mono,
+                    FUENTES_MONO_EMBEBIDAS.contains(&fuente.familia.as_str()),
+                    "{}",
+                    fuente.familia
+                );
+                fuente.familia
+            })
             .collect();
         let esperadas = FUENTES_UI_EMBEBIDAS
             .iter()
@@ -102,6 +129,6 @@ mod tests {
 
     #[test]
     fn rechaza_fuentes_invalidas() {
-        assert_eq!(familia(b"esto no es una fuente"), None);
+        assert!(identificar(b"esto no es una fuente").is_none());
     }
 }

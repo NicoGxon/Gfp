@@ -1,6 +1,6 @@
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::{v_flex, ActiveTheme, StyledExt};
+use gpui_kit::component::{ActiveTheme, StyledExt, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
@@ -12,7 +12,7 @@ pub fn form_field(
 ) -> impl IntoElement {
     let theme = cx.theme();
     v_flex()
-        .gap_1()
+        .gap_2()
         .child(
             div()
                 .text_sm()
@@ -27,6 +27,7 @@ pub fn form_field(
 pub fn error_banner(mensaje: impl Into<SharedString>, cx: &App) -> impl IntoElement {
     let theme = cx.theme();
     div()
+        .bg(theme.danger.opacity(0.08))
         .px_3()
         .py_2()
         .rounded(theme.radius)

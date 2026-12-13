@@ -1,12 +1,12 @@
 use gfp_dominio::entidades::{Cuenta, CuentaId, Moneda, NuevaCuenta, TipoCuenta};
 use gpui_kit::component::input::{Input, InputState};
-use gpui_kit::component::{h_flex, v_flex, ActiveTheme};
+use gpui_kit::component::{ActiveTheme, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use crate::components::badges::icono_tipo_cuenta;
 use crate::components::dialogs::{
-    abrir_dialog_confirmar, abrir_dialog_formulario, FormularioDialog,
+    FormularioDialog, abrir_dialog_confirmar, abrir_dialog_formulario,
 };
 use crate::components::form::{error_banner, form_field, toggle_button};
 use crate::format::{etiqueta_tipo_cuenta, formatear_dinero, parsear_monto};
@@ -46,7 +46,7 @@ impl CuentaForm {
             format!(
                 "Moneda: {} · Saldo actual: {} (el saldo solo cambia mediante movimientos o transferencias)",
                 c.moneda.codigo,
-                formatear_dinero(c.saldo, &c.moneda)
+                formatear_dinero(c.saldo, &c.moneda, store.read(cx).formato_numero())
             )
         });
 
@@ -59,11 +59,12 @@ impl CuentaForm {
             state
         });
 
-        let saldo_input = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder("Ej. 0, 1500.00 o -250.00")
-                .default_value("0")
-        });
+        let saldo_input = crate::components::money_input::campo_monto(
+            "0".into(),
+            store.read(cx).formato_numero(),
+            window,
+            cx,
+        );
 
         Self {
             store,
@@ -137,7 +138,7 @@ impl CuentaForm {
             .child(form_field("Moneda", selector_moneda, cx))
             .child(form_field(
                 etiqueta_saldo,
-                Input::new(&self.saldo_input),
+                Input::new(&self.saldo_input).text_right(),
                 cx,
             ))
             .into_any_element()
@@ -184,8 +185,13 @@ impl FormularioDialog for CuentaForm {
         };
 
         let saldo_texto = self.saldo_input.read(cx).value();
-        let saldo = parsear_monto(&saldo_texto, moneda.decimales, true)
-            .map_err(|msg| format!("Saldo inicial inválido: {}", msg))?;
+        let saldo = parsear_monto(
+            &saldo_texto,
+            moneda.decimales,
+            true,
+            self.store.read(cx).formato_numero(),
+        )
+        .map_err(|msg| format!("Saldo inicial inválido: {}", msg))?;
 
         self.store
             .update(cx, |s, cx| {
@@ -245,7 +251,18 @@ pub fn abrir_dialog_cuenta(
         "Nueva cuenta"
     };
     let form = cx.new(|cx| CuentaForm::new(store, editar.as_ref(), window, cx));
-    abrir_dialog_formulario(titulo, px(500.), form, window, cx);
+    abrir_dialog_formulario(
+        titulo,
+        px(520.),
+        if editar.is_some() {
+            "Guardar cambios"
+        } else {
+            "Crear cuenta"
+        },
+        form,
+        window,
+        cx,
+    );
 }
 
 pub fn abrir_dialog_eliminar_cuenta(

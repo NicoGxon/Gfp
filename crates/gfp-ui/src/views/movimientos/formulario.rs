@@ -64,7 +64,13 @@ impl MovimientoForm {
             .unwrap_or_else(|| Local::now().date_naive().format("%Y-%m-%d").to_string());
 
         let monto_inicial = inicial
-            .map(|m| formatear_monto_editable(m.monto.monto, m.monto.moneda.decimales))
+            .map(|m| {
+                formatear_monto_editable(
+                    m.monto.monto,
+                    m.monto.moneda.decimales,
+                    store.read(cx).formato_numero(),
+                )
+            })
             .unwrap_or_default();
 
         let descripcion_inicial = inicial.map(|m| m.descripcion.clone()).unwrap_or_default();
@@ -75,13 +81,12 @@ impl MovimientoForm {
                 .default_value(fecha_inicial)
         });
 
-        let monto_input = cx.new(|cx| {
-            let mut state = InputState::new(window, cx).placeholder("Ej. 25000 o 125.50");
-            if !monto_inicial.is_empty() {
-                state = state.default_value(monto_inicial);
-            }
-            state
-        });
+        let monto_input = crate::components::money_input::campo_monto(
+            monto_inicial,
+            store.read(cx).formato_numero(),
+            window,
+            cx,
+        );
 
         let descripcion_input = cx.new(|cx| {
             let mut state =
@@ -147,8 +152,11 @@ impl MovimientoForm {
 
     fn render_selector_cuenta(&self, cx: &Context<Self>) -> AnyElement {
         if self.cuentas.is_empty() {
-            return error_banner("No hay cuentas registradas. Crea una primero en Cuentas.", cx)
-                .into_any_element();
+            return error_banner(
+                "No hay cuentas registradas. Crea una primero en Cuentas.",
+                cx,
+            )
+            .into_any_element();
         }
 
         let cuenta_idx = self.cuenta_idx;
@@ -253,8 +261,13 @@ impl FormularioDialog for MovimientoForm {
             .map_err(|_| "Fecha inválida. Usa el formato YYYY-MM-DD.".to_string())?;
 
         let monto_str = self.monto_input.read(cx).value();
-        let monto = parsear_monto(&monto_str, cuenta.moneda.decimales, false)
-            .map_err(|msg| format!("Monto inválido: {}", msg))?;
+        let monto = parsear_monto(
+            &monto_str,
+            cuenta.moneda.decimales,
+            false,
+            self.store.read(cx).formato_numero(),
+        )
+        .map_err(|msg| format!("Monto inválido: {}", msg))?;
         if monto <= 0 {
             return Err("El monto debe ser mayor que cero.".to_string());
         }
@@ -292,7 +305,11 @@ impl FormularioDialog for MovimientoForm {
 
         resultado
             .map(|m| {
-                let monto_fmt = formatear_dinero(m.monto.monto, &m.monto.moneda);
+                let monto_fmt = formatear_dinero(
+                    m.monto.monto,
+                    &m.monto.moneda,
+                    self.store.read(cx).formato_numero(),
+                );
                 if editar_id.is_some() {
                     format!("Movimiento #{} actualizado ({}).", m.id, monto_fmt)
                 } else {
@@ -328,16 +345,16 @@ impl Render for MovimientoForm {
             .child(
                 h_flex()
                     .gap_3()
-                    .child(
-                        div()
-                            .flex_1()
-                            .child(form_field("Fecha (YYYY-MM-DD)", Input::new(&self.fecha_input), cx)),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .child(form_field(etiqueta_monto, Input::new(&self.monto_input), cx)),
-                    ),
+                    .child(div().flex_1().child(form_field(
+                        "Fecha (YYYY-MM-DD)",
+                        Input::new(&self.fecha_input),
+                        cx,
+                    )))
+                    .child(div().flex_1().child(form_field(
+                        etiqueta_monto,
+                        Input::new(&self.monto_input).text_right(),
+                        cx,
+                    ))),
             )
             .child(form_field("Estado", self.render_selector_estado(cx), cx))
             .child(form_field(
@@ -363,7 +380,18 @@ pub fn abrir_dialog_movimiento(
         "Nuevo movimiento"
     };
     let form = cx.new(|cx| MovimientoForm::new(store, editar.as_ref(), window, cx));
-    abrir_dialog_formulario(titulo, px(540.), form, window, cx);
+    abrir_dialog_formulario(
+        titulo,
+        px(520.),
+        if editar.is_some() {
+            "Guardar cambios"
+        } else {
+            "Registrar movimiento"
+        },
+        form,
+        window,
+        cx,
+    );
 }
 
 pub fn abrir_dialog_eliminar_movimiento(
@@ -374,7 +402,11 @@ pub fn abrir_dialog_eliminar_movimiento(
 ) {
     let id = movimiento.id;
     let asociado_id = movimiento.movimiento_asociado_id;
-    let monto_fmt = formatear_dinero(movimiento.monto.monto, &movimiento.monto.moneda);
+    let monto_fmt = formatear_dinero(
+        movimiento.monto.monto,
+        &movimiento.monto.moneda,
+        store.read(cx).formato_numero(),
+    );
     let mensaje = match asociado_id {
         Some(asoc_id) => format!(
             "¿Seguro que deseas eliminar el movimiento #{} ({})? También se eliminará el movimiento asociado #{} y se revertirán automáticamente los saldos de ambas cuentas.",

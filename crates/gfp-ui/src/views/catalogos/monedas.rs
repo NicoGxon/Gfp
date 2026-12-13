@@ -147,7 +147,18 @@ pub fn abrir_dialog_moneda(
         "Nueva moneda"
     };
     let form = cx.new(|cx| MonedaForm::new(store, editar.as_ref(), window, cx));
-    abrir_dialog_formulario(titulo, px(420.), form, window, cx);
+    abrir_dialog_formulario(
+        titulo,
+        px(420.),
+        if editar.is_some() {
+            "Guardar cambios"
+        } else {
+            "Crear moneda"
+        },
+        form,
+        window,
+        cx,
+    );
 }
 
 pub fn abrir_dialog_eliminar_moneda(
@@ -177,11 +188,7 @@ pub fn abrir_dialog_eliminar_moneda(
     );
 }
 
-pub fn render_lista_monedas(
-    store: Entity<AppStore>,
-    monedas: Vec<Moneda>,
-    cx: &App,
-) -> AnyElement {
+pub fn render_lista_monedas(store: Entity<AppStore>, monedas: Vec<Moneda>, cx: &App) -> AnyElement {
     if monedas.is_empty() {
         return EmptyState::new(
             "Aún no hay monedas registradas. Usa 'Nueva moneda' para crear la primera.",
@@ -209,6 +216,7 @@ pub fn render_lista_monedas(
                 .justify_between()
                 .px_4()
                 .py_3()
+                .hover(|el| el.bg(theme.secondary))
                 .when(idx > 0, |el| el.border_t_1().border_color(theme.border))
                 .child(
                     h_flex()
