@@ -1,5 +1,10 @@
 [workspace]
-members = ["crates/gfp-dominio", "crates/gfp-db", "crates/gfp-ui"]
+members = [
+    "crates/gfp-config",
+    "crates/gfp-dominio",
+    "crates/gfp-db",
+    "crates/gfp-ui",
+]
 resolver = "3"
 
 [workspace.dependencies]
@@ -12,9 +17,8 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-chrono = { workspace = true }
-gfp-db = { path = "crates/gfp-db" }
-gfp-dominio = { path = "crates/gfp-dominio" }
+gfp-config = { path = "crates/gfp-config" }
+gfp-ui = { path = "crates/gfp-ui" }
 
 [profile.dev.package]
 gpui = { opt-level = 3 }

@@ -1983,10 +1983,13 @@ dependencies = [
 name = "gfp"
 version = "0.1.0"
 dependencies = [
- "chrono",
- "gfp-db",
- "gfp-dominio",
+ "gfp-config",
+ "gfp-ui",
 ]
+
+[[package]]
+name = "gfp-config"
+version = "0.1.0"
 
 [[package]]
 name = "gfp-db"
@@ -2010,6 +2013,7 @@ name = "gfp-ui"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "gfp-config",
  "gfp-db",
  "gfp-dominio",
  "gpui-kit",

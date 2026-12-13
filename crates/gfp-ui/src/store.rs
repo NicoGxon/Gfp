@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 
+use gfp_config::DirectorioApp;
 use gfp_db::BaseDatosSqlite;
 use gfp_dominio::entidades::{
     Categoria, CategoriaId, Cuenta, CuentaId, DireccionFlujo, Moneda, Movimiento, MovimientoId,
@@ -21,6 +22,7 @@ pub enum AppStoreEvent {
 }
 
 pub struct AppStore {
+    directorio: DirectorioApp,
     db: BaseDatosSqlite,
     ruta_db: String,
     monedas: Vec<Moneda>,
@@ -33,10 +35,14 @@ pub struct AppStore {
 impl EventEmitter<AppStoreEvent> for AppStore {}
 
 impl AppStore {
-    pub fn abrir(ruta_db: impl Into<String>) -> Result<Self, ErrorFinanzas> {
+    pub fn abrir(
+        directorio: DirectorioApp,
+        ruta_db: impl Into<String>,
+    ) -> Result<Self, ErrorFinanzas> {
         let ruta_db = ruta_db.into();
         let db = BaseDatosSqlite::abrir(&ruta_db)?;
         let mut store = Self {
+            directorio,
             db,
             ruta_db,
             monedas: Vec::new(),
@@ -73,6 +79,11 @@ impl AppStore {
 
     pub fn ruta_db(&self) -> &str {
         &self.ruta_db
+    }
+
+    #[allow(dead_code)]
+    pub fn directorio(&self) -> &DirectorioApp {
+        &self.directorio
     }
 
     pub fn monedas(&self) -> &[Moneda] {
