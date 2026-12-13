@@ -5,8 +5,12 @@ use std::path::Path;
 use gpui_kit::App;
 use ttf_parser::{Face, name_id};
 
-pub const FUENTES_UI_EMBEBIDAS: &[&str] = &["Radio Canada", "Minipax", "Venus+"];
-pub const FUENTES_MONO_EMBEBIDAS: &[&str] = &["Katagami Mono"];
+pub const FUENTES_UI_EMBEBIDAS: &[&str] = &["Radio Canada", "Minipax", "Venus+", "Baskervville"];
+pub const FUENTES_MONO_EMBEBIDAS: &[&str] = &[
+    "Katagami Mono",
+    "JetBrainsMono Nerd Font Mono",
+    "FiraCode Nerd Font Mono",
+];
 
 const FUENTES_EMBEBIDAS_BYTES: &[&[u8]] = &[
     // Radio Canada
@@ -26,9 +30,19 @@ const FUENTES_EMBEBIDAS_BYTES: &[&[u8]] = &[
     include_bytes!("../../../../assets/fonts/venus/Venus+Cormier.otf"),
     include_bytes!("../../../../assets/fonts/venus/Venus+Martre.otf"),
     include_bytes!("../../../../assets/fonts/venus/Venus+Plomb.otf"),
+    // Baskervville
+    include_bytes!("../../../../assets/fonts/baskervville/Baskervville-Regular.ttf"),
+    include_bytes!("../../../../assets/fonts/baskervville/Baskervville-SemiBold.ttf"),
+    include_bytes!("../../../../assets/fonts/baskervville/Baskervville-Bold.ttf"),
     // Katagami Mono
     include_bytes!("../../../../assets/fonts/katagami-mono/KatagamiMono[wght].ttf"),
     include_bytes!("../../../../assets/fonts/katagami-mono/KatagamiMono-Italic[wght].ttf"),
+    // JetBrainsMono Nerd Font Mono
+    include_bytes!("../../../../assets/fonts/jetbrains-mono/JetBrainsMonoNerdFontMono-Regular.ttf"),
+    include_bytes!("../../../../assets/fonts/jetbrains-mono/JetBrainsMonoNerdFontMono-Bold.ttf"),
+    // FiraCode Nerd Font Mono
+    include_bytes!("../../../../assets/fonts/fira-code/FiraCodeNerdFontMono-Regular.ttf"),
+    include_bytes!("../../../../assets/fonts/fira-code/FiraCodeNerdFontMono-Bold.ttf"),
 ];
 
 /// Registra todas las fuentes predeterminadas embebidas en el binario.

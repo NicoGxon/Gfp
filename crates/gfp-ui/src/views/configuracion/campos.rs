@@ -3,9 +3,9 @@ use std::rc::Rc;
 
 use gfp_config::Configuracion;
 use gpui_kit::assets::IconName;
-use gpui_kit::component::Sizable;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::setting::{SettingField, SettingGroup, SettingItem};
+use gpui_kit::component::Sizable;
 use gpui_kit::*;
 
 use super::sesion::SesionConfiguracion;
