@@ -23,14 +23,14 @@ pub enum Seccion {
 }
 
 impl Seccion {
-    const TODAS: [Seccion; 4] = [
+    pub(crate) const TODAS: [Seccion; 4] = [
         Seccion::Resumen,
         Seccion::Movimientos,
         Seccion::Cuentas,
         Seccion::Catalogos,
     ];
 
-    fn etiqueta(self) -> &'static str {
+    pub(crate) fn etiqueta(self) -> &'static str {
         match self {
             Seccion::Resumen => "Resumen",
             Seccion::Movimientos => "Movimientos",

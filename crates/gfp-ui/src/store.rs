@@ -81,7 +81,6 @@ impl AppStore {
         &self.ruta_db
     }
 
-    #[allow(dead_code)]
     pub fn directorio(&self) -> &DirectorioApp {
         &self.directorio
     }
