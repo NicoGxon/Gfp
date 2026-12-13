@@ -233,7 +233,12 @@ fn flujo_completo_end_to_end() {
     );
 
     // Verificar historial completo y filtrado por cuenta
-    assert_eq!(ServicioMovimientos::listar(&repo_movimientos).unwrap().len(), 6);
+    assert_eq!(
+        ServicioMovimientos::listar(&repo_movimientos)
+            .unwrap()
+            .len(),
+        6
+    );
     assert_eq!(
         ServicioMovimientos::listar_por_cuenta(&repo_movimientos, banco.id)
             .unwrap()
@@ -255,7 +260,10 @@ fn flujo_completo_end_to_end() {
 
     // Moneda y categoría en uso no se pueden eliminar
     let err_en_uso = ServicioMonedas::eliminar(&mut repo_monedas, &repo_cuentas, "USD");
-    assert_eq!(err_en_uso, Err(ErrorFinanzas::MonedaEnUso("USD".to_string())));
+    assert_eq!(
+        err_en_uso,
+        Err(ErrorFinanzas::MonedaEnUso("USD".to_string()))
+    );
 
     let err_cat_en_uso =
         ServicioCategorias::eliminar(&mut repo_categorias, &repo_movimientos, cat_salario.id);
@@ -404,7 +412,12 @@ fn persistencia_entre_sesiones() {
         assert_ne!(m3.id, id_mov1, "El nuevo ID no debe colisionar con mov1");
         assert_ne!(m3.id, id_mov2, "El nuevo ID no debe colisionar con mov2");
         assert!(m3.id > id_mov2);
-        assert_eq!(ServicioMovimientos::listar(&repo_movimientos).unwrap().len(), 3);
+        assert_eq!(
+            ServicioMovimientos::listar(&repo_movimientos)
+                .unwrap()
+                .len(),
+            3
+        );
         assert_eq!(
             ServicioCuentas::obtener(&repo_cuentas, cuenta_id)
                 .unwrap()
@@ -541,7 +554,10 @@ fn flujos_de_error_sin_corrupcion_de_estado() {
             estado: EstadoTransaccion::Completado,
         },
     );
-    assert_eq!(err_cuenta, Err(ErrorFinanzas::CuentaNoEncontrada(inexistente)));
+    assert_eq!(
+        err_cuenta,
+        Err(ErrorFinanzas::CuentaNoEncontrada(inexistente))
+    );
 
     // 4. Desbordamiento i64
     let err_overflow = ServicioMovimientos::registrar(
@@ -657,7 +673,12 @@ fn atomicidad_transferencia_commit_exitoso() {
             .saldo,
         25_000
     );
-    assert_eq!(ServicioMovimientos::listar(&repo_movimientos).unwrap().len(), 2);
+    assert_eq!(
+        ServicioMovimientos::listar(&repo_movimientos)
+            .unwrap()
+            .len(),
+        2
+    );
 }
 
 #[test]
@@ -745,7 +766,7 @@ fn atomicidad_transferencia_rollback_ante_error_intermedio() {
 fn eliminar_movimiento_de_transferencia_en_sqlite_elimina_par_y_hace_rollback_si_falla() {
     let db = BaseDatosSqlite::en_memoria().expect("Error al abrir BD en memoria");
     let mut repo_monedas = db.monedas();
-    let mut repo_categorias = db.categorias();
+    let repo_categorias = db.categorias();
     let mut repo_cuentas = db.cuentas();
     let mut repo_movimientos = db.movimientos();
 
@@ -843,7 +864,7 @@ fn eliminar_movimiento_de_transferencia_en_sqlite_elimina_par_y_hace_rollback_si
 
     ServicioMovimientos::registrar(
         &mut repo_cuentas,
-        &mut repo_categorias,
+        &repo_categorias,
         &mut repo_movimientos,
         SolicitudMovimiento {
             cuenta_id: destino.id,
