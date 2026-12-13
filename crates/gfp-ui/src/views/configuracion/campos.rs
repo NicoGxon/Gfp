@@ -9,19 +9,35 @@ use gpui_kit::*;
 
 use super::preferencias::Preferencias;
 
+type OnChange = Rc<dyn Fn(&Preferencias, &mut App)>;
+
 /// Enlaza los controles al borrador y permite restablecer cada página a
 /// los valores que tenía al abrir el diálogo.
 pub(super) struct Campos {
     inicial: Preferencias,
     borrador: Entity<Preferencias>,
+    on_change: OnChange,
 }
 
 impl Campos {
-    pub fn new(inicial: Preferencias, cx: &mut App) -> Self {
+    pub fn new(
+        inicial: Preferencias,
+        on_change: impl Fn(&Preferencias, &mut App) + 'static,
+        cx: &mut App,
+    ) -> Self {
         Self {
             borrador: cx.new(|_| inicial.clone()),
             inicial,
+            on_change: Rc::new(on_change),
         }
+    }
+
+    pub fn borrador(&self) -> Entity<Preferencias> {
+        self.borrador.clone()
+    }
+
+    pub fn inicial(&self) -> &Preferencias {
+        &self.inicial
     }
 
     pub fn selector<T: PartialEq + Clone + 'static>(
@@ -51,15 +67,18 @@ impl Campos {
         let inicial = etiqueta(leer(&self.inicial));
         let origen = self.borrador.clone();
         let destino = self.borrador.clone();
+        let on_change = self.on_change.clone();
         let campo = SettingField::scrollable_dropdown(
             etiquetas.iter().map(|s| (s.clone(), s.clone())).collect(),
             move |cx| etiqueta(leer(origen.read(cx))),
             move |clave, cx| {
                 if let Some((valor, _)) = opciones.iter().find(|(_, texto)| *texto == clave) {
-                    destino.update(cx, |p, cx| {
+                    let actualizado = destino.update(cx, |p, cx| {
                         escribir(p, valor.clone());
                         cx.notify();
+                        p.clone()
                     });
+                    on_change(&actualizado, cx);
                 }
             },
         )
@@ -76,15 +95,18 @@ impl Campos {
     ) -> SettingItem {
         let origen = self.borrador.clone();
         let destino = self.borrador.clone();
+        let on_change = self.on_change.clone();
         SettingItem::new(
             titulo,
             SettingField::switch(
                 move |cx| leer(origen.read(cx)),
                 move |valor, cx| {
-                    destino.update(cx, |p, cx| {
+                    let actualizado = destino.update(cx, |p, cx| {
                         escribir(p, valor);
                         cx.notify();
+                        p.clone()
                     });
+                    on_change(&actualizado, cx);
                 },
             )
             .default_value(leer(&self.inicial)),
@@ -97,7 +119,7 @@ pub(super) fn abrir_carpeta(titulo: &'static str, ruta: PathBuf) -> SettingItem 
         titulo,
         SettingField::render(move |_, _, _| {
             let ruta = ruta.clone();
-            Button::new("abrir-carpeta")
+            Button::new(SharedString::from(format!("abrir-carpeta-{titulo}")))
                 .outline()
                 .small()
                 .icon(IconName::FolderOpen)

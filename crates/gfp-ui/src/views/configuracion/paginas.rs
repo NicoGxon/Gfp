@@ -5,10 +5,11 @@ use gpui_kit::component::ActiveTheme;
 use gpui_kit::component::setting::{SettingField, SettingGroup, SettingItem, SettingPage};
 use gpui_kit::*;
 
+use crate::apariencia::TemaDisponible;
 use crate::app::Seccion;
 
 use super::campos::{Campos, abrir_carpeta};
-use super::preferencias::{Bordes, Fecha, FuenteMono, FuenteUi, Numero, Tema};
+use super::preferencias::{Bordes, Fecha, Numero};
 
 /// El buscador de GPUI solo indexa los campos, no los títulos de navegación.
 fn grupo(
@@ -29,7 +30,36 @@ fn grupo(
         }))
 }
 
-pub(super) fn apariencia(campos: &Campos, fuentes: PathBuf) -> SettingPage {
+pub(super) fn apariencia(
+    campos: &Campos,
+    temas: &[TemaDisponible],
+    fuentes_ui: &[String],
+    fuentes_mono: &[String],
+    carpeta_temas: PathBuf,
+    carpeta_fuentes: PathBuf,
+) -> SettingPage {
+    let opciones_temas: Vec<(String, String)> = temas
+        .iter()
+        .map(|t| {
+            let etiqueta = if t.es_usuario {
+                format!("{} (usuario)", t.nombre)
+            } else {
+                t.nombre.clone()
+            };
+            (t.nombre.clone(), etiqueta)
+        })
+        .collect();
+
+    let mut opciones_ui: Vec<(Option<String>, String)> = vec![(None, "Sistema".to_string())];
+    for nombre in fuentes_ui {
+        opciones_ui.push((Some(nombre.clone()), nombre.clone()));
+    }
+
+    let mut opciones_mono: Vec<(Option<String>, String)> = vec![(None, "Sistema".to_string())];
+    for nombre in fuentes_mono {
+        opciones_mono.push((Some(nombre.clone()), nombre.clone()));
+    }
+
     let interfaz = grupo(
         "Interfaz",
         &["Apariencia"],
@@ -37,16 +67,8 @@ pub(super) fn apariencia(campos: &Campos, fuentes: PathBuf) -> SettingPage {
             campos
                 .selector(
                     "Tema de color",
-                    [
-                        (Tema::Light, "Light"),
-                        (Tema::Dark, "Dark"),
-                        (Tema::CatppuccinMocha, "Catppuccin Mocha"),
-                        (Tema::CatppuccinLatte, "Catppuccin Latte"),
-                        (Tema::GruvboxDark, "Gruvbox Dark"),
-                        (Tema::GruvboxLight, "Gruvbox Light"),
-                        (Tema::Neon, "Neon"),
-                    ],
-                    |p| p.tema,
+                    opciones_temas,
+                    |p| p.tema.clone(),
                     |p, v| p.tema = v,
                 )
                 .description("Paleta de colores de la aplicación."),
@@ -62,6 +84,8 @@ pub(super) fn apariencia(campos: &Campos, fuentes: PathBuf) -> SettingPage {
                     |p, v| p.bordes = v,
                 )
                 .description("Forma de las esquinas en botones y paneles."),
+            abrir_carpeta("Temas personalizados", carpeta_temas)
+                .description("Carpeta para archivos de tema .json."),
         ],
     );
 
@@ -71,22 +95,15 @@ pub(super) fn apariencia(campos: &Campos, fuentes: PathBuf) -> SettingPage {
         [
             campos.selector(
                 "Fuente de la interfaz",
-                [
-                    (FuenteUi::Predeterminada, "Predeterminada"),
-                    (FuenteUi::Inter, "Inter"),
-                    (FuenteUi::Personalizada, "Personalizada (.ttf)"),
-                ],
-                |p| p.fuente_ui,
+                opciones_ui,
+                |p| p.fuente_ui.clone(),
                 |p, v| p.fuente_ui = v,
             ),
             campos
                 .selector(
                     "Fuente monoespaciada",
-                    [
-                        (FuenteMono::Predeterminada, "Predeterminada"),
-                        (FuenteMono::JetBrainsMono, "JetBrains Mono"),
-                    ],
-                    |p| p.fuente_mono,
+                    opciones_mono,
+                    |p| p.fuente_mono.clone(),
                     |p, v| p.fuente_mono = v,
                 )
                 .description("Mantiene alineadas las columnas de importes."),
@@ -100,8 +117,8 @@ pub(super) fn apariencia(campos: &Campos, fuentes: PathBuf) -> SettingPage {
                 |p| p.tamano_px,
                 |p, v| p.tamano_px = v,
             ),
-            abrir_carpeta("Fuentes personalizadas", fuentes)
-                .description("Carpeta para archivos de fuente .ttf."),
+            abrir_carpeta("Fuentes personalizadas", carpeta_fuentes)
+                .description("Carpeta para archivos de fuente .ttf y .otf."),
         ],
     );
 

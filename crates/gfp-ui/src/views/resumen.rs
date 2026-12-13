@@ -172,13 +172,19 @@ impl Render for ResumenView {
                                                         }),
                                                 )
                                                 .child(
-                                                    div()
+                                                    h_flex()
+                                                        .items_center()
+                                                        .gap_1()
                                                         .text_xs()
                                                         .text_color(theme.muted_foreground)
-                                                        .child(format!(
-                                                            "{} · {} · {}",
-                                                            fecha, cuenta, cat
-                                                        )),
+                                                        .child(
+                                                            div()
+                                                                .font_family(
+                                                                    theme.mono_font_family.clone(),
+                                                                )
+                                                                .child(fecha),
+                                                        )
+                                                        .child(format!("· {} · {}", cuenta, cat)),
                                                 ),
                                         )
                                         .child(
@@ -193,6 +199,7 @@ impl Render for ResumenView {
                                                         .text_right()
                                                         .text_sm()
                                                         .font_semibold()
+                                                        .font_family(theme.mono_font_family.clone())
                                                         .text_color(theme.foreground)
                                                         .child(monto),
                                                 ),

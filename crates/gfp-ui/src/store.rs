@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use gfp_config::DirectorioApp;
+use gfp_config::{AparienciaConfig, Configuracion, DirectorioApp};
 use gfp_db::BaseDatosSqlite;
 use gfp_dominio::entidades::{
     Categoria, CategoriaId, Cuenta, CuentaId, DireccionFlujo, Moneda, Movimiento, MovimientoId,
@@ -23,6 +23,8 @@ pub enum AppStoreEvent {
 
 pub struct AppStore {
     directorio: DirectorioApp,
+    config: Configuracion,
+    fuentes_usuario: Vec<String>,
     db: BaseDatosSqlite,
     ruta_db: String,
     monedas: Vec<Moneda>,
@@ -37,12 +39,16 @@ impl EventEmitter<AppStoreEvent> for AppStore {}
 impl AppStore {
     pub fn abrir(
         directorio: DirectorioApp,
+        config: Configuracion,
+        fuentes_usuario: Vec<String>,
         ruta_db: impl Into<String>,
     ) -> Result<Self, ErrorFinanzas> {
         let ruta_db = ruta_db.into();
         let db = BaseDatosSqlite::abrir(&ruta_db)?;
         let mut store = Self {
             directorio,
+            config,
+            fuentes_usuario,
             db,
             ruta_db,
             monedas: Vec::new(),
@@ -83,6 +89,37 @@ impl AppStore {
 
     pub fn directorio(&self) -> &DirectorioApp {
         &self.directorio
+    }
+
+    pub fn configuracion(&self) -> &Configuracion {
+        &self.config
+    }
+
+    pub fn fuentes_usuario(&self) -> &[String] {
+        &self.fuentes_usuario
+    }
+
+    pub fn agregar_fuentes_usuario(&mut self, nuevas: Vec<String>) {
+        for nombre in nuevas {
+            if !self.fuentes_usuario.contains(&nombre) {
+                self.fuentes_usuario.push(nombre);
+            }
+        }
+        self.fuentes_usuario.sort();
+    }
+
+    pub fn guardar_apariencia(
+        &mut self,
+        apariencia: AparienciaConfig,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let mut nueva_config = self.config.clone();
+        nueva_config.apariencia = apariencia;
+        nueva_config.guardar(&self.directorio)?;
+        self.config = nueva_config;
+        cx.emit(AppStoreEvent::Actualizado);
+        cx.notify();
+        Ok(())
     }
 
     pub fn monedas(&self) -> &[Moneda] {

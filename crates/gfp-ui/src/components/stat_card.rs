@@ -69,6 +69,7 @@ impl RenderOnce for StatCard {
                 div()
                     .text_xl()
                     .font_semibold()
+                    .font_family(theme.mono_font_family.clone())
                     .text_color(theme.foreground)
                     .child(self.value),
             )

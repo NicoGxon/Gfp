@@ -137,6 +137,7 @@ fn render_tarjeta_cuenta(store: Entity<AppStore>, cuenta: Cuenta, cx: &App) -> i
             div()
                 .text_lg()
                 .font_semibold()
+                .font_family(theme.mono_font_family.clone())
                 .text_color(theme.foreground)
                 .child(formatear_dinero(cuenta.saldo, &cuenta.moneda)),
         )

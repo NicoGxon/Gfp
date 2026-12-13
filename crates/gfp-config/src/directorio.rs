@@ -8,6 +8,7 @@ const DIR_DEV: &str = ".gfp-dev";
 const DIR_APP: &str = "gfp";
 const SUBDIR_DATABASES: &str = "databases";
 const SUBDIR_FONTS: &str = "fonts";
+const SUBDIR_THEMES: &str = "themes";
 const ARCHIVO_CONFIG: &str = "config.toml";
 const DB_POR_DEFECTO: &str = "principal.db";
 
@@ -42,6 +43,7 @@ impl DirectorioApp {
         fs::create_dir_all(&dir.raiz)?;
         fs::create_dir_all(dir.carpeta_databases())?;
         fs::create_dir_all(dir.carpeta_fonts())?;
+        fs::create_dir_all(dir.carpeta_themes())?;
         Ok(dir)
     }
 
@@ -65,6 +67,10 @@ impl DirectorioApp {
         self.raiz.join(SUBDIR_FONTS)
     }
 
+    pub fn carpeta_themes(&self) -> PathBuf {
+        self.raiz.join(SUBDIR_THEMES)
+    }
+
     pub fn db_por_defecto(&self) -> PathBuf {
         self.carpeta_databases().join(DB_POR_DEFECTO)
     }
@@ -82,16 +88,37 @@ impl DirectorioApp {
 
     /// Lista los archivos `.db` existentes dentro de `databases/` ordenados alfabéticamente.
     pub fn listar_databases(&self) -> io::Result<Vec<PathBuf>> {
-        let mut archivos = Vec::new();
-        for entrada in fs::read_dir(self.carpeta_databases())? {
-            let ruta = entrada?.path();
-            if ruta.is_file() && ruta.extension().and_then(|e| e.to_str()) == Some("db") {
+        listar_por_extensiones(&self.carpeta_databases(), &["db"])
+    }
+
+    /// Lista los archivos `.ttf` y `.otf` añadidos por el usuario en `fonts/`.
+    pub fn listar_fuentes_usuario(&self) -> io::Result<Vec<PathBuf>> {
+        listar_por_extensiones(&self.carpeta_fonts(), &["ttf", "otf"])
+    }
+
+    /// Lista los archivos `.json` de temas añadidos por el usuario en `themes/`.
+    pub fn listar_temas_usuario(&self) -> io::Result<Vec<PathBuf>> {
+        listar_por_extensiones(&self.carpeta_themes(), &["json"])
+    }
+}
+
+fn listar_por_extensiones(carpeta: &Path, extensiones: &[&str]) -> io::Result<Vec<PathBuf>> {
+    let mut archivos = Vec::new();
+    for entrada in fs::read_dir(carpeta)? {
+        let ruta = entrada?.path();
+        if ruta.is_file() {
+            let ext_ok = ruta
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|ext| extensiones.iter().any(|e| ext.eq_ignore_ascii_case(e)))
+                .unwrap_or(false);
+            if ext_ok {
                 archivos.push(ruta);
             }
         }
-        archivos.sort();
-        Ok(archivos)
     }
+    archivos.sort();
+    Ok(archivos)
 }
 
 fn resolver_directorio_raiz() -> PathBuf {

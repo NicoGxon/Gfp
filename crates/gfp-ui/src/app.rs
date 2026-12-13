@@ -71,10 +71,16 @@ impl GfpApp {
             cx.notify();
         });
 
+        let sidebar_collapsed = store
+            .read(cx)
+            .configuracion()
+            .apariencia
+            .sidebar_colapsada_inicio;
+
         Self {
             store,
             seccion_activa: Seccion::Resumen,
-            sidebar_collapsed: false,
+            sidebar_collapsed,
             resumen,
             movimientos,
             cuentas,

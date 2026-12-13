@@ -1990,6 +1990,10 @@ dependencies = [
 [[package]]
 name = "gfp-config"
 version = "0.1.0"
+dependencies = [
+ "serde",
+ "toml 0.8.23",
+]
 
 [[package]]
 name = "gfp-db"
@@ -2017,6 +2021,7 @@ dependencies = [
  "gfp-db",
  "gfp-dominio",
  "gpui-kit",
+ "serde_json",
 ]
 
 [[package]]

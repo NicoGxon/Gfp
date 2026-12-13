@@ -266,7 +266,11 @@ fn render_fila_movimiento(
         .on_click(move |_, window, cx| {
             abrir_dialog_detalle(fila_detalle.clone(), window, cx);
         })
-        .child(celda_fija(px(90.), fila.fecha).text_color(theme.muted_foreground))
+        .child(
+            celda_fija(px(90.), fila.fecha)
+                .font_family(theme.mono_font_family.clone())
+                .text_color(theme.muted_foreground),
+        )
         .child(
             celda_flexible(fila.descripcion)
                 .font_medium()
@@ -298,6 +302,7 @@ fn render_fila_movimiento(
             celda_fija(px(120.), fila.monto)
                 .text_right()
                 .font_semibold()
+                .font_family(theme.mono_font_family.clone())
                 .text_color(theme.foreground),
         )
         .child(
