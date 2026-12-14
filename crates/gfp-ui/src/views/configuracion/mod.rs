@@ -24,21 +24,19 @@ pub fn abrir_dialog_configuracion(store: Entity<AppStore>, window: &mut Window, 
     actualizar_catalogo(&directorio, cx);
 
     let datos = store.read(cx);
-    let ruta_db = datos.ruta_db().to_owned();
-    let monedas: Vec<_> = datos.monedas().iter().map(|m| m.codigo.clone()).collect();
     let mut inicial = datos.configuracion().clone();
     inicial.apariencia = cx
         .global::<CatalogoApariencia>()
         .resolver(&inicial.apariencia);
-    let sesion = cx.new(|_| SesionConfiguracion::new(inicial, &monedas));
+    let sesion = cx.new(|cx| SesionConfiguracion::con_store(inicial, &store, cx));
     let campos = Campos {
         inicial: sesion.read(cx).borrador().clone(),
         sesion: sesion.clone(),
     };
     let paginas = [
         apariencia::pagina(&campos, cx.global::<CatalogoApariencia>(), &directorio),
-        general::pagina(&campos, &monedas),
-        bases_de_datos::pagina(&directorio, ruta_db, window, cx),
+        general::pagina(&campos, store.clone(), cx),
+        bases_de_datos::pagina(store.clone(), window, cx),
     ];
 
     window.open_dialog(cx, move |dialog, window, cx| {

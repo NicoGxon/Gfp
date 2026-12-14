@@ -1,40 +1,37 @@
-use std::path::Path;
+use std::fs;
+use std::path::{Path, PathBuf};
 
-use gfp_config::DirectorioApp;
+use chrono::Local;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::clipboard::Clipboard;
-use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::notification::Notification;
 use gpui_kit::component::setting::{SettingField, SettingGroup, SettingItem, SettingPage};
-use gpui_kit::component::{ActiveTheme, Disableable, Sizable, h_flex};
+use gpui_kit::component::tag::Tag;
+use gpui_kit::component::{
+    h_flex, v_flex, ActiveTheme, Disableable, Sizable, StyledExt, WindowExt,
+};
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
+
+use crate::components::dialogs::{
+    abrir_dialog_confirmar, abrir_dialog_formulario, FormularioDialog,
+};
+use crate::components::form::{error_banner, form_field};
+use crate::store::{AppStore, AppStoreEvent};
 
 use super::campos::abrir_carpeta;
 
-pub(super) fn pagina(
-    directorio: &DirectorioApp,
-    activa: String,
-    window: &mut Window,
-    cx: &mut App,
-) -> SettingPage {
-    let archivos = disponibles(directorio, Path::new(&activa));
-    let ruta = SharedString::from(activa);
+pub(super) fn pagina(store: Entity<AppStore>, window: &mut Window, cx: &mut App) -> SettingPage {
+    let carpeta = store.read(cx).directorio().carpeta_databases();
+    let ruta_activa = cx.new(|cx| RutaActivaView::new(store.clone(), cx));
+    let lista = cx.new(|cx| ListaBasesDatosView::new(store.clone(), cx));
+    let crear_view = cx.new(|cx| CrearBaseDatosView::new(store, window, cx));
+
     let actual = SettingItem::new(
         "Base de datos activa",
-        SettingField::render(move |_, _, _| {
-            h_flex()
-                .w_full()
-                .gap_2()
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_sm()
-                        .child(ruta.clone()),
-                )
-                .child(Clipboard::new("cfg-copiar-ruta").value(ruta.clone()))
-        }),
+        SettingField::render(move |_, _, _| ruta_activa.clone()),
     )
     .layout(Axis::Vertical)
     .keywords([
@@ -48,85 +45,654 @@ pub(super) fn pagina(
     let ubicacion = SettingGroup::new()
         .title("Almacenamiento")
         .item(actual)
-        .item(abrir_carpeta(
-            "Carpeta de bases de datos",
-            directorio.carpeta_databases(),
-        ));
+        .item(abrir_carpeta("Carpeta de bases de datos", carpeta));
 
-    let nombre = cx.new(|cx| InputState::new(window, cx).placeholder("Ej.: personal o negocio"));
+    let lista_item = SettingItem::render(move |_, _, _| lista.clone()).keywords([
+        "bases de datos",
+        "sqlite",
+        "administración",
+        "activar",
+        "cambiar",
+        "renombrar",
+        "respaldar",
+        "copia",
+        "eliminar",
+    ]);
+
     let crear = SettingItem::new(
         "Nueva base de datos",
-        SettingField::render(move |_, _, _| {
-            h_flex()
-                .w_full()
-                .gap_2()
-                .child(div().flex_1().min_w_0().child(Input::new(&nombre)))
-                .child(
-                    Button::new("cfg-crear-db")
-                        .primary()
-                        .icon(IconName::Plus)
-                        .label("Crear")
-                        .disabled(true),
-                )
-        }),
+        SettingField::render(move |_, _, _| crear_view.clone()),
     )
-    .description("La creación de bases de datos aún no está disponible.")
+    .description("Se crea en la carpeta de bases de datos y pasa a ser la base activa.")
     .layout(Axis::Vertical)
-    .keywords(["crear", "sqlite", "administración"]);
+    .keywords(["crear", "nueva", "sqlite", "administración"]);
+
+    let administracion = SettingGroup::new()
+        .title("Administración")
+        .description("Los cambios en las bases de datos se aplican de inmediato.")
+        .item(lista_item)
+        .item(crear);
 
     SettingPage::new("Bases de datos")
         .icon(IconName::Database)
-        .groups([ubicacion, archivos.item(crear)])
+        .groups([ubicacion, administracion])
 }
 
-fn disponibles(directorio: &DirectorioApp, activa: &Path) -> SettingGroup {
-    let grupo = SettingGroup::new().title("Administración");
-    let archivos = match directorio.listar_databases() {
-        Ok(archivos) => archivos,
-        Err(err) => {
-            return grupo.item(aviso(format!(
-                "No se pudieron listar las bases de datos: {err}"
-            )));
-        }
-    };
+struct RutaActivaView {
+    store: Entity<AppStore>,
+    _subscription: Subscription,
+}
 
-    let mut otras = archivos
-        .into_iter()
-        .filter(|ruta| ruta != activa)
-        .peekable();
-    if otras.peek().is_none() {
-        return grupo.item(aviso("No hay otras bases de datos en la carpeta.".into()));
+impl RutaActivaView {
+    fn new(store: Entity<AppStore>, cx: &mut Context<Self>) -> Self {
+        let subscription = cx.subscribe(&store, |_, _, _: &AppStoreEvent, cx| cx.notify());
+        Self {
+            store,
+            _subscription: subscription,
+        }
+    }
+}
+
+impl Render for RutaActivaView {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let ruta = SharedString::from(self.store.read(cx).ruta_db().to_owned());
+        h_flex()
+            .w_full()
+            .items_center()
+            .gap_2()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_sm()
+                    .font_family(cx.theme().mono_font_family.clone())
+                    .child(ruta.clone()),
+            )
+            .child(Clipboard::new("cfg-copiar-ruta").value(ruta))
+    }
+}
+
+struct EntradaBaseDatos {
+    ruta: PathBuf,
+    nombre: String,
+    activa: bool,
+    gestionada: bool,
+    tamano: Option<u64>,
+}
+
+struct ListaBasesDatosView {
+    store: Entity<AppStore>,
+    _subscription: Subscription,
+}
+
+impl ListaBasesDatosView {
+    fn new(store: Entity<AppStore>, cx: &mut Context<Self>) -> Self {
+        let subscription = cx.subscribe(&store, |_, _, _: &AppStoreEvent, cx| cx.notify());
+        Self {
+            store,
+            _subscription: subscription,
+        }
     }
 
-    grupo
-        .description("El cambio y la eliminación de bases de datos aún no están disponibles.")
-        .items(otras.map(|ruta| {
-            let nombre = ruta
-                .file_name()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .into_owned();
-            SettingItem::new(
+    fn entradas(&self, cx: &App) -> Result<Vec<EntradaBaseDatos>, String> {
+        let store = self.store.read(cx);
+        let directorio = store.directorio();
+        let archivos = directorio
+            .listar_databases()
+            .map_err(|err| format!("No se pudieron listar las bases de datos: {err}"))?;
+
+        let mut entradas = Vec::with_capacity(archivos.len() + 1);
+        let mut activa_en_lista = false;
+
+        for ruta in archivos {
+            let activa = store.es_base_datos_activa(&ruta);
+            if activa {
+                activa_en_lista = true;
+            }
+            let nombre = nombre_archivo(&ruta);
+            let tamano = fs::metadata(&ruta).ok().map(|m| m.len());
+            entradas.push(EntradaBaseDatos {
+                ruta,
                 nombre,
-                SettingField::render(|_, _, _| {
-                    Button::new("cfg-eliminar-db")
-                        .ghost()
-                        .small()
-                        .icon(IconName::Trash)
-                        .label("Eliminar")
-                        .disabled(true)
-                }),
-            )
-            .keywords(["bases de datos", "sqlite", "eliminar"])
-        }))
+                activa,
+                gestionada: true,
+                tamano,
+            });
+        }
+
+        if !activa_en_lista {
+            let ruta_activa = PathBuf::from(store.ruta_db());
+            let nombre = nombre_archivo(&ruta_activa);
+            let tamano = fs::metadata(&ruta_activa).ok().map(|m| m.len());
+            entradas.insert(
+                0,
+                EntradaBaseDatos {
+                    ruta: ruta_activa,
+                    nombre,
+                    activa: true,
+                    gestionada: false,
+                    tamano,
+                },
+            );
+        }
+
+        Ok(entradas)
+    }
 }
 
-fn aviso(mensaje: String) -> SettingItem {
-    SettingItem::render(move |_, _, cx| {
-        div()
-            .text_sm()
-            .text_color(cx.theme().muted_foreground)
-            .child(mensaje.clone())
-    })
-    .keywords(["bases de datos", "sqlite", "disponibles"])
+impl Render for ListaBasesDatosView {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        let entradas = match self.entradas(cx) {
+            Ok(lista) => lista,
+            Err(err) => {
+                return error_banner(err, cx).into_any_element();
+            }
+        };
+
+        if entradas.is_empty() {
+            return div()
+                .text_sm()
+                .text_color(theme.muted_foreground)
+                .child("No hay bases de datos en la carpeta.")
+                .into_any_element();
+        }
+
+        let store = self.store.clone();
+        v_flex()
+            .w_full()
+            .children(
+                entradas
+                    .into_iter()
+                    .enumerate()
+                    .map(|(idx, entrada)| render_fila_database(store.clone(), idx, entrada, cx)),
+            )
+            .into_any_element()
+    }
+}
+
+fn render_fila_database(
+    store: Entity<AppStore>,
+    idx: usize,
+    entrada: EntradaBaseDatos,
+    cx: &App,
+) -> impl IntoElement {
+    let theme = cx.theme();
+    let nombre = entrada.nombre.clone();
+    let meta = match (entrada.tamano, entrada.gestionada) {
+        (Some(bytes), true) => formatear_tamano(bytes),
+        (Some(bytes), false) => format!("{} · Ubicación externa", formatear_tamano(bytes)),
+        (None, true) => "Archivo SQLite".into(),
+        (None, false) => "Ubicación externa".into(),
+    };
+
+    let ruta_activar = entrada.ruta.clone();
+    let nombre_activar = nombre.clone();
+    let store_activar = store.clone();
+
+    let ruta_respaldar = entrada.ruta.clone();
+    let store_respaldar = store.clone();
+
+    let ruta_renombrar = entrada.ruta.clone();
+    let store_renombrar = store.clone();
+
+    let ruta_eliminar = entrada.ruta.clone();
+    let nombre_eliminar = nombre.clone();
+    let store_eliminar = store;
+
+    h_flex()
+        .id(("cfg-db-row", idx))
+        .w_full()
+        .min_w_0()
+        .items_center()
+        .justify_between()
+        .gap_3()
+        .py_2()
+        .when(idx > 0, |el| el.border_t_1().border_color(theme.border))
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .gap_1()
+                .child(
+                    h_flex()
+                        .min_w_0()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .text_sm()
+                                .when(entrada.activa, |el| el.font_semibold())
+                                .when(!entrada.activa, |el| el.font_medium())
+                                .text_color(theme.foreground)
+                                .child(nombre),
+                        )
+                        .when(entrada.activa, |el| {
+                            el.child(Tag::success().child("Activa"))
+                        }),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(theme.muted_foreground)
+                        .child(meta),
+                ),
+        )
+        .child(
+            h_flex()
+                .flex_shrink_0()
+                .items_center()
+                .gap_1()
+                .when(!entrada.activa, |el| {
+                    el.child(
+                        Button::new(("cfg-activar-db", idx))
+                            .outline()
+                            .small()
+                            .icon(IconName::Check)
+                            .label("Activar")
+                            .tooltip("Usar esta base de datos")
+                            .on_click(move |_, window, cx| {
+                                let res = store_activar.update(cx, |s, cx| {
+                                    s.cambiar_base_datos(ruta_activar.clone(), cx)
+                                });
+                                match res {
+                                    Ok(()) => window.push_notification(
+                                        Notification::success(format!(
+                                            "Base de datos '{nombre_activar}' activada."
+                                        )),
+                                        cx,
+                                    ),
+                                    Err(err) => {
+                                        window.push_notification(Notification::error(err), cx);
+                                    }
+                                }
+                            }),
+                    )
+                })
+                .child(
+                    Button::new(("cfg-respaldar-db", idx))
+                        .ghost()
+                        .small()
+                        .icon(IconName::DatabaseBackup)
+                        .tooltip("Respaldar")
+                        .on_click(move |_, window, cx| {
+                            abrir_dialog_respaldar_db(
+                                store_respaldar.clone(),
+                                ruta_respaldar.clone(),
+                                window,
+                                cx,
+                            );
+                        }),
+                )
+                .when(entrada.gestionada, |el| {
+                    el.child(
+                        Button::new(("cfg-renombrar-db", idx))
+                            .ghost()
+                            .small()
+                            .icon(IconName::Pencil)
+                            .tooltip("Renombrar")
+                            .on_click(move |_, window, cx| {
+                                abrir_dialog_renombrar_db(
+                                    store_renombrar.clone(),
+                                    ruta_renombrar.clone(),
+                                    window,
+                                    cx,
+                                );
+                            }),
+                    )
+                })
+                .when(entrada.gestionada, |el| {
+                    let boton = Button::new(("cfg-eliminar-db", idx))
+                        .ghost()
+                        .small()
+                        .icon(IconName::Trash);
+                    if entrada.activa {
+                        el.child(
+                            boton
+                                .disabled(true)
+                                .tooltip("No se puede eliminar la base de datos activa"),
+                        )
+                    } else {
+                        el.child(boton.tooltip("Eliminar").on_click(move |_, window, cx| {
+                            abrir_dialog_eliminar_db(
+                                store_eliminar.clone(),
+                                ruta_eliminar.clone(),
+                                nombre_eliminar.clone(),
+                                window,
+                                cx,
+                            );
+                        }))
+                    }
+                }),
+        )
+}
+
+struct CrearBaseDatosView {
+    store: Entity<AppStore>,
+    nombre_input: Entity<InputState>,
+    error: Option<String>,
+    _subscription: Subscription,
+}
+
+impl CrearBaseDatosView {
+    fn new(store: Entity<AppStore>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let nombre_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Ej.: personal o negocio"));
+        let subscription = cx.subscribe_in(
+            &nombre_input,
+            window,
+            |this, _, event: &InputEvent, window, cx| match event {
+                InputEvent::Change => {
+                    if this.error.take().is_some() {
+                        cx.notify();
+                    }
+                }
+                InputEvent::PressEnter { .. } => {
+                    this.crear(window, cx);
+                }
+                _ => {}
+            },
+        );
+        Self {
+            store,
+            nombre_input,
+            error: None,
+            _subscription: subscription,
+        }
+    }
+
+    fn crear(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let nombre = self.nombre_input.read(cx).value().to_string();
+        let resultado = self
+            .store
+            .update(cx, |s, cx| s.crear_base_datos(&nombre, cx));
+        match resultado {
+            Ok(ruta) => {
+                let archivo = nombre_archivo(&ruta);
+                self.error = None;
+                self.nombre_input
+                    .update(cx, |input, cx| input.set_value("", window, cx));
+                window.push_notification(
+                    Notification::success(format!("Base de datos '{archivo}' creada y activada.")),
+                    cx,
+                );
+                cx.notify();
+            }
+            Err(err) => {
+                self.error = Some(err);
+                cx.notify();
+            }
+        }
+    }
+}
+
+impl Render for CrearBaseDatosView {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        v_flex()
+            .w_full()
+            .gap_2()
+            .child(
+                h_flex()
+                    .w_full()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(Input::new(&self.nombre_input)),
+                    )
+                    .child(
+                        Button::new("cfg-crear-db")
+                            .primary()
+                            .icon(IconName::Plus)
+                            .label("Crear")
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.crear(window, cx);
+                            })),
+                    ),
+            )
+            .when_some(self.error.clone(), |el, err| {
+                el.child(error_banner(err, cx))
+            })
+    }
+}
+
+struct RenombrarDbForm {
+    store: Entity<AppStore>,
+    origen: PathBuf,
+    es_activa: bool,
+    nombre_input: Entity<InputState>,
+    error: Option<String>,
+}
+
+impl RenombrarDbForm {
+    fn new(
+        store: Entity<AppStore>,
+        origen: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let es_activa = store.read(cx).es_base_datos_activa(&origen);
+        let stem = origen
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or_default()
+            .to_owned();
+        let nombre_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("Nuevo nombre")
+                .default_value(stem)
+        });
+        Self {
+            store,
+            origen,
+            es_activa,
+            nombre_input,
+            error: None,
+        }
+    }
+}
+
+impl FormularioDialog for RenombrarDbForm {
+    fn guardar(&mut self, cx: &mut Context<Self>) -> Result<String, String> {
+        let nuevo = self.nombre_input.read(cx).value().to_string();
+        let destino = self
+            .store
+            .update(cx, |s, cx| s.renombrar_base_datos(&self.origen, &nuevo, cx))?;
+        let archivo = nombre_archivo(&destino);
+        Ok(format!("Base de datos renombrada a '{archivo}'."))
+    }
+
+    fn establecer_error(&mut self, error: Option<String>, cx: &mut Context<Self>) {
+        self.error = error;
+        cx.notify();
+    }
+}
+
+impl Render for RenombrarDbForm {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        let actual = nombre_archivo(&self.origen);
+        v_flex()
+            .gap_3()
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(theme.muted_foreground)
+                    .child(format!("Archivo actual: {actual}")),
+            )
+            .child(form_field(
+                "Nuevo nombre",
+                Input::new(&self.nombre_input),
+                cx,
+            ))
+            .when(self.es_activa, |el| {
+                el.child(
+                    div()
+                        .text_xs()
+                        .text_color(theme.muted_foreground)
+                        .child("La base de datos activa seguirá abierta con el nuevo nombre."),
+                )
+            })
+            .when_some(self.error.clone(), |el, err| {
+                el.child(error_banner(err, cx))
+            })
+    }
+}
+
+fn abrir_dialog_renombrar_db(
+    store: Entity<AppStore>,
+    origen: PathBuf,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let form = cx.new(|cx| RenombrarDbForm::new(store, origen, window, cx));
+    abrir_dialog_formulario(
+        "Renombrar base de datos",
+        px(420.),
+        "Renombrar",
+        form,
+        window,
+        cx,
+    );
+}
+
+struct RespaldarDbForm {
+    store: Entity<AppStore>,
+    origen: PathBuf,
+    nombre_input: Entity<InputState>,
+    error: Option<String>,
+}
+
+impl RespaldarDbForm {
+    fn new(
+        store: Entity<AppStore>,
+        origen: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let hoy = Local::now().format("%Y-%m-%d").to_string();
+        let sugerido = store
+            .read(cx)
+            .directorio()
+            .nombre_respaldo_sugerido(&origen, &hoy);
+        let nombre_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("Nombre del respaldo")
+                .default_value(sugerido)
+        });
+        Self {
+            store,
+            origen,
+            nombre_input,
+            error: None,
+        }
+    }
+}
+
+impl FormularioDialog for RespaldarDbForm {
+    fn guardar(&mut self, cx: &mut Context<Self>) -> Result<String, String> {
+        let nombre = self.nombre_input.read(cx).value().to_string();
+        let destino = self.store.update(cx, |s, cx| {
+            s.respaldar_base_datos(&self.origen, &nombre, cx)
+        })?;
+        let archivo = nombre_archivo(&destino);
+        Ok(format!("Respaldo '{archivo}' creado correctamente."))
+    }
+
+    fn establecer_error(&mut self, error: Option<String>, cx: &mut Context<Self>) {
+        self.error = error;
+        cx.notify();
+    }
+}
+
+impl Render for RespaldarDbForm {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        let origen = nombre_archivo(&self.origen);
+        v_flex()
+            .gap_3()
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(theme.muted_foreground)
+                    .child(format!("Origen: {origen}")),
+            )
+            .child(form_field(
+                "Nombre del respaldo",
+                Input::new(&self.nombre_input),
+                cx,
+            ))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(theme.muted_foreground)
+                    .child(
+                        "Se creará una copia independiente en la carpeta de bases de datos. Podrás activarla cuando la necesites.",
+                    ),
+            )
+            .when_some(self.error.clone(), |el, err| el.child(error_banner(err, cx)))
+    }
+}
+
+fn abrir_dialog_respaldar_db(
+    store: Entity<AppStore>,
+    origen: PathBuf,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let form = cx.new(|cx| RespaldarDbForm::new(store, origen, window, cx));
+    abrir_dialog_formulario(
+        "Respaldar base de datos",
+        px(420.),
+        "Crear respaldo",
+        form,
+        window,
+        cx,
+    );
+}
+
+fn abrir_dialog_eliminar_db(
+    store: Entity<AppStore>,
+    ruta: PathBuf,
+    nombre: String,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let mensaje = format!(
+        "¿Seguro que deseas eliminar la base de datos '{nombre}'? Se borrarán permanentemente todas sus cuentas, movimientos, categorías y monedas. Esta acción no se puede deshacer."
+    );
+    abrir_dialog_confirmar(
+        "Eliminar base de datos",
+        mensaje,
+        "Eliminar",
+        move |_window, cx| {
+            store
+                .update(cx, |s, cx| s.eliminar_base_datos(&ruta, cx))
+                .map(|()| format!("Base de datos '{nombre}' eliminada."))
+        },
+        window,
+        cx,
+    );
+}
+
+fn nombre_archivo(ruta: &Path) -> String {
+    ruta.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| ruta.to_string_lossy().into_owned())
+}
+
+fn formatear_tamano(bytes: u64) -> String {
+    const KB: u64 = 1024;
+    const MB: u64 = 1024 * 1024;
+    if bytes >= MB {
+        format!("{:.1} MB", bytes as f64 / MB as f64)
+    } else if bytes >= KB {
+        format!("{} KB", (bytes + KB / 2) / KB)
+    } else {
+        format!("{bytes} B")
+    }
 }

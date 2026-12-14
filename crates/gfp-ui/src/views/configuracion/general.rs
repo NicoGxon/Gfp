@@ -1,12 +1,21 @@
 use gfp_config::{FormatoFecha, FormatoNumero, VistaInicial};
 use gpui_kit::assets::IconName;
-use gpui_kit::component::ActiveTheme;
+use gpui_kit::component::button::Button;
+use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_kit::component::setting::{SettingField, SettingItem, SettingPage};
+use gpui_kit::component::{ActiveTheme, Sizable};
 use gpui_kit::*;
 
-use super::campos::{Campos, grupo};
+use crate::store::{AppStore, AppStoreEvent};
 
-pub(super) fn pagina(campos: &Campos, monedas: &[String]) -> SettingPage {
+use super::campos::{Campos, grupo};
+use super::sesion::SesionConfiguracion;
+
+pub(super) fn pagina(
+    campos: &Campos,
+    store: Entity<AppStore>,
+    cx: &mut App,
+) -> SettingPage {
     let inicio = grupo(
         "Inicio",
         &["General"],
@@ -45,7 +54,7 @@ pub(super) fn pagina(campos: &Campos, monedas: &[String]) -> SettingPage {
                     |p, v| p.formato.formato_numero = v,
                 )
                 .description("Separadores de miles y decimales en los importes."),
-            moneda_predeterminada(campos, monedas),
+            moneda_predeterminada(store, campos.sesion.clone(), cx),
         ],
     );
 
@@ -54,27 +63,99 @@ pub(super) fn pagina(campos: &Campos, monedas: &[String]) -> SettingPage {
         .groups([inicio, formato])
 }
 
-fn moneda_predeterminada(campos: &Campos, monedas: &[String]) -> SettingItem {
-    let titulo = "Moneda predeterminada";
-    if monedas.is_empty() {
-        return SettingItem::new(
-            titulo,
-            SettingField::render(|_, _, cx| {
-                div()
-                    .text_sm()
-                    .text_color(cx.theme().muted_foreground)
-                    .child("Sin monedas")
-            }),
-        )
-        .description("Añade una moneda en Catálogos para poder elegirla.");
-    }
+struct SelectorMoneda {
+    store: Entity<AppStore>,
+    sesion: Entity<SesionConfiguracion>,
+    _subscriptions: [Subscription; 2],
+}
 
-    campos.selector(
-        titulo,
-        monedas
+impl SelectorMoneda {
+    fn new(
+        store: Entity<AppStore>,
+        sesion: Entity<SesionConfiguracion>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let sub_store = cx.subscribe(&store, |_, _, _: &AppStoreEvent, cx| cx.notify());
+        let sub_sesion = cx.observe(&sesion, |_, _, cx| cx.notify());
+        Self {
+            store,
+            sesion,
+            _subscriptions: [sub_store, sub_sesion],
+        }
+    }
+}
+
+impl Render for SelectorMoneda {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let monedas: Vec<String> = self
+            .store
+            .read(cx)
+            .monedas()
             .iter()
-            .map(|codigo| (Some(codigo.clone()), codigo.clone())),
-        |p| p.formato.moneda_predeterminada.clone(),
-        |p, v| p.formato.moneda_predeterminada = v,
+            .map(|m| m.codigo.clone())
+            .collect();
+
+        if monedas.is_empty() {
+            return div()
+                .text_sm()
+                .text_color(cx.theme().muted_foreground)
+                .child("Sin monedas")
+                .into_any_element();
+        }
+
+        let actual = self
+            .sesion
+            .read(cx)
+            .borrador()
+            .formato
+            .moneda_predeterminada
+            .clone()
+            .filter(|c| monedas.contains(c))
+            .or_else(|| monedas.first().cloned())
+            .unwrap_or_else(|| "Sin selección".into());
+        let sesion = self.sesion.clone();
+
+        Button::new("cfg-moneda-predeterminada")
+            .outline()
+            .small()
+            .min_w(px(120.))
+            .label(actual.clone())
+            .dropdown_caret(true)
+            .dropdown_menu(move |mut menu, _, _| {
+                menu = menu.min_w(px(120.)).max_h(px(220.)).scrollable(true);
+                for codigo in &monedas {
+                    let seleccionado = *codigo == actual;
+                    let valor = codigo.clone();
+                    let sesion = sesion.clone();
+                    menu = menu.item(
+                        PopupMenuItem::new(codigo.clone())
+                            .checked(seleccionado)
+                            .on_click(move |_, _, cx| {
+                                sesion.update(cx, |s, cx| {
+                                    s.actualizar(
+                                        |cfg| cfg.formato.moneda_predeterminada = Some(valor.clone()),
+                                        cx,
+                                    );
+                                });
+                            }),
+                    );
+                }
+                menu
+            })
+            .into_any_element()
+    }
+}
+
+fn moneda_predeterminada(
+    store: Entity<AppStore>,
+    sesion: Entity<SesionConfiguracion>,
+    cx: &mut App,
+) -> SettingItem {
+    let selector = cx.new(|cx| SelectorMoneda::new(store, sesion, cx));
+    SettingItem::new(
+        "Moneda predeterminada",
+        SettingField::render(move |_, _, _| selector.clone()),
     )
+    .description("Se preselecciona al crear cuentas. Depende de las monedas de la base activa.")
+    .keywords(["moneda", "divisa", "cuenta", "predeterminada"])
 }

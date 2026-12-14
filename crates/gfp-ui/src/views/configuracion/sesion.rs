@@ -1,27 +1,60 @@
 use gfp_config::{AparienciaConfig, Configuracion};
-use gpui_kit::Context;
 use gpui_kit::component::theme::Theme;
+use gpui_kit::{Context, Entity, Subscription};
 
 use crate::apariencia::aplicar_apariencia;
+use crate::store::{AppStore, AppStoreEvent};
 
 /// El borrador nunca modifica el estado persistente hasta confirmar.
 /// El tema capturado incluye los atributos de GPUI ajenos al archivo TOML.
 pub(super) struct SesionConfiguracion {
     borrador: Configuracion,
     tema_anterior: Option<Theme>,
+    _subscription: Option<Subscription>,
 }
 
 impl SesionConfiguracion {
     pub fn new(mut borrador: Configuracion, monedas: &[String]) -> Self {
-        borrador.formato.moneda_predeterminada = borrador
-            .formato
-            .moneda_predeterminada
-            .filter(|codigo| monedas.contains(codigo))
-            .or_else(|| monedas.first().cloned());
+        reconciliar_moneda(&mut borrador, monedas);
         Self {
             borrador,
             tema_anterior: None,
+            _subscription: None,
         }
+    }
+
+    pub fn con_store(
+        borrador: Configuracion,
+        store: &Entity<AppStore>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let monedas: Vec<_> = store
+            .read(cx)
+            .monedas()
+            .iter()
+            .map(|m| m.codigo.clone())
+            .collect();
+        let mut sesion = Self::new(borrador, &monedas);
+        sesion._subscription = Some(cx.subscribe(
+            store,
+            |this, store, event: &AppStoreEvent, cx| {
+                if *event == AppStoreEvent::BaseDatosCambiada {
+                    let monedas: Vec<_> = store
+                        .read(cx)
+                        .monedas()
+                        .iter()
+                        .map(|m| m.codigo.clone())
+                        .collect();
+                    this.sincronizar_monedas(&monedas, cx);
+                }
+            },
+        ));
+        sesion
+    }
+
+    pub fn sincronizar_monedas(&mut self, monedas: &[String], cx: &mut Context<Self>) {
+        reconciliar_moneda(&mut self.borrador, monedas);
+        cx.notify();
     }
 
     pub fn borrador(&self) -> &Configuracion {
@@ -62,6 +95,15 @@ impl SesionConfiguracion {
     pub fn cerrar(&mut self) -> Option<Theme> {
         self.tema_anterior.take()
     }
+}
+
+fn reconciliar_moneda(borrador: &mut Configuracion, monedas: &[String]) {
+    borrador.formato.moneda_predeterminada = borrador
+        .formato
+        .moneda_predeterminada
+        .take()
+        .filter(|codigo| monedas.contains(codigo))
+        .or_else(|| monedas.first().cloned());
 }
 
 #[cfg(test)]
