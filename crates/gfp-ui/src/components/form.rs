@@ -25,11 +25,18 @@ pub fn desplegable<T: 'static, V: Copy + PartialEq + 'static>(
         .tooltip(etiqueta.clone())
         .label(etiqueta)
         .dropdown_caret(true)
-        .dropdown_menu(move |mut menu, _, _| {
+        .dropdown_menu(move |mut menu, window, _| {
+            let rem = window.rem_size();
+            let viewport = window.viewport_size();
+            let min_w = rems(12.).to_pixels(rem);
+            let max_w = rems(21.25)
+                .to_pixels(rem)
+                .min((viewport.width - px(32.)).max(min_w));
+            let max_h = (viewport.height * 0.45).min(rems(14.).to_pixels(rem));
             menu = menu
-                .min_w(px(192.))
-                .max_w(px(340.))
-                .max_h(px(224.))
+                .min_w(min_w)
+                .max_w(max_w)
+                .max_h(max_h)
                 .scrollable(true);
             for (valor, nombre) in &opciones {
                 let valor = *valor;

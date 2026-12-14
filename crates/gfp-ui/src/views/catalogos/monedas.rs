@@ -142,7 +142,7 @@ pub fn abrir_dialog_moneda(
     let form = cx.new(|cx| MonedaForm::new(store, editar.as_ref(), window, cx));
     abrir_dialog_formulario(
         titulo,
-        px(420.),
+        rems(26.25),
         if editar.is_some() {
             "Guardar cambios"
         } else {

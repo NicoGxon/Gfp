@@ -19,7 +19,7 @@ pub trait FormularioDialog: Render + 'static {
 /// Abre un `Dialog` estándar con botones Cancelar / Guardar para cualquier `FormularioDialog`.
 pub fn abrir_dialog_formulario<F: FormularioDialog>(
     titulo: impl Into<SharedString>,
-    ancho: Pixels,
+    ancho: Rems,
     accion: &'static str,
     form: Entity<F>,
     window: &mut Window,
@@ -27,13 +27,14 @@ pub fn abrir_dialog_formulario<F: FormularioDialog>(
 ) {
     let titulo = titulo.into();
 
-    window.open_dialog(cx, move |dialog, _window, _cx| {
+    window.open_dialog(cx, move |dialog, window, _cx| {
         let form_ok = form.clone();
+        let ancho_px = ancho.to_pixels(window.rem_size());
 
         dialog
             .title(titulo.clone())
             .centered()
-            .w(ancho)
+            .w(ancho_px)
             .child(form.clone())
             .footer(
                 h_flex()
@@ -91,13 +92,13 @@ pub fn abrir_dialog_confirmar(
     let texto_confirmar = texto_confirmar.into();
     let on_confirm = Rc::new(on_confirm);
 
-    window.open_dialog(cx, move |dialog, _window, _cx| {
+    window.open_dialog(cx, move |dialog, window, _cx| {
         let on_confirm = Rc::clone(&on_confirm);
 
         dialog
             .title(titulo.clone())
             .centered()
-            .w(px(420.))
+            .w(rems(26.25).to_pixels(window.rem_size()))
             .child(div().py_2().text_sm().child(mensaje.clone()))
             .footer(
                 h_flex()

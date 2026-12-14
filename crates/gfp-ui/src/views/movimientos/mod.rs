@@ -358,7 +358,7 @@ fn celda_flexible(texto: impl Into<SharedString>) -> Div {
 }
 
 fn abrir_dialog_detalle(fila: FilaMovimiento, window: &mut Window, cx: &mut App) {
-    window.open_dialog(cx, move |dialog, _window, cx| {
+    window.open_dialog(cx, move |dialog, window, cx| {
         let theme = cx.theme();
         let linea = |etiqueta: &'static str, valor: String| {
             h_flex()
@@ -368,12 +368,15 @@ fn abrir_dialog_detalle(fila: FilaMovimiento, window: &mut Window, cx: &mut App)
                 .py_1()
                 .child(
                     div()
+                        .flex_shrink_0()
                         .text_sm()
                         .text_color(theme.muted_foreground)
                         .child(etiqueta),
                 )
                 .child(
                     div()
+                        .min_w_0()
+                        .text_right()
                         .text_sm()
                         .font_medium()
                         .text_color(theme.foreground)
@@ -384,7 +387,7 @@ fn abrir_dialog_detalle(fila: FilaMovimiento, window: &mut Window, cx: &mut App)
         dialog
             .centered()
             .title(format!("Movimiento #{}", fila.movimiento.id))
-            .w(px(460.))
+            .w(rems(28.75).to_pixels(window.rem_size()))
             .child(
                 v_flex()
                     .gap_2()

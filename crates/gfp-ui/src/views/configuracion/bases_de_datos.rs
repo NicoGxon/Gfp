@@ -552,7 +552,7 @@ fn abrir_dialog_renombrar_db(
     let form = cx.new(|cx| RenombrarDbForm::new(store, origen, window, cx));
     abrir_dialog_formulario(
         "Renombrar base de datos",
-        px(420.),
+        rems(26.25),
         "Renombrar",
         form,
         window,
@@ -647,7 +647,7 @@ fn abrir_dialog_respaldar_db(
     let form = cx.new(|cx| RespaldarDbForm::new(store, origen, window, cx));
     abrir_dialog_formulario(
         "Respaldar base de datos",
-        px(420.),
+        rems(26.25),
         "Crear respaldo",
         form,
         window,

@@ -118,11 +118,16 @@ impl Render for SelectorMoneda {
         Button::new("cfg-moneda-predeterminada")
             .outline()
             .small()
-            .min_w(px(120.))
+            .min_w(rems(7.5))
             .label(actual.clone())
             .dropdown_caret(true)
-            .dropdown_menu(move |mut menu, _, _| {
-                menu = menu.min_w(px(120.)).max_h(px(220.)).scrollable(true);
+            .dropdown_menu(move |mut menu, window, _| {
+                let rem = window.rem_size();
+                let max_h = (window.viewport_size().height * 0.45).min(rems(14.).to_pixels(rem));
+                menu = menu
+                    .min_w(rems(7.5).to_pixels(rem))
+                    .max_h(max_h)
+                    .scrollable(true);
                 for codigo in &monedas {
                     let seleccionado = *codigo == actual;
                     let valor = codigo.clone();

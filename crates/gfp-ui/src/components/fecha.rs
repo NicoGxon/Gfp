@@ -84,7 +84,16 @@ impl Render for CampoFecha {
                     .icon(IconName::Calendar)
                     .tooltip("Elegir fecha"),
             )
-            .content(move |_, _, _| Calendar::new(&calendario));
+            .content(move |_, window, _| {
+                let ancho = rems(16.)
+                    .to_pixels(window.rem_size())
+                    .min((window.viewport_size().width - px(32.)).max(px(220.)));
+                Calendar::new(&calendario)
+                    .border_0()
+                    .rounded_none()
+                    .p_0()
+                    .w(ancho)
+            });
         Input::new(&self.entrada).suffix(selector)
     }
 }

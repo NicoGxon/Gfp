@@ -40,10 +40,29 @@ pub fn abrir_dialog_configuracion(store: Entity<AppStore>, window: &mut Window, 
     ];
 
     window.open_dialog(cx, move |dialog, window, cx| {
-        let alto = (window.viewport_size().height - px(160.)).clamp(px(180.), px(600.));
+        let rem = window.rem_size();
+        let viewport = window.viewport_size();
+        let ancho = rems(57.).to_pixels(rem);
+        let ancho_efectivo = ancho.min((viewport.width - rem * 3.).max(px(0.)));
+
+        let sidebar_max = rems(18.75)
+            .to_pixels(rem)
+            .min((ancho_efectivo * 0.38).max(px(140.)));
+        let sidebar_min = rems(11.)
+            .to_pixels(rem)
+            .min((ancho_efectivo * 0.28).max(px(120.)))
+            .min(sidebar_max);
+        let sidebar_ancho = rems(13.5).to_pixels(rem).clamp(sidebar_min, sidebar_max);
+
+        // Reserva espacio proporcional para título, pie y márgenes del diálogo.
+        let reserva_vertical = px(72.) + rem * 7.5;
+        let alto_disponible = (viewport.height - reserva_vertical).max(px(180.));
+        let alto_ideal = rems(38.).to_pixels(rem).max(px(360.));
+        let alto = alto_disponible.min(alto_ideal);
+
         let panel = Settings::new("cfg-ajustes")
-            .sidebar_width(px(216.))
-            .sidebar_size_range(px(176.)..px(300.))
+            .sidebar_width(sidebar_ancho)
+            .sidebar_size_range(sidebar_min..sidebar_max)
             .with_group_variant(GroupBoxVariant::Outline)
             .small()
             .pages(paginas.clone());
@@ -54,7 +73,7 @@ pub fn abrir_dialog_configuracion(store: Entity<AppStore>, window: &mut Window, 
         dialog
             .title("Configuración")
             .centered()
-            .w(px(912.))
+            .w(ancho)
             .child(
                 div()
                     .w_full()
@@ -100,31 +119,39 @@ pub fn abrir_dialog_configuracion(store: Entity<AppStore>, window: &mut Window, 
 fn pie(cx: &App) -> impl IntoElement + use<> {
     h_flex()
         .w_full()
+        .items_center()
         .gap_2()
         .child(
             Icon::new(IconName::Info)
                 .size_4()
+                .flex_shrink_0()
                 .text_color(cx.theme().muted_foreground),
         )
         .child(
             div()
                 .flex_1()
+                .min_w_0()
                 .text_sm()
                 .text_color(cx.theme().muted_foreground)
                 .child("La vista y la barra de inicio se aplican al volver a abrir GFP."),
         )
         .child(
-            Button::new("cfg-cancelar")
-                .outline()
-                .label("Cancelar")
-                .on_click(|_, window, cx| window.dispatch_action(Box::new(Cancel), cx)),
-        )
-        .child(
-            Button::new("cfg-guardar")
-                .primary()
-                .label("Guardar")
-                .on_click(|_, window, cx| {
-                    window.dispatch_action(Box::new(Confirm { secondary: false }), cx)
-                }),
+            h_flex()
+                .flex_shrink_0()
+                .gap_2()
+                .child(
+                    Button::new("cfg-cancelar")
+                        .outline()
+                        .label("Cancelar")
+                        .on_click(|_, window, cx| window.dispatch_action(Box::new(Cancel), cx)),
+                )
+                .child(
+                    Button::new("cfg-guardar")
+                        .primary()
+                        .label("Guardar")
+                        .on_click(|_, window, cx| {
+                            window.dispatch_action(Box::new(Confirm { secondary: false }), cx)
+                        }),
+                ),
         )
 }

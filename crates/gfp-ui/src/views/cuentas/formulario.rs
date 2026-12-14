@@ -259,7 +259,7 @@ pub fn abrir_dialog_cuenta(
     let form = cx.new(|cx| CuentaForm::new(store, editar.as_ref(), window, cx));
     abrir_dialog_formulario(
         titulo,
-        px(520.),
+        rems(32.5),
         if editar.is_some() {
             "Guardar cambios"
         } else {

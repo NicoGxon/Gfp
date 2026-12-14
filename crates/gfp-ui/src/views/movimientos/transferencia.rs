@@ -195,7 +195,7 @@ pub fn abrir_dialog_transferencia(store: Entity<AppStore>, window: &mut Window, 
     let form = cx.new(|cx| TransferenciaForm::new(store, window, cx));
     abrir_dialog_formulario(
         "Transferir entre cuentas",
-        px(520.),
+        rems(32.5),
         "Transferir",
         form,
         window,
