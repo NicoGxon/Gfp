@@ -1,5 +1,29 @@
+use std::collections::HashSet;
+
 use gfp_dominio::errores::ErrorFinanzas;
 use rusqlite::Connection;
+
+const ESQUEMA_REQUERIDO: [(&str, &[&str]); 4] = [
+    ("monedas", &["codigo", "decimales"]),
+    ("categorias", &["id", "nombre", "tipo"]),
+    ("cuentas", &["id", "nombre", "tipo", "moneda_codigo", "saldo"]),
+    (
+        "movimientos",
+        &[
+            "id",
+            "fecha",
+            "monto",
+            "moneda_codigo",
+            "cuenta_id",
+            "categoria_id",
+            "transaccion",
+            "tipo",
+            "descripcion",
+            "estado",
+            "movimiento_asociado_id",
+        ],
+    ),
+];
 
 const DDL_ESQUEMA: &str = "
 PRAGMA foreign_keys = ON;
@@ -41,6 +65,44 @@ CREATE TABLE IF NOT EXISTS movimientos (
 pub fn inicializar_esquema(conn: &Connection) -> Result<(), ErrorFinanzas> {
     conn.execute_batch(DDL_ESQUEMA)
         .map_err(|err| ErrorFinanzas::Persistencia(err.to_string()))
+}
+
+/// Valida de solo lectura que una base de datos existente contenga las tablas y columnas
+/// esperadas por GFP, sin ejecutar DDL ni modificar el archivo en disco.
+pub fn validar_esquema(conn: &Connection) -> Result<(), ErrorFinanzas> {
+    for (tabla, columnas_requeridas) in ESQUEMA_REQUERIDO {
+        let existe: bool = conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1)",
+                [tabla],
+                |row| row.get(0),
+            )
+            .map_err(|err| ErrorFinanzas::Persistencia(err.to_string()))?;
+
+        if !existe {
+            return Err(ErrorFinanzas::Persistencia(format!(
+                "La base de datos no tiene un esquema compatible con GFP (falta la tabla '{tabla}')."
+            )));
+        }
+
+        let mut stmt = conn
+            .prepare(&format!("PRAGMA table_info({tabla})"))
+            .map_err(|err| ErrorFinanzas::Persistencia(err.to_string()))?;
+        let columnas: HashSet<String> = stmt
+            .query_map([], |row| row.get::<_, String>(1))
+            .map_err(|err| ErrorFinanzas::Persistencia(err.to_string()))?
+            .collect::<Result<_, _>>()
+            .map_err(|err| ErrorFinanzas::Persistencia(err.to_string()))?;
+
+        for columna in columnas_requeridas {
+            if !columnas.contains(*columna) {
+                return Err(ErrorFinanzas::Persistencia(format!(
+                    "La base de datos no tiene un esquema compatible con GFP (falta '{tabla}.{columna}')."
+                )));
+            }
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
