@@ -43,6 +43,19 @@ impl Configuracion {
         Ok(())
     }
 
+    /// Persiste únicamente `base_datos_activa` preservando el resto de secciones del TOML.
+    pub fn guardar_base_datos_activa(
+        &mut self,
+        directorio: &DirectorioApp,
+        base_datos_activa: Option<String>,
+    ) -> Result<(), String> {
+        let mut nueva = Self::leer(directorio)?.unwrap_or_else(|| self.clone());
+        nueva.base_datos_activa = base_datos_activa;
+        nueva.guardar(directorio)?;
+        *self = nueva;
+        Ok(())
+    }
+
     /// Guarda la configuración en `config.toml` de forma legible.
     pub fn guardar(&self, directorio: &DirectorioApp) -> Result<(), String> {
         let ruta = directorio.archivo_config();
@@ -158,6 +171,24 @@ mod tests {
         config
             .guardar_interfaz(&dir, editada.apariencia.clone(), editada.formato.clone())
             .unwrap();
+        assert_eq!(config, editada);
+        assert_eq!(Configuracion::cargar(&dir).unwrap(), editada);
+        fs::remove_dir_all(dir.raiz()).unwrap();
+    }
+
+    #[test]
+    fn guardar_base_datos_activa_respeta_apariencia_y_formato_en_disco() {
+        let dir = dir_temporal("solo_base_datos");
+        let mut config = Configuracion::cargar(&dir).unwrap();
+        let mut editada = config.clone();
+        editada.apariencia.tema = "Neon".into();
+        editada.formato.formato_fecha = FormatoFecha::Latam;
+        editada.guardar(&dir).unwrap();
+
+        config
+            .guardar_base_datos_activa(&dir, Some("negocio.db".into()))
+            .unwrap();
+        editada.base_datos_activa = Some("negocio.db".into());
         assert_eq!(config, editada);
         assert_eq!(Configuracion::cargar(&dir).unwrap(), editada);
         fs::remove_dir_all(dir.raiz()).unwrap();

@@ -87,6 +87,212 @@ impl DirectorioApp {
         self.carpeta_databases().join(archivo)
     }
 
+    /// Valida un nombre de base de datos y construye su ruta dentro de `databases/`.
+    ///
+    /// Rechaza nombres vacíos, ocultos, demasiado largos o con caracteres/rutas inválidas.
+    pub fn validar_ruta_database(&self, nombre: &str) -> Result<PathBuf, String> {
+        let limpio = nombre.trim();
+        if limpio.is_empty() {
+            return Err("Escribe un nombre para la base de datos.".into());
+        }
+
+        let base = if limpio
+            .get(limpio.len().saturating_sub(3)..)
+            .is_some_and(|sufijo| sufijo.eq_ignore_ascii_case(".db"))
+        {
+            &limpio[..limpio.len() - 3]
+        } else {
+            limpio
+        };
+        let base = base.trim();
+
+        if base.is_empty() {
+            return Err("El nombre de la base de datos no puede estar vacío.".into());
+        }
+        if base.chars().count() > 100 {
+            return Err("El nombre no puede superar los 100 caracteres.".into());
+        }
+        if base.starts_with('.') || base.ends_with('.') {
+            return Err("El nombre no puede empezar ni terminar con un punto.".into());
+        }
+        if base.contains("..")
+            || base.chars().any(|c| {
+                c.is_control()
+                    || matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|')
+            })
+        {
+            return Err(
+                "El nombre contiene caracteres no permitidos (como /, \\, :, *, ?, \", <, >, |)."
+                    .into(),
+            );
+        }
+
+        Ok(self.carpeta_databases().join(format!("{base}.db")))
+    }
+
+    /// Compara dos rutas teniendo en cuenta enlaces simbólicos o rutas relativas.
+    pub fn misma_ruta(a: &Path, b: &Path) -> bool {
+        match (fs::canonicalize(a), fs::canonicalize(b)) {
+            (Ok(ca), Ok(cb)) => ca == cb,
+            _ => a == b,
+        }
+    }
+
+    /// Indica si la ruta corresponde a un archivo `.db` gestionado dentro de `databases/`.
+    pub fn es_database_gestionada(&self, ruta: &Path) -> bool {
+        let ext_ok = ruta
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|ext| ext.eq_ignore_ascii_case("db"))
+            .unwrap_or(false);
+        let padre_ok = ruta
+            .parent()
+            .map(|p| Self::misma_ruta(p, &self.carpeta_databases()))
+            .unwrap_or(false);
+        ext_ok && padre_ok
+    }
+
+    /// Devuelve el valor a guardar en `config.toml` para `base_datos_activa`.
+    /// Si la base de datos está en `databases/`, guarda solo el nombre de archivo.
+    pub fn nombre_database_para_config(&self, ruta: &Path) -> String {
+        if self.es_database_gestionada(ruta)
+            && let Some(nombre) = ruta.file_name().and_then(|n| n.to_str())
+        {
+            return nombre.to_owned();
+        }
+        ruta.to_string_lossy().into_owned()
+    }
+
+    /// Resuelve el valor guardado en `config.toml` solo si el archivo todavía existe en disco.
+    pub fn resolver_base_datos_activa(&self, guardada: Option<&str>) -> Option<PathBuf> {
+        let valor = guardada?.trim();
+        if valor.is_empty() {
+            return None;
+        }
+        let candidata = Path::new(valor);
+        let ruta = if candidata.is_absolute() {
+            candidata.to_path_buf()
+        } else {
+            let ruta = self.carpeta_databases().join(candidata);
+            if !self.es_database_gestionada(&ruta) {
+                return None;
+            }
+            ruta
+        };
+        ruta.is_file().then_some(ruta)
+    }
+
+    /// Sugiere un nombre disponible para un respaldo en `databases/` sin extensión `.db`.
+    pub fn nombre_respaldo_sugerido(&self, origen: &Path, fecha: &str) -> String {
+        let stem = origen
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or("base");
+        let base = format!("{stem}-respaldo-{fecha}");
+        if !self.carpeta_databases().join(format!("{base}.db")).exists() {
+            return base;
+        }
+        for n in 2..=999 {
+            let candidato = format!("{base}-{n}");
+            if !self
+                .carpeta_databases()
+                .join(format!("{candidato}.db"))
+                .exists()
+            {
+                return candidato;
+            }
+        }
+        base
+    }
+
+    /// Renombra una base de datos gestionada dentro de `databases/` (y sus archivos auxiliares SQLite).
+    ///
+    /// Verifica previamente que ni el archivo principal ni ningún auxiliar SQLite (`-wal`, `-shm`,
+    /// `-journal`) colisionen en el destino, y revierte todos los movimientos si alguno falla.
+    pub fn renombrar_database(&self, origen: &Path, nuevo_nombre: &str) -> Result<PathBuf, String> {
+        if !self.es_database_gestionada(origen) {
+            return Err(
+                "Solo se pueden renombrar bases de datos ubicadas en la carpeta de GFP.".into(),
+            );
+        }
+        if !origen.is_file() {
+            return Err("La base de datos seleccionada ya no existe.".into());
+        }
+        let destino = self.validar_ruta_database(nuevo_nombre)?;
+        if Self::misma_ruta(origen, &destino) {
+            return Err("El nuevo nombre es igual al actual.".into());
+        }
+        Self::mover_archivos_database(origen, &destino)?;
+        Ok(destino)
+    }
+
+    /// Mueve atómicamente (con rollback en caso de error) una base de datos y sus auxiliares SQLite.
+    pub fn mover_archivos_database(origen: &Path, destino: &Path) -> Result<(), String> {
+        const SUFIJOS: [&str; 3] = ["-wal", "-shm", "-journal"];
+
+        if ruta_existe(destino) {
+            let nombre = destino.file_name().unwrap_or_default().to_string_lossy();
+            return Err(format!("Ya existe una base de datos llamada '{nombre}'."));
+        }
+        for sufijo in SUFIJOS {
+            let aux_destino = ruta_auxiliar_sqlite(destino, sufijo);
+            if ruta_existe(&aux_destino) {
+                let nombre = aux_destino
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy();
+                return Err(format!(
+                    "No se puede renombrar porque ya existe el archivo auxiliar '{nombre}' en el destino."
+                ));
+            }
+        }
+
+        let mut plan = vec![(origen.to_path_buf(), destino.to_path_buf())];
+        for sufijo in SUFIJOS {
+            let aux_origen = ruta_auxiliar_sqlite(origen, sufijo);
+            if ruta_existe(&aux_origen) {
+                plan.push((aux_origen, ruta_auxiliar_sqlite(destino, sufijo)));
+            }
+        }
+
+        let mut movidos: Vec<(PathBuf, PathBuf)> = Vec::with_capacity(plan.len());
+        for (src, dst) in plan {
+            if let Err(err) = fs::rename(&src, &dst) {
+                for (orig, dest) in movidos.into_iter().rev() {
+                    let _ = fs::rename(dest, orig);
+                }
+                return Err(format!(
+                    "No se pudo renombrar '{}': {err}",
+                    src.file_name().unwrap_or_default().to_string_lossy()
+                ));
+            }
+            movidos.push((src, dst));
+        }
+
+        Ok(())
+    }
+
+    /// Elimina una base de datos gestionada dentro de `databases/` junto con archivos auxiliares SQLite.
+    pub fn eliminar_database(&self, ruta: &Path) -> Result<(), String> {
+        if !self.es_database_gestionada(ruta) {
+            return Err(
+                "Solo se pueden eliminar bases de datos ubicadas en la carpeta de GFP.".into(),
+            );
+        }
+        fs::remove_file(ruta).map_err(|err| {
+            format!(
+                "No se pudo eliminar '{}': {err}",
+                ruta.file_name().unwrap_or_default().to_string_lossy()
+            )
+        })?;
+        for sufijo in ["-wal", "-shm", "-journal"] {
+            let aux = ruta_auxiliar_sqlite(ruta, sufijo);
+            let _ = fs::remove_file(aux);
+        }
+        Ok(())
+    }
+
     /// Lista los archivos `.db` existentes dentro de `databases/` ordenados alfabéticamente.
     pub fn listar_databases(&self) -> io::Result<Vec<PathBuf>> {
         listar_por_extensiones(&self.carpeta_databases(), &["db"])
@@ -101,6 +307,16 @@ impl DirectorioApp {
     pub fn listar_temas_usuario(&self) -> io::Result<Vec<PathBuf>> {
         listar_por_extensiones(&self.carpeta_themes(), &["json"])
     }
+}
+
+fn ruta_existe(ruta: &Path) -> bool {
+    fs::symlink_metadata(ruta).is_ok()
+}
+
+fn ruta_auxiliar_sqlite(ruta: &Path, sufijo: &str) -> PathBuf {
+    let mut os = ruta.as_os_str().to_os_string();
+    os.push(sufijo);
+    PathBuf::from(os)
 }
 
 fn listar_por_extensiones(carpeta: &Path, extensiones: &[&str]) -> io::Result<Vec<PathBuf>> {
@@ -212,6 +428,107 @@ mod tests {
             .collect();
 
         assert_eq!(nombres, vec!["alpha.db", "zeta.db"]);
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn validar_ruta_database_acepta_y_rechaza_nombres() {
+        let base = carpeta_temporal("validar_db");
+        let dir = DirectorioApp::desde_raiz(base.clone()).expect("Debe crear estructura");
+
+        assert_eq!(
+            dir.validar_ruta_database("negocio").unwrap(),
+            dir.carpeta_databases().join("negocio.db")
+        );
+        assert_eq!(
+            dir.validar_ruta_database("  personal.DB  ").unwrap(),
+            dir.carpeta_databases().join("personal.db")
+        );
+        assert!(dir.validar_ruta_database("").is_err());
+        assert!(dir.validar_ruta_database("   ").is_err());
+        assert!(dir.validar_ruta_database(".db").is_err());
+        assert!(dir.validar_ruta_database(".oculta").is_err());
+        assert!(dir.validar_ruta_database("../escape").is_err());
+        assert!(dir.validar_ruta_database("sub/dir").is_err());
+        assert!(dir.validar_ruta_database("mal:nombre").is_err());
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn resolver_base_datos_activa_solo_devuelve_archivos_existentes() {
+        let base = carpeta_temporal("resolver_activa");
+        let dir = DirectorioApp::desde_raiz(base.clone()).expect("Debe crear estructura");
+        let existente = dir.carpeta_databases().join("negocio.db");
+        fs::write(&existente, b"").unwrap();
+
+        assert_eq!(
+            dir.resolver_base_datos_activa(Some("negocio.db")),
+            Some(existente.clone())
+        );
+        assert_eq!(dir.resolver_base_datos_activa(Some("borrada.db")), None);
+        assert_eq!(dir.resolver_base_datos_activa(Some("../fuera.db")), None);
+        assert_eq!(dir.resolver_base_datos_activa(None), None);
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn renombrar_y_eliminar_database_incluye_auxiliares_sqlite() {
+        let base = carpeta_temporal("renombrar_eliminar");
+        let dir = DirectorioApp::desde_raiz(base.clone()).expect("Debe crear estructura");
+        let original = dir.carpeta_databases().join("vieja.db");
+        fs::write(&original, b"db").unwrap();
+        fs::write(ruta_auxiliar_sqlite(&original, "-wal"), b"wal").unwrap();
+
+        let renombrada = dir.renombrar_database(&original, "nueva").unwrap();
+        assert_eq!(renombrada, dir.carpeta_databases().join("nueva.db"));
+        assert!(!original.exists());
+        assert!(renombrada.is_file());
+        assert!(ruta_auxiliar_sqlite(&renombrada, "-wal").is_file());
+
+        // Rechaza renombrar a un nombre igual o ya existente.
+        assert!(dir.renombrar_database(&renombrada, "nueva").is_err());
+        let otra = dir.carpeta_databases().join("otra.db");
+        fs::write(&otra, b"db2").unwrap();
+        assert!(dir.renombrar_database(&renombrada, "otra").is_err());
+
+        // Elimina la BD y sus auxiliares.
+        dir.eliminar_database(&renombrada).unwrap();
+        assert!(!renombrada.exists());
+        assert!(!ruta_auxiliar_sqlite(&renombrada, "-wal").exists());
+
+        // Rechaza eliminar archivos fuera de databases/.
+        let externa = base.join("externa.db");
+        fs::write(&externa, b"ext").unwrap();
+        assert!(dir.eliminar_database(&externa).is_err());
+        assert!(externa.exists());
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn nombre_respaldo_sugerido_incrementa_si_ya_existe() {
+        let base = carpeta_temporal("respaldo_sugerido");
+        let dir = DirectorioApp::desde_raiz(base.clone()).expect("Debe crear estructura");
+        let origen = dir.carpeta_databases().join("principal.db");
+        fs::write(&origen, b"").unwrap();
+
+        assert_eq!(
+            dir.nombre_respaldo_sugerido(&origen, "2026-12-14"),
+            "principal-respaldo-2026-12-14"
+        );
+        fs::write(
+            dir.carpeta_databases()
+                .join("principal-respaldo-2026-12-14.db"),
+            b"",
+        )
+        .unwrap();
+        assert_eq!(
+            dir.nombre_respaldo_sugerido(&origen, "2026-12-14"),
+            "principal-respaldo-2026-12-14-2"
+        );
 
         let _ = fs::remove_dir_all(&base);
     }
