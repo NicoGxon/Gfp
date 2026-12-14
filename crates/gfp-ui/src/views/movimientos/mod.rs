@@ -54,10 +54,11 @@ pub struct MovimientosView {
 
 impl MovimientosView {
     pub fn new(store: Entity<AppStore>, cx: &mut Context<Self>) -> Self {
-        let subscription = cx.subscribe(&store, |this, store, _event: &AppStoreEvent, cx| {
-            if this
-                .filtro_cuenta
-                .is_some_and(|id| !store.read(cx).cuentas().iter().any(|c| c.id == id))
+        let subscription = cx.subscribe(&store, |this, store, event: &AppStoreEvent, cx| {
+            if *event == AppStoreEvent::BaseDatosCambiada
+                || this
+                    .filtro_cuenta
+                    .is_some_and(|id| !store.read(cx).cuentas().iter().any(|c| c.id == id))
             {
                 this.filtro_cuenta = None;
             }

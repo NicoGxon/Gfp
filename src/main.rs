@@ -12,9 +12,7 @@ fn main() {
         }
     };
 
-    let ruta_db = std::env::args()
-        .nth(1)
-        .unwrap_or_else(|| directorio.db_por_defecto().to_string_lossy().into_owned());
+    let ruta_db_cli = std::env::args().nth(1);
 
-    gfp_ui::ejecutar(directorio, ruta_db);
+    gfp_ui::ejecutar(directorio, ruta_db_cli);
 }
