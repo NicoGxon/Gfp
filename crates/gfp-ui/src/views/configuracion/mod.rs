@@ -34,7 +34,7 @@ pub fn abrir_dialog_configuracion(store: Entity<AppStore>, window: &mut Window, 
         sesion: sesion.clone(),
     };
     let paginas = [
-        apariencia::pagina(&campos, cx.global::<CatalogoApariencia>(), &directorio),
+        apariencia::pagina(&campos, &directorio, window, cx),
         general::pagina(&campos, store.clone(), cx),
         bases_de_datos::pagina(store.clone(), window, cx),
     ];

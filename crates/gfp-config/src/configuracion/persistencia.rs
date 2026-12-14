@@ -105,7 +105,7 @@ mod tests {
         cfg.apariencia.tema = "Gruvbox Dark".to_string();
         cfg.apariencia.fuente_ui = Some("Minipax".to_string());
         cfg.apariencia.fuente_mono = Some("Katagami Mono".to_string());
-        cfg.apariencia.tamano_fuente = TamanoFuente::Grande;
+        cfg.apariencia.tamano_fuente = TamanoFuente::nuevo(22);
         cfg.apariencia.estilo_bordes = EstiloBordes::Redondeado;
         cfg.apariencia.sidebar_colapsada_inicio = true;
         cfg.formato.formato_fecha = FormatoFecha::Latam;
@@ -192,5 +192,26 @@ mod tests {
         assert_eq!(config, editada);
         assert_eq!(Configuracion::cargar(&dir).unwrap(), editada);
         fs::remove_dir_all(dir.raiz()).unwrap();
+    }
+
+    #[test]
+    fn tamano_fuente_acepta_valores_antiguos_y_acota_extremos() {
+        let desde_toml = |valor: &str| {
+            let contenido = format!("[apariencia]\ntamano_fuente = {valor}\n");
+            toml::from_str::<Configuracion>(&contenido).map(|c| c.apariencia.tamano_fuente.valor())
+        };
+
+        assert_eq!(desde_toml("\"pequeno\""), Ok(14));
+        assert_eq!(desde_toml("\"normal\""), Ok(16));
+        assert_eq!(desde_toml("\"grande\""), Ok(18));
+        assert_eq!(desde_toml("8"), Ok(8));
+        assert_eq!(desde_toml("21"), Ok(21));
+        assert_eq!(desde_toml("32"), Ok(32));
+        assert_eq!(desde_toml("4"), Ok(TamanoFuente::MIN));
+        assert_eq!(desde_toml("64"), Ok(TamanoFuente::MAX));
+        assert_eq!(desde_toml("17.6"), Ok(18));
+        assert!(desde_toml("0").is_err());
+        assert!(desde_toml("-10").is_err());
+        assert!(desde_toml("\"gigante\"").is_err());
     }
 }

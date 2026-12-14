@@ -1,3 +1,6 @@
+use std::fmt;
+
+use serde::de::{self, Deserializer, Visitor};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -25,42 +28,116 @@ impl Default for AparienciaConfig {
             tema: Self::TEMA_PREDETERMINADO.into(),
             fuente_ui: Some("Radio Canada".to_string()),
             fuente_mono: Some("Katagami Mono".to_string()),
-            tamano_fuente: TamanoFuente::Normal,
+            tamano_fuente: TamanoFuente::default(),
             estilo_bordes: EstiloBordes::Estandar,
             sidebar_colapsada_inicio: false,
         }
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum TamanoFuente {
-    Pequeno,
-    Normal,
-    Grande,
-}
+/// Tamaño base de la fuente en píxeles, acotado entre [`Self::MIN`] y [`Self::MAX`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(transparent)]
+pub struct TamanoFuente(u16);
 
 impl TamanoFuente {
-    pub const TODOS: [TamanoFuente; 3] = [
-        TamanoFuente::Pequeno,
-        TamanoFuente::Normal,
-        TamanoFuente::Grande,
-    ];
+    pub const MIN: u16 = 8;
+    pub const MAX: u16 = 32;
+    pub const PREDETERMINADO: u16 = 16;
 
-    pub fn etiqueta(self) -> &'static str {
-        match self {
-            TamanoFuente::Pequeno => "Pequeño (14px)",
-            TamanoFuente::Normal => "Normal (16px)",
-            TamanoFuente::Grande => "Grande (18px)",
+    pub const fn nuevo(px: u16) -> Self {
+        if px < Self::MIN {
+            Self(Self::MIN)
+        } else if px > Self::MAX {
+            Self(Self::MAX)
+        } else {
+            Self(px)
         }
     }
 
-    pub fn pixeles(self) -> f32 {
-        match self {
-            TamanoFuente::Pequeno => 14.0,
-            TamanoFuente::Normal => 16.0,
-            TamanoFuente::Grande => 18.0,
+    pub const fn valor(self) -> u16 {
+        self.0
+    }
+
+    pub const fn pixeles(self) -> f32 {
+        self.0 as f32
+    }
+}
+
+impl Default for TamanoFuente {
+    fn default() -> Self {
+        Self(Self::PREDETERMINADO)
+    }
+}
+
+impl<'de> Deserialize<'de> for TamanoFuente {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        struct TamanoFuenteVisitor;
+
+        impl Visitor<'_> for TamanoFuenteVisitor {
+            type Value = TamanoFuente;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                write!(
+                    formatter,
+                    "un tamaño en píxeles entre {} y {} (o 'pequeno', 'normal', 'grande')",
+                    TamanoFuente::MIN,
+                    TamanoFuente::MAX
+                )
+            }
+
+            fn visit_i64<E>(self, v: i64) -> Result<Self::Value, E>
+            where
+                E: de::Error,
+            {
+                if v <= 0 {
+                    return Err(E::invalid_value(de::Unexpected::Signed(v), &self));
+                }
+                let acotado = v.clamp(i64::from(TamanoFuente::MIN), i64::from(TamanoFuente::MAX));
+                Ok(TamanoFuente::nuevo(acotado as u16))
+            }
+
+            fn visit_u64<E>(self, v: u64) -> Result<Self::Value, E>
+            where
+                E: de::Error,
+            {
+                if v == 0 {
+                    return Err(E::invalid_value(de::Unexpected::Unsigned(v), &self));
+                }
+                let acotado = v.clamp(u64::from(TamanoFuente::MIN), u64::from(TamanoFuente::MAX));
+                Ok(TamanoFuente::nuevo(acotado as u16))
+            }
+
+            fn visit_f64<E>(self, v: f64) -> Result<Self::Value, E>
+            where
+                E: de::Error,
+            {
+                if !v.is_finite() || v <= 0.0 {
+                    return Err(E::invalid_value(de::Unexpected::Float(v), &self));
+                }
+                let acotado = v
+                    .round()
+                    .clamp(f64::from(TamanoFuente::MIN), f64::from(TamanoFuente::MAX));
+                Ok(TamanoFuente::nuevo(acotado as u16))
+            }
+
+            fn visit_str<E>(self, v: &str) -> Result<Self::Value, E>
+            where
+                E: de::Error,
+            {
+                match v {
+                    "pequeno" => Ok(TamanoFuente::nuevo(14)),
+                    "normal" => Ok(TamanoFuente::nuevo(16)),
+                    "grande" => Ok(TamanoFuente::nuevo(18)),
+                    _ => Err(E::unknown_variant(v, &["pequeno", "normal", "grande"])),
+                }
+            }
         }
+
+        deserializer.deserialize_any(TamanoFuenteVisitor)
     }
 }
 
