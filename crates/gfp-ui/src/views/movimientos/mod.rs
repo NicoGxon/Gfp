@@ -29,6 +29,14 @@ struct FilaMovimiento {
     monto: String,
 }
 
+const ANCHO_FECHA: Rems = rems(6.25);
+const ANCHO_CUENTA: Rems = rems(7.5);
+const ANCHO_CATEGORIA: Rems = rems(7.25);
+const ANCHO_TIPO: Rems = rems(6.75);
+const ANCHO_ESTADO: Rems = rems(6.5);
+const ANCHO_MONTO: Rems = rems(10.5);
+const ANCHO_ACCIONES: Rems = rems(4.25);
+
 #[derive(Clone, Copy)]
 struct ColumnasVisibles {
     cuenta: bool,
@@ -37,11 +45,12 @@ struct ColumnasVisibles {
 }
 
 impl ColumnasVisibles {
-    fn desde_ancho(ancho: Pixels) -> Self {
+    fn desde_ancho(ancho: Pixels, rem: Pixels) -> Self {
+        let rems_disponibles = f32::from(ancho) / f32::from(rem).max(1.0);
         Self {
-            cuenta: ancho >= px(960.),
-            categoria: ancho >= px(1100.),
-            estado: ancho >= px(1200.),
+            cuenta: rems_disponibles >= 60.0,
+            categoria: rems_disponibles >= 68.75,
+            estado: rems_disponibles >= 75.0,
         }
     }
 }
@@ -81,7 +90,7 @@ impl MovimientosView {
                     .map(|c| (Some(c.id), format!("{} ({})", c.nombre, c.moneda.codigo))),
             )
             .collect();
-        div().w(px(260.)).child(desplegable(
+        div().w(rems(16.25)).max_w_full().child(desplegable(
             "filtro-cuenta",
             opciones,
             self.filtro_cuenta,
@@ -93,7 +102,8 @@ impl MovimientosView {
 
 impl Render for MovimientosView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let columnas = ColumnasVisibles::desde_ancho(window.viewport_size().width);
+        let columnas =
+            ColumnasVisibles::desde_ancho(window.viewport_size().width, window.rem_size());
         let store = self.store.read(cx);
         let filtro_cuenta = self.filtro_cuenta;
 
@@ -228,16 +238,16 @@ fn render_encabezado_tabla(cols: ColumnasVisibles, cx: &App) -> impl IntoElement
         .text_xs()
         .font_semibold()
         .text_color(theme.muted_foreground)
-        .child(celda_fija(px(90.), "Fecha"))
+        .child(celda_fija(ANCHO_FECHA, "Fecha"))
         .child(celda_flexible("Descripción"))
-        .when(cols.cuenta, |el| el.child(celda_fija(px(120.), "Cuenta")))
+        .when(cols.cuenta, |el| el.child(celda_fija(ANCHO_CUENTA, "Cuenta")))
         .when(cols.categoria, |el| {
-            el.child(celda_fija(px(115.), "Categoría"))
+            el.child(celda_fija(ANCHO_CATEGORIA, "Categoría"))
         })
-        .child(celda_fija(px(105.), "Tipo"))
-        .when(cols.estado, |el| el.child(celda_fija(px(100.), "Estado")))
-        .child(celda_fija(px(168.), "Monto").text_right())
-        .child(celda_fija(px(64.), "").text_right())
+        .child(celda_fija(ANCHO_TIPO, "Tipo"))
+        .when(cols.estado, |el| el.child(celda_fija(ANCHO_ESTADO, "Estado")))
+        .child(celda_fija(ANCHO_MONTO, "Monto").text_right())
+        .child(celda_fija(ANCHO_ACCIONES, "").text_right())
 }
 
 fn render_fila_movimiento(
@@ -271,7 +281,7 @@ fn render_fila_movimiento(
             abrir_dialog_detalle(fila_detalle.clone(), window, cx);
         })
         .child(
-            celda_fija(px(90.), fila.fecha)
+            celda_fija(ANCHO_FECHA, fila.fecha)
                 .font_family(theme.mono_font_family.clone())
                 .text_color(theme.muted_foreground),
         )
@@ -281,14 +291,14 @@ fn render_fila_movimiento(
                 .text_color(theme.foreground),
         )
         .when(cols.cuenta, |el| {
-            el.child(celda_fija(px(120.), fila.cuenta).text_color(theme.foreground))
+            el.child(celda_fija(ANCHO_CUENTA, fila.cuenta).text_color(theme.foreground))
         })
         .when(cols.categoria, |el| {
-            el.child(celda_fija(px(115.), fila.categoria).text_color(theme.muted_foreground))
+            el.child(celda_fija(ANCHO_CATEGORIA, fila.categoria).text_color(theme.muted_foreground))
         })
         .child(
             div()
-                .w(px(105.))
+                .w(ANCHO_TIPO)
                 .flex_shrink_0()
                 .overflow_hidden()
                 .child(tag_clasificacion(&fila.movimiento.transaccion)),
@@ -296,14 +306,14 @@ fn render_fila_movimiento(
         .when(cols.estado, |el| {
             el.child(
                 div()
-                    .w(px(100.))
+                    .w(ANCHO_ESTADO)
                     .flex_shrink_0()
                     .overflow_hidden()
                     .child(tag_estado(&fila.movimiento.estado)),
             )
         })
         .child(
-            celda_fija(px(168.), fila.monto)
+            celda_fija(ANCHO_MONTO, fila.monto)
                 .text_right()
                 .font_semibold()
                 .font_family(theme.mono_font_family.clone())
@@ -311,7 +321,7 @@ fn render_fila_movimiento(
         )
         .child(
             h_flex()
-                .w(px(64.))
+                .w(ANCHO_ACCIONES)
                 .flex_shrink_0()
                 .justify_end()
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -337,7 +347,7 @@ fn render_fila_movimiento(
         )
 }
 
-fn celda_fija(ancho: Pixels, texto: impl Into<SharedString>) -> Div {
+fn celda_fija(ancho: Rems, texto: impl Into<SharedString>) -> Div {
     div()
         .w(ancho)
         .flex_shrink_0()
@@ -450,4 +460,22 @@ fn abrir_dialog_detalle(fila: FilaMovimiento, window: &mut Window, cx: &mut App)
                 ),
             )
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ColumnasVisibles;
+    use gpui_kit::px;
+
+    #[test]
+    fn columnas_visibles_se_adaptan_al_tamano_de_fuente() {
+        let normal = ColumnasVisibles::desde_ancho(px(1120.), px(16.));
+        assert!(normal.cuenta && normal.categoria && !normal.estado);
+
+        let grande = ColumnasVisibles::desde_ancho(px(1120.), px(24.));
+        assert!(!grande.cuenta && !grande.categoria && !grande.estado);
+
+        let amplia = ColumnasVisibles::desde_ancho(px(1920.), px(24.));
+        assert!(amplia.cuenta && amplia.categoria && amplia.estado);
+    }
 }

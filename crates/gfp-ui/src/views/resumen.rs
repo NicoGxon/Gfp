@@ -213,7 +213,7 @@ impl Render for ResumenView {
                                                 .child(tag_estado(&estado))
                                                 .child(
                                                     div()
-                                                        .min_w(px(168.))
+                                                        .min_w(rems(10.5))
                                                         .text_right()
                                                         .text_sm()
                                                         .font_semibold()

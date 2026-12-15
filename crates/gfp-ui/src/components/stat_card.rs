@@ -45,7 +45,7 @@ impl RenderOnce for StatCard {
         let theme = cx.theme();
 
         v_flex()
-            .min_w(px(210.))
+            .min_w(rems(13.25))
             .flex_1()
             .gap_2()
             .p_4()

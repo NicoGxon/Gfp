@@ -118,7 +118,12 @@ impl Render for GfpApp {
                 }))
         });
 
+        let rem = window.rem_size();
+        let ancho_sidebar = rems(15.5)
+            .to_pixels(rem)
+            .min((window.viewport_size().width * 0.3).max(px(160.)));
         let sidebar = Sidebar::new("gfp-sidebar")
+            .w(ancho_sidebar)
             .collapsed(self.sidebar_collapsed)
             .header(despliegue)
             .child(SidebarGroup::new("Finanzas").child(SidebarMenu::new().children(menu_items)))
@@ -127,11 +132,15 @@ impl Render for GfpApp {
         let theme = cx.theme();
         let title_bar = TitleBar::new().child(
             h_flex()
+                .flex_1()
+                .min_w_0()
+                .overflow_hidden()
                 .items_center()
                 .gap_2()
-                .child(Icon::new(IconName::Wallet).size_4())
+                .child(Icon::new(IconName::Wallet).size_4().flex_shrink_0())
                 .child(
                     div()
+                        .flex_shrink_0()
                         .text_sm()
                         .font_semibold()
                         .text_color(theme.foreground)
@@ -139,6 +148,8 @@ impl Render for GfpApp {
                 )
                 .child(
                     div()
+                        .min_w_0()
+                        .truncate()
                         .text_xs()
                         .text_color(theme.muted_foreground)
                         .child(format!("({})", ruta_db)),

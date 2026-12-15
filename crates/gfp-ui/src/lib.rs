@@ -7,7 +7,7 @@ mod format;
 mod store;
 mod views;
 
-use gfp_config::{Configuracion, DirectorioApp};
+use gfp_config::{Configuracion, DirectorioApp, TamanoFuente};
 use gpui_kit::component::TitleBar;
 use gpui_kit::*;
 
@@ -39,6 +39,10 @@ pub fn ejecutar(directorio: DirectorioApp, ruta_db_cli: Option<String>) {
 
             apariencia::inicializar(&directorio, &config.apariencia, cx);
 
+            let tamano_ventana = tamano_ventana_inicial(
+                config.apariencia.tamano_fuente,
+                cx.primary_display().map(|d| d.visible_bounds().size),
+            );
             let store_inicial = match AppStore::abrir(directorio, config, &ruta_db) {
                 Ok(store) => store,
                 Err(err) => {
@@ -53,7 +57,7 @@ pub fn ejecutar(directorio: DirectorioApp, ruta_db_cli: Option<String>) {
             let window_options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
                     None,
-                    size(px(1120.), px(720.)),
+                    tamano_ventana,
                     cx,
                 ))),
                 titlebar: Some(TitleBar::title_bar_options()),
@@ -65,6 +69,24 @@ pub fn ejecutar(directorio: DirectorioApp, ruta_db_cli: Option<String>) {
             })
             .detach_and_log_err(cx);
         });
+}
+
+/// Escala la ventana inicial con la fuente configurada (70×45 rem), manteniendo
+/// un mínimo cómodo y acotándola al área visible de la pantalla.
+fn tamano_ventana_inicial(
+    fuente: TamanoFuente,
+    pantalla_visible: Option<Size<Pixels>>,
+) -> Size<Pixels> {
+    let rem = px(fuente.pixeles());
+    let mut ancho = rems(70.).to_pixels(rem).max(px(840.));
+    let mut alto = rems(45.).to_pixels(rem).max(px(560.));
+
+    if let Some(pantalla) = pantalla_visible {
+        ancho = ancho.min((pantalla.width * 0.92).max(px(640.)));
+        alto = alto.min((pantalla.height * 0.90).max(px(480.)));
+    }
+
+    size(ancho, alto)
 }
 
 fn resolver_ruta_inicio(
@@ -91,8 +113,9 @@ fn resolver_ruta_inicio(
 
 #[cfg(test)]
 mod tests {
-    use super::resolver_ruta_inicio;
-    use gfp_config::{Configuracion, DirectorioApp};
+    use super::{resolver_ruta_inicio, tamano_ventana_inicial};
+    use gfp_config::{Configuracion, DirectorioApp, TamanoFuente};
+    use gpui_kit::{px, size};
     use std::{env, fs};
 
     fn dir_temporal(nombre: &str) -> DirectorioApp {
@@ -133,5 +156,23 @@ mod tests {
         );
 
         let _ = fs::remove_dir_all(dir.raiz());
+    }
+
+    #[test]
+    fn tamano_ventana_inicial_escala_con_la_fuente_y_respeta_pantalla() {
+        assert_eq!(
+            tamano_ventana_inicial(TamanoFuente::nuevo(16), None),
+            size(px(1120.), px(720.))
+        );
+        assert_eq!(
+            tamano_ventana_inicial(TamanoFuente::nuevo(10), None),
+            size(px(840.), px(560.))
+        );
+        let acotada = tamano_ventana_inicial(
+            TamanoFuente::nuevo(28),
+            Some(size(px(1366.), px(768.))),
+        );
+        assert!(acotada.width <= px(1366. * 0.92 + 0.01));
+        assert!(acotada.height <= px(768. * 0.90 + 0.01));
     }
 }
