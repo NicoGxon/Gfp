@@ -3,18 +3,20 @@ mod categorias;
 mod cuentas;
 mod monedas;
 mod movimientos;
+mod presupuestos;
 
 #[cfg(test)]
 mod tests;
 
 use gfp_config::{AparienciaConfig, Configuracion, DirectorioApp};
 use gfp_db::BaseDatosSqlite;
-use gfp_dominio::entidades::{Categoria, Cuenta, Moneda, Movimiento};
+use gfp_dominio::entidades::{Categoria, Cuenta, Moneda, Movimiento, Presupuesto};
 use gfp_dominio::errores::ErrorFinanzas;
 use gfp_dominio::servicios::categoria_servicio::ServicioCategorias;
 use gfp_dominio::servicios::cuenta_servicio::ServicioCuentas;
 use gfp_dominio::servicios::moneda_servicio::ServicioMonedas;
 use gfp_dominio::servicios::movimiento_servicio::ServicioMovimientos;
+use gfp_dominio::servicios::presupuesto_servicio::ServicioPresupuestos;
 use gpui_kit::*;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,6 +30,7 @@ pub(super) struct DatosCargados {
     categorias: Vec<Categoria>,
     cuentas: Vec<Cuenta>,
     movimientos: Vec<Movimiento>,
+    presupuestos: Vec<Presupuesto>,
 }
 
 pub struct AppStore {
@@ -39,6 +42,7 @@ pub struct AppStore {
     categorias: Vec<Categoria>,
     cuentas: Vec<Cuenta>,
     movimientos: Vec<Movimiento>,
+    presupuestos: Vec<Presupuesto>,
     ultimo_error: Option<String>,
 }
 
@@ -61,6 +65,7 @@ impl AppStore {
             categorias: Vec::new(),
             cuentas: Vec::new(),
             movimientos: Vec::new(),
+            presupuestos: Vec::new(),
             ultimo_error: None,
         };
         store.cargar_datos()?;
@@ -122,12 +127,14 @@ impl AppStore {
         let repo_categorias = db.categorias();
         let repo_cuentas = db.cuentas();
         let repo_movimientos = db.movimientos();
+        let repo_presupuestos = db.presupuestos();
 
         Ok(DatosCargados {
             monedas: ServicioMonedas::listar(&repo_monedas)?,
             categorias: ServicioCategorias::listar(&repo_categorias)?,
             cuentas: ServicioCuentas::listar(&repo_cuentas)?,
             movimientos: ServicioMovimientos::listar(&repo_movimientos)?,
+            presupuestos: ServicioPresupuestos::listar(&repo_presupuestos)?,
         })
     }
 
@@ -136,6 +143,7 @@ impl AppStore {
         self.categorias = datos.categorias;
         self.cuentas = datos.cuentas;
         self.movimientos = datos.movimientos;
+        self.presupuestos = datos.presupuestos;
         self.ultimo_error = None;
     }
 

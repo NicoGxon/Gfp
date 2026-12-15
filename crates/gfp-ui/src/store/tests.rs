@@ -199,3 +199,150 @@ fn respaldar_inactiva_copia_la_base_elegida_sin_activarla(cx: &mut TestAppContex
         assert_eq!(monedas_en_disco(&activa), ["USD"]);
     });
 }
+
+#[gpui_kit::test]
+fn store_gestiona_presupuestos_copia_resumen_y_cambio_de_base(cx: &mut TestAppContext) {
+    use gfp_dominio::entidades::{
+        ClasificacionTransaccion, Dinero, DireccionFlujo, EstadoTransaccion, NaiveDate,
+        NuevaCuenta, PeriodoMensual, TipoCuenta,
+    };
+    use gfp_dominio::servicios::movimiento_servicio::SolicitudMovimiento;
+    use gfp_dominio::servicios::presupuesto_servicio::{
+        ResultadoCopiaPresupuesto, SolicitudPresupuesto,
+    };
+
+    let tmp = tempdir().unwrap();
+    let (_dir, store) = abrir_store(tmp.path(), cx);
+    let nov = PeriodoMensual::nuevo(2026, 11).unwrap();
+    let dic = PeriodoMensual::nuevo(2026, 12).unwrap();
+
+    store.update(cx, |s, cx| {
+        let usd = s.crear_moneda("USD".into(), 2, cx).unwrap();
+        let eur = s.crear_moneda("EUR".into(), 2, cx).unwrap();
+        let salario = s
+            .crear_categoria("Salario".into(), DireccionFlujo::Entrada, cx)
+            .unwrap();
+        let comida = s
+            .crear_categoria("Alimentación".into(), DireccionFlujo::Salida, cx)
+            .unwrap();
+
+        let banco = s
+            .crear_cuenta(
+                NuevaCuenta {
+                    nombre: "Banco".into(),
+                    tipo: TipoCuenta::Banco,
+                    moneda: usd.clone(),
+                    saldo: 100_000,
+                },
+                cx,
+            )
+            .unwrap();
+
+        // Definir presupuesto en noviembre (USD) y uno en EUR (sin cuentas)
+        s.definir_presupuesto(
+            SolicitudPresupuesto {
+                periodo: nov,
+                categoria_id: salario.id,
+                codigo_moneda: "USD".into(),
+                monto: 300_000,
+            },
+            cx,
+        )
+        .unwrap();
+        s.definir_presupuesto(
+            SolicitudPresupuesto {
+                periodo: nov,
+                categoria_id: comida.id,
+                codigo_moneda: "USD".into(),
+                monto: 50_000,
+            },
+            cx,
+        )
+        .unwrap();
+        let p_eur = s
+            .definir_presupuesto(
+                SolicitudPresupuesto {
+                    periodo: nov,
+                    categoria_id: comida.id,
+                    codigo_moneda: "EUR".into(),
+                    monto: 40_000,
+                },
+                cx,
+            )
+            .unwrap();
+
+        assert!(s.moneda_en_uso(&eur.codigo));
+        assert!(s.tiene_presupuestos_en_periodo(nov, "USD"));
+        assert!(!s.tiene_presupuestos_en_periodo(dic, "USD"));
+
+        // Copiar noviembre -> diciembre y ajustar Alimentación en diciembre
+        let copia = s.copiar_presupuesto_mes(nov, dic, "USD", cx).unwrap();
+        assert_eq!(
+            copia,
+            ResultadoCopiaPresupuesto {
+                copiados: 2,
+                omitidos: 0,
+            }
+        );
+        let p_dic_comida = s
+            .presupuestos()
+            .iter()
+            .find(|p| p.periodo == dic && p.categoria_id == comida.id)
+            .unwrap()
+            .id;
+        s.actualizar_presupuesto(p_dic_comida, 60_000, cx).unwrap();
+
+        // Registrar un gasto completado y uno pendiente en diciembre
+        s.registrar_movimiento(
+            SolicitudMovimiento {
+                cuenta_id: banco.id,
+                categoria_id: Some(comida.id),
+                fecha: NaiveDate::from_ymd_opt(2026, 12, 4).unwrap(),
+                monto: Dinero {
+                    monto: 45_000,
+                    moneda: usd.clone(),
+                },
+                transaccion: ClasificacionTransaccion::Gasto,
+                tipo: DireccionFlujo::Salida,
+                descripcion: "Mercado".into(),
+                estado: EstadoTransaccion::Completado,
+            },
+            cx,
+        )
+        .unwrap();
+        s.registrar_movimiento(
+            SolicitudMovimiento {
+                cuenta_id: banco.id,
+                categoria_id: Some(comida.id),
+                fecha: NaiveDate::from_ymd_opt(2026, 12, 8).unwrap(),
+                monto: Dinero {
+                    monto: 20_000,
+                    moneda: usd.clone(),
+                },
+                transaccion: ClasificacionTransaccion::Gasto,
+                tipo: DireccionFlujo::Salida,
+                descripcion: "Pendiente".into(),
+                estado: EstadoTransaccion::Pendiente,
+            },
+            cx,
+        )
+        .unwrap();
+
+        let resumen = s.resumen_presupuesto_mensual(dic, &usd);
+        assert_eq!(resumen.ingresos.presupuestado, 300_000);
+        assert_eq!(resumen.gastos.presupuestado, 60_000);
+        assert_eq!(resumen.gastos.real, 45_000);
+        assert_eq!(resumen.movimientos_pendientes_excluidos, 1);
+
+        let monedas_dic = s.monedas_con_presupuesto(dic);
+        assert_eq!(monedas_dic, vec![usd]);
+
+        // Eliminar el presupuesto EUR libera la moneda
+        s.eliminar_presupuesto(p_eur.id, cx).unwrap();
+        assert!(!s.moneda_en_uso(&eur.codigo));
+
+        // Al cambiar a una base nueva, presupuestos se reinicia limpio
+        s.crear_base_datos("otra", cx).unwrap();
+        assert!(s.presupuestos().is_empty());
+    });
+}

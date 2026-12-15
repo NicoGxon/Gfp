@@ -11,13 +11,15 @@ use crate::components::escala::{limite_en_viewport, rem_seguro};
 use crate::components::form::error_banner;
 use crate::store::{AppStore, AppStoreEvent};
 use crate::views::{
-    CatalogosView, CuentasView, MovimientosView, ResumenView, abrir_dialog_configuracion,
+    CatalogosView, CuentasView, MovimientosView, PresupuestoView, ResumenEvent, ResumenView,
+    abrir_dialog_configuracion,
 };
 
 fn icono_seccion(seccion: Seccion) -> IconName {
     match seccion {
         Seccion::Resumen => IconName::LayoutDashboard,
         Seccion::Movimientos => IconName::ArrowLeftRight,
+        Seccion::Presupuesto => IconName::ChartPie,
         Seccion::Cuentas => IconName::Wallet,
         Seccion::Catalogos => IconName::Tags,
     }
@@ -29,20 +31,27 @@ pub struct GfpApp {
     sidebar_collapsed: bool,
     resumen: Entity<ResumenView>,
     movimientos: Entity<MovimientosView>,
+    presupuesto: Entity<PresupuestoView>,
     cuentas: Entity<CuentasView>,
     catalogos: Entity<CatalogosView>,
-    _subscription: Subscription,
+    _subscriptions: [Subscription; 2],
 }
 
 impl GfpApp {
     pub fn new(store: Entity<AppStore>, cx: &mut Context<Self>) -> Self {
         let resumen = cx.new(|cx| ResumenView::new(store.clone(), cx));
         let movimientos = cx.new(|cx| MovimientosView::new(store.clone(), cx));
+        let presupuesto = cx.new(|cx| PresupuestoView::new(store.clone(), cx));
         let cuentas = cx.new(|cx| CuentasView::new(store.clone(), cx));
         let catalogos = cx.new(|cx| CatalogosView::new(store.clone(), cx));
 
-        let subscription = cx.subscribe(&store, |_this, _store, _event: &AppStoreEvent, cx| {
+        let sub_store = cx.subscribe(&store, |_this, _store, _event: &AppStoreEvent, cx| {
             cx.notify();
+        });
+        let sub_resumen = cx.subscribe(&resumen, |this, _resumen, event: &ResumenEvent, cx| {
+            match event {
+                ResumenEvent::IrAPresupuesto => this.seleccionar(Seccion::Presupuesto, cx),
+            }
         });
 
         let seccion_activa = store.read(cx).configuracion().formato.vista_inicial;
@@ -58,9 +67,10 @@ impl GfpApp {
             sidebar_collapsed,
             resumen,
             movimientos,
+            presupuesto,
             cuentas,
             catalogos,
-            _subscription: subscription,
+            _subscriptions: [sub_store, sub_resumen],
         }
     }
 
@@ -75,6 +85,7 @@ impl GfpApp {
         match self.seccion_activa {
             Seccion::Resumen => self.resumen.clone().into_any_element(),
             Seccion::Movimientos => self.movimientos.clone().into_any_element(),
+            Seccion::Presupuesto => self.presupuesto.clone().into_any_element(),
             Seccion::Cuentas => self.cuentas.clone().into_any_element(),
             Seccion::Catalogos => self.catalogos.clone().into_any_element(),
         }

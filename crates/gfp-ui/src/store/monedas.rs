@@ -12,6 +12,10 @@ impl AppStore {
 
     pub fn moneda_en_uso(&self, codigo: &str) -> bool {
         self.cuentas.iter().any(|c| c.moneda.codigo == codigo)
+            || self
+                .presupuestos
+                .iter()
+                .any(|p| p.monto.moneda.codigo == codigo)
     }
 
     pub fn crear_moneda(

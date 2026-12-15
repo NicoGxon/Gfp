@@ -211,4 +211,16 @@ mod tests {
         assert!(desde_toml("-10").is_err());
         assert!(desde_toml("\"normal\"").is_err());
     }
+
+    #[test]
+    fn vista_inicial_presupuesto_persiste_en_config_toml() {
+        let dir = dir_temporal("vista_presupuesto");
+        let mut cfg = Configuracion::default();
+        cfg.formato.vista_inicial = VistaInicial::Presupuesto;
+        cfg.guardar(&dir).unwrap();
+
+        let recargada = Configuracion::cargar(&dir).unwrap();
+        assert_eq!(recargada.formato.vista_inicial, VistaInicial::Presupuesto);
+        fs::remove_dir_all(dir.raiz()).unwrap();
+    }
 }

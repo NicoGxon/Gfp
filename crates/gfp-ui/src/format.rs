@@ -1,6 +1,8 @@
+use chrono::Local;
 use gfp_config::FormatoNumero;
 use gfp_dominio::entidades::{
-    ClasificacionTransaccion, DireccionFlujo, EstadoTransaccion, Moneda, TipoCuenta,
+    ClasificacionTransaccion, DireccionFlujo, EstadoEjecucionPresupuesto, EstadoTransaccion,
+    Moneda, PeriodoMensual, TipoCuenta,
 };
 
 pub fn formatear_dinero(monto: i64, moneda: &Moneda, formato: FormatoNumero) -> String {
@@ -115,6 +117,66 @@ pub fn etiqueta_estado(estado: &EstadoTransaccion) -> &'static str {
     }
 }
 
+pub fn nombre_mes(mes: u8) -> &'static str {
+    match mes {
+        1 => "Enero",
+        2 => "Febrero",
+        3 => "Marzo",
+        4 => "Abril",
+        5 => "Mayo",
+        6 => "Junio",
+        7 => "Julio",
+        8 => "Agosto",
+        9 => "Septiembre",
+        10 => "Octubre",
+        11 => "Noviembre",
+        12 => "Diciembre",
+        _ => "Mes",
+    }
+}
+
+pub fn formatear_periodo(periodo: PeriodoMensual) -> String {
+    format!("{} {}", nombre_mes(periodo.mes()), periodo.anio())
+}
+
+pub fn periodo_actual() -> PeriodoMensual {
+    PeriodoMensual::desde_fecha(Local::now().date_naive())
+}
+
+pub fn formatear_porcentaje(porcentaje: f64) -> String {
+    format!("{:.0} %", porcentaje.max(0.0))
+}
+
+pub fn etiqueta_estado_presupuesto(
+    estado: EstadoEjecucionPresupuesto,
+    flujo: &DireccionFlujo,
+) -> &'static str {
+    match estado {
+        EstadoEjecucionPresupuesto::SinPresupuesto => "Sin presupuesto",
+        EstadoEjecucionPresupuesto::Excedido => "Excedido",
+        EstadoEjecucionPresupuesto::Atencion => match flujo {
+            DireccionFlujo::Salida => "Cerca del límite",
+            DireccionFlujo::Entrada => "En progreso",
+        },
+        EstadoEjecucionPresupuesto::EnRango => match flujo {
+            DireccionFlujo::Salida => "En rango",
+            DireccionFlujo::Entrada => "Alcanzado",
+        },
+    }
+}
+
+pub fn formatear_diferencia_con_signo(
+    monto: i64,
+    moneda: &Moneda,
+    formato: FormatoNumero,
+) -> String {
+    if monto > 0 {
+        format!("+{}", formatear_dinero(monto, moneda, formato))
+    } else {
+        formatear_dinero(monto, moneda, formato)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -180,5 +242,44 @@ mod tests {
         assert_eq!(parsear_monto("-10.25", 2, true, PuntoDecimal), Ok(-1_025));
         assert!(parsear_monto("-10", 2, false, PuntoDecimal).is_err());
         assert!(parsear_monto("10.5", 0, false, PuntoDecimal).is_err());
+    }
+
+    #[test]
+    fn formatea_periodo_porcentaje_y_diferencia() {
+        let dic = PeriodoMensual::nuevo(2026, 12).unwrap();
+        assert_eq!(formatear_periodo(dic), "Diciembre 2026");
+        assert_eq!(formatear_porcentaje(85.4), "85 %");
+        assert_eq!(formatear_porcentaje(-5.0), "0 %");
+
+        let usd = Moneda {
+            codigo: "USD".into(),
+            decimales: 2,
+        };
+        assert_eq!(
+            formatear_diferencia_con_signo(12_500, &usd, PuntoDecimal),
+            "+125.00 USD"
+        );
+        assert_eq!(
+            formatear_diferencia_con_signo(-5_000, &usd, PuntoDecimal),
+            "-50.00 USD"
+        );
+        assert_eq!(
+            formatear_diferencia_con_signo(0, &usd, PuntoDecimal),
+            "0.00 USD"
+        );
+        assert_eq!(
+            etiqueta_estado_presupuesto(
+                EstadoEjecucionPresupuesto::Excedido,
+                &DireccionFlujo::Salida
+            ),
+            "Excedido"
+        );
+        assert_eq!(
+            etiqueta_estado_presupuesto(
+                EstadoEjecucionPresupuesto::EnRango,
+                &DireccionFlujo::Entrada
+            ),
+            "Alcanzado"
+        );
     }
 }

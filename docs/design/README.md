@@ -5,8 +5,9 @@
 ## Composición
 
 - **Navegación:** un solo control de la barra lateral, arriba a la izquierda en ambos estados. Configuración permanece al pie. No desplazar controles porque cambie su acción.
-- **Resumen:** destacar los saldos por moneda, sin sumar monedas diferentes. Debajo, indicadores secundarios y actividad reciente. Ofrecer el registro de movimientos cuando ya existen cuentas.
+- **Resumen:** destacar los saldos por moneda, sin sumar monedas diferentes. Debajo, la comparativa del presupuesto mensual vigente (finanzas reales completadas frente a lo presupuestado por moneda, con acceso directo a Presupuesto), indicadores secundarios y actividad reciente. Ofrecer el registro de movimientos cuando ya existen cuentas.
 - **Movimientos:** encabezado de tabla fijo, filtros visibles y detalle al pulsar una fila. Priorizar descripción, tipo e importe; las columnas secundarias pueden ocultarse si falta espacio, pero sus datos deben seguir en el detalle.
+- **Presupuesto:** planificación mensual independiente por categoría y moneda, con navegación por mes, copia del mes anterior conservando ajustes manuales y desglose en Gastos e Ingresos. Comparar siempre contra movimientos completados (excluyendo transferencias), mostrar categorías con actividad sin presupuesto y «Sin categoría», y acompañar las barras de progreso con porcentaje y texto de estado.
 - **Cuentas:** nombre y tipo a la izquierda, saldo y acciones a la derecha. Si el nombre es largo, preservar el espacio del saldo.
 - **Catálogos:** pestañas con recuentos y una acción de creación que corresponda a la pestaña. Filas compactas con acciones a la derecha.
 - **Configuración:** agrupar por finalidad, explicar el alcance de Guardar y restaurar la apariencia anterior al cancelar. Los formatos de fecha y número se aplican al guardar. La moneda predeterminada se usa al crear cuentas; la vista y el estado de la barra se aplican al iniciar GFP.
@@ -50,4 +51,5 @@ Reutilizar `PageHeader`, `StatCard`, `EmptyState`, `RowActions`, `form_field` y 
 3. Escribir `10000000`, insertar y borrar cifras en medio, pegar una cantidad agrupada y otra inválida. Probar saldo inicial negativo, moneda sin decimales y moneda con dos. Guardar y volver a editar.
 4. Cambiar separadores, reiniciar y comprobar que solo cambia la representación. Verificar que Cancelar no cambia el formato.
 5. Transferir y comparar las dos filas, sus detalles y los saldos. Comprobar que un ingreso sin categoría mantiene su etiqueta.
-6. Revisar notificaciones, errores, nombres largos y montos grandes en ventana estrecha y amplia. Probar los cinco temas, los cuatro bordes y fuente grande. No dar por validada la interfaz visual solo porque compile.
+6. Definir un presupuesto mensual con categorías de ingreso y gasto, registrar un movimiento completado y otro pendiente, copiar al mes siguiente conservando un ajuste manual y verificar la comparativa en Resumen y Presupuesto.
+7. Revisar notificaciones, errores, nombres largos y montos grandes en ventana estrecha y amplia. Probar los cinco temas, los cuatro bordes y fuente grande. No dar por validada la interfaz visual solo porque compile.

@@ -79,14 +79,16 @@ impl FormatoNumero {
 pub enum VistaInicial {
     Resumen,
     Movimientos,
+    Presupuesto,
     Cuentas,
     Catalogos,
 }
 
 impl VistaInicial {
-    pub const TODAS: [VistaInicial; 4] = [
+    pub const TODAS: [VistaInicial; 5] = [
         VistaInicial::Resumen,
         VistaInicial::Movimientos,
+        VistaInicial::Presupuesto,
         VistaInicial::Cuentas,
         VistaInicial::Catalogos,
     ];
@@ -95,6 +97,7 @@ impl VistaInicial {
         match self {
             VistaInicial::Resumen => "Resumen",
             VistaInicial::Movimientos => "Movimientos",
+            VistaInicial::Presupuesto => "Presupuesto",
             VistaInicial::Cuentas => "Cuentas",
             VistaInicial::Catalogos => "Catálogos",
         }
