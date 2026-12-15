@@ -2,17 +2,22 @@ use std::collections::HashMap;
 
 use gfp_dominio::entidades::{
     Categoria, CategoriaId, ClasificacionTransaccion, Cuenta, CuentaId, Dinero, DireccionFlujo,
-    EstadoTransaccion, Moneda, Movimiento, MovimientoId, NaiveDate, NuevaCategoria, NuevaCuenta,
-    NuevoMovimiento, TipoCuenta,
+    EstadoEjecucionPresupuesto, EstadoTransaccion, Moneda, Movimiento, MovimientoId, NaiveDate,
+    NuevaCategoria, NuevaCuenta, NuevoMovimiento, NuevoPresupuesto, PeriodoMensual, Presupuesto,
+    PresupuestoId, TipoCuenta,
 };
 use gfp_dominio::errores::ErrorFinanzas;
 use gfp_dominio::repositorios::{
     RepositorioCategorias, RepositorioCuentas, RepositorioMonedas, RepositorioMovimientos,
+    RepositorioPresupuestos,
 };
 use gfp_dominio::servicios::categoria_servicio::ServicioCategorias;
 use gfp_dominio::servicios::cuenta_servicio::ServicioCuentas;
 use gfp_dominio::servicios::moneda_servicio::ServicioMonedas;
 use gfp_dominio::servicios::movimiento_servicio::{ServicioMovimientos, SolicitudMovimiento};
+use gfp_dominio::servicios::presupuesto_servicio::{
+    ResultadoCopiaPresupuesto, ServicioPresupuestos, SolicitudPresupuesto,
+};
 use gfp_dominio::servicios::transferencia_servicio::{
     ServicioTransferencias, SolicitudTransferencia,
 };
@@ -225,11 +230,102 @@ impl RepositorioMovimientos for FakeRepoMovimientos {
     }
 }
 
+#[derive(Default)]
+struct FakeRepoPresupuestos {
+    presupuestos: Vec<Presupuesto>,
+    contador: i64,
+}
+
+impl RepositorioPresupuestos for FakeRepoPresupuestos {
+    fn guardar(&mut self, nuevo: NuevoPresupuesto) -> Result<Presupuesto, ErrorFinanzas> {
+        self.contador += 1;
+        let presupuesto = Presupuesto {
+            id: PresupuestoId(self.contador),
+            periodo: nuevo.periodo,
+            categoria_id: nuevo.categoria_id,
+            monto: nuevo.monto,
+        };
+        self.presupuestos.push(presupuesto.clone());
+        Ok(presupuesto)
+    }
+
+    fn obtener(&self, id: PresupuestoId) -> Result<Option<Presupuesto>, ErrorFinanzas> {
+        Ok(self.presupuestos.iter().find(|p| p.id == id).cloned())
+    }
+
+    fn obtener_por_clave(
+        &self,
+        periodo: PeriodoMensual,
+        categoria_id: CategoriaId,
+        codigo_moneda: &str,
+    ) -> Result<Option<Presupuesto>, ErrorFinanzas> {
+        Ok(self
+            .presupuestos
+            .iter()
+            .find(|p| {
+                p.periodo == periodo
+                    && p.categoria_id == categoria_id
+                    && p.monto.moneda.codigo == codigo_moneda
+            })
+            .cloned())
+    }
+
+    fn listar(&self) -> Result<Vec<Presupuesto>, ErrorFinanzas> {
+        Ok(self.presupuestos.clone())
+    }
+
+    fn listar_por_periodo(
+        &self,
+        periodo: PeriodoMensual,
+    ) -> Result<Vec<Presupuesto>, ErrorFinanzas> {
+        Ok(self
+            .presupuestos
+            .iter()
+            .filter(|p| p.periodo == periodo)
+            .cloned()
+            .collect())
+    }
+
+    fn actualizar(&mut self, presupuesto: Presupuesto) -> Result<Presupuesto, ErrorFinanzas> {
+        let Some(pos) = self
+            .presupuestos
+            .iter()
+            .position(|p| p.id == presupuesto.id)
+        else {
+            return Err(ErrorFinanzas::PresupuestoNoEncontrado(presupuesto.id));
+        };
+        self.presupuestos[pos] = presupuesto.clone();
+        Ok(presupuesto)
+    }
+
+    fn eliminar(&mut self, id: PresupuestoId) -> Result<Presupuesto, ErrorFinanzas> {
+        let Some(pos) = self.presupuestos.iter().position(|p| p.id == id) else {
+            return Err(ErrorFinanzas::PresupuestoNoEncontrado(id));
+        };
+        Ok(self.presupuestos.remove(pos))
+    }
+
+    fn existe_con_categoria(&self, categoria_id: CategoriaId) -> Result<bool, ErrorFinanzas> {
+        Ok(self
+            .presupuestos
+            .iter()
+            .any(|p| p.categoria_id == categoria_id))
+    }
+
+    fn existe_con_moneda(&self, codigo_moneda: &str) -> Result<bool, ErrorFinanzas> {
+        Ok(self
+            .presupuestos
+            .iter()
+            .any(|p| p.monto.moneda.codigo == codigo_moneda))
+    }
+}
+
 struct ContextoPrueba {
     monedas: FakeRepoMonedas,
     categorias: FakeRepoCategorias,
     cuentas: FakeRepoCuentas,
     movimientos: FakeRepoMovimientos,
+    presupuestos: FakeRepoPresupuestos,
     cta_banco: CuentaId,
     cta_efectivo: CuentaId,
 }
@@ -241,6 +337,7 @@ impl ContextoPrueba {
             categorias: FakeRepoCategorias::default(),
             cuentas: FakeRepoCuentas::default(),
             movimientos: FakeRepoMovimientos::default(),
+            presupuestos: FakeRepoPresupuestos::default(),
             cta_banco: CuentaId(0),
             cta_efectivo: CuentaId(0),
         }
@@ -1309,4 +1406,736 @@ fn eliminar_movimiento_de_transferencia_elimina_asociado_y_revierte_ambos_saldos
             .saldo,
         20_000
     );
+}
+
+// ============================================================
+// PRESUPUESTOS MENSUALES
+// ============================================================
+
+fn dinero(monto: i64, moneda: &Moneda) -> Dinero {
+    Dinero {
+        monto,
+        moneda: moneda.clone(),
+    }
+}
+
+#[test]
+fn periodo_mensual_valida_y_navega_entre_meses() {
+    assert_eq!(
+        PeriodoMensual::nuevo(2026, 0),
+        Err(ErrorFinanzas::PeriodoInvalido { anio: 2026, mes: 0 })
+    );
+    assert_eq!(
+        PeriodoMensual::nuevo(2026, 13),
+        Err(ErrorFinanzas::PeriodoInvalido { anio: 2026, mes: 13 })
+    );
+
+    let enero = PeriodoMensual::nuevo(2026, 1).unwrap();
+    assert_eq!(enero.to_string(), "2026-01");
+    assert_eq!(enero.mes_anterior(), PeriodoMensual::nuevo(2025, 12).unwrap());
+    assert_eq!(enero.mes_siguiente(), PeriodoMensual::nuevo(2026, 2).unwrap());
+
+    let diciembre = PeriodoMensual::nuevo(2026, 12).unwrap();
+    assert_eq!(
+        diciembre.mes_siguiente(),
+        PeriodoMensual::nuevo(2027, 1).unwrap()
+    );
+    assert_eq!(
+        PeriodoMensual::desde_fecha(fecha(2026, 12, 15)),
+        diciembre
+    );
+    assert!(diciembre.contiene_fecha(fecha(2026, 12, 1)));
+    assert!(!diciembre.contiene_fecha(fecha(2026, 11, 30)));
+}
+
+#[test]
+fn presupuestos_crud_definir_y_validaciones() {
+    let mut ctx = ContextoPrueba::con_cuentas_usd();
+    ServicioMonedas::crear(
+        &mut ctx.monedas,
+        Moneda {
+            codigo: "COP".into(),
+            decimales: 0,
+        },
+    )
+    .unwrap();
+
+    let comida = ServicioCategorias::crear(
+        &mut ctx.categorias,
+        NuevaCategoria {
+            nombre: "Alimentación".into(),
+            tipo: DireccionFlujo::Salida,
+        },
+    )
+    .unwrap();
+    let salario = ServicioCategorias::crear(
+        &mut ctx.categorias,
+        NuevaCategoria {
+            nombre: "Salario".into(),
+            tipo: DireccionFlujo::Entrada,
+        },
+    )
+    .unwrap();
+
+    let dic = PeriodoMensual::nuevo(2026, 12).unwrap();
+
+    // Validaciones de entrada
+    assert_eq!(
+        ServicioPresupuestos::crear(
+            &ctx.categorias,
+            &ctx.monedas,
+            &mut ctx.presupuestos,
+            SolicitudPresupuesto {
+                periodo: dic,
+                categoria_id: comida.id,
+                codigo_moneda: "USD".into(),
+                monto: 0,
+            },
+        ),
+        Err(ErrorFinanzas::MontoInvalido(0))
+    );
+    assert_eq!(
+        ServicioPresupuestos::crear(
+            &ctx.categorias,
+            &ctx.monedas,
+            &mut ctx.presupuestos,
+            SolicitudPresupuesto {
+                periodo: dic,
+                categoria_id: CategoriaId(999),
+                codigo_moneda: "USD".into(),
+                monto: 10_000,
+            },
+        ),
+        Err(ErrorFinanzas::CategoriaNoEncontrada(CategoriaId(999)))
+    );
+    assert_eq!(
+        ServicioPresupuestos::crear(
+            &ctx.categorias,
+            &ctx.monedas,
+            &mut ctx.presupuestos,
+            SolicitudPresupuesto {
+                periodo: dic,
+                categoria_id: comida.id,
+                codigo_moneda: "EUR".into(),
+                monto: 10_000,
+            },
+        ),
+        Err(ErrorFinanzas::MonedaNoEncontrada("EUR".into()))
+    );
+
+    // Crear gasto e ingreso presupuestados
+    let p_comida = ServicioPresupuestos::crear(
+        &ctx.categorias,
+        &ctx.monedas,
+        &mut ctx.presupuestos,
+        SolicitudPresupuesto {
+            periodo: dic,
+            categoria_id: comida.id,
+            codigo_moneda: "USD".into(),
+            monto: 50_000,
+        },
+    )
+    .unwrap();
+    assert_eq!(p_comida.monto.moneda.decimales, 2);
+
+    // Duplicado rechazado por `crear`
+    assert_eq!(
+        ServicioPresupuestos::crear(
+            &ctx.categorias,
+            &ctx.monedas,
+            &mut ctx.presupuestos,
+            SolicitudPresupuesto {
+                periodo: dic,
+                categoria_id: comida.id,
+                codigo_moneda: "USD".into(),
+                monto: 60_000,
+            },
+        ),
+        Err(ErrorFinanzas::PresupuestoDuplicado {
+            periodo: dic,
+            categoria_id: comida.id,
+            moneda_codigo: "USD".into(),
+        })
+    );
+
+    // `definir` actualiza si ya existe y crea si no existe
+    let p_comida_actualizado = ServicioPresupuestos::definir(
+        &ctx.categorias,
+        &ctx.monedas,
+        &mut ctx.presupuestos,
+        SolicitudPresupuesto {
+            periodo: dic,
+            categoria_id: comida.id,
+            codigo_moneda: "USD".into(),
+            monto: 55_000,
+        },
+    )
+    .unwrap();
+    assert_eq!(p_comida_actualizado.id, p_comida.id);
+    assert_eq!(p_comida_actualizado.monto.monto, 55_000);
+
+    let p_salario = ServicioPresupuestos::definir(
+        &ctx.categorias,
+        &ctx.monedas,
+        &mut ctx.presupuestos,
+        SolicitudPresupuesto {
+            periodo: dic,
+            categoria_id: salario.id,
+            codigo_moneda: "USD".into(),
+            monto: 300_000,
+        },
+    )
+    .unwrap();
+
+    // Misma categoría en otra moneda sí es válida
+    let p_comida_cop = ServicioPresupuestos::crear(
+        &ctx.categorias,
+        &ctx.monedas,
+        &mut ctx.presupuestos,
+        SolicitudPresupuesto {
+            periodo: dic,
+            categoria_id: comida.id,
+            codigo_moneda: "COP".into(),
+            monto: 1_200_000,
+        },
+    )
+    .unwrap();
+    assert_eq!(p_comida_cop.monto.moneda.decimales, 0);
+
+    assert_eq!(
+        ServicioPresupuestos::listar_por_periodo(&ctx.presupuestos, dic)
+            .unwrap()
+            .len(),
+        3
+    );
+    assert!(ctx.presupuestos.existe_con_categoria(comida.id).unwrap());
+    assert!(ctx.presupuestos.existe_con_moneda("COP").unwrap());
+
+    // Actualizar por id y eliminar
+    let p_editado =
+        ServicioPresupuestos::actualizar(&mut ctx.presupuestos, p_salario.id, 320_000).unwrap();
+    assert_eq!(p_editado.monto.monto, 320_000);
+    assert_eq!(
+        ServicioPresupuestos::actualizar(&mut ctx.presupuestos, p_salario.id, -5),
+        Err(ErrorFinanzas::MontoInvalido(-5))
+    );
+    assert_eq!(
+        ServicioPresupuestos::actualizar(&mut ctx.presupuestos, PresupuestoId(999), 100),
+        Err(ErrorFinanzas::PresupuestoNoEncontrado(PresupuestoId(999)))
+    );
+
+    ServicioPresupuestos::eliminar(&mut ctx.presupuestos, p_comida_cop.id).unwrap();
+    assert!(!ctx.presupuestos.existe_con_moneda("COP").unwrap());
+    assert_eq!(
+        ServicioPresupuestos::eliminar(&mut ctx.presupuestos, p_comida_cop.id),
+        Err(ErrorFinanzas::PresupuestoNoEncontrado(p_comida_cop.id))
+    );
+}
+
+#[test]
+fn copiar_mes_conserva_ajustes_del_destino_y_permite_editar() {
+    let mut ctx = ContextoPrueba::con_cuentas_usd();
+    ServicioMonedas::crear(
+        &mut ctx.monedas,
+        Moneda {
+            codigo: "COP".into(),
+            decimales: 0,
+        },
+    )
+    .unwrap();
+
+    let comida = ServicioCategorias::crear(
+        &mut ctx.categorias,
+        NuevaCategoria {
+            nombre: "Alimentación".into(),
+            tipo: DireccionFlujo::Salida,
+        },
+    )
+    .unwrap();
+    let transporte = ServicioCategorias::crear(
+        &mut ctx.categorias,
+        NuevaCategoria {
+            nombre: "Transporte".into(),
+            tipo: DireccionFlujo::Salida,
+        },
+    )
+    .unwrap();
+    let salario = ServicioCategorias::crear(
+        &mut ctx.categorias,
+        NuevaCategoria {
+            nombre: "Salario".into(),
+            tipo: DireccionFlujo::Entrada,
+        },
+    )
+    .unwrap();
+
+    let nov = PeriodoMensual::nuevo(2026, 11).unwrap();
+    let dic = PeriodoMensual::nuevo(2026, 12).unwrap();
+
+    // Presupuestos en noviembre (USD + uno en COP que no debe copiarse al copiar USD)
+    let p_nov_comida = ServicioPresupuestos::crear(
+        &ctx.categorias,
+        &ctx.monedas,
+        &mut ctx.presupuestos,
+        SolicitudPresupuesto {
+            periodo: nov,
+            categoria_id: comida.id,
+            codigo_moneda: "USD".into(),
+            monto: 50_000,
+        },
+    )
+    .unwrap();
+    ServicioPresupuestos::crear(
+        &ctx.categorias,
+        &ctx.monedas,
+        &mut ctx.presupuestos,
+        SolicitudPresupuesto {
+            periodo: nov,
+            categoria_id: transporte.id,
+            codigo_moneda: "USD".into(),
+            monto: 20_000,
+        },
+    )
+    .unwrap();
+    ServicioPresupuestos::crear(
+        &ctx.categorias,
+        &ctx.monedas,
+        &mut ctx.presupuestos,
+        SolicitudPresupuesto {
+            periodo: nov,
+            categoria_id: salario.id,
+            codigo_moneda: "USD".into(),
+            monto: 300_000,
+        },
+    )
+    .unwrap();
+    ServicioPresupuestos::crear(
+        &ctx.categorias,
+        &ctx.monedas,
+        &mut ctx.presupuestos,
+        SolicitudPresupuesto {
+            periodo: nov,
+            categoria_id: comida.id,
+            codigo_moneda: "COP".into(),
+            monto: 800_000,
+        },
+    )
+    .unwrap();
+
+    // El usuario ya ajustó Alimentación en diciembre antes de copiar
+    ServicioPresupuestos::crear(
+        &ctx.categorias,
+        &ctx.monedas,
+        &mut ctx.presupuestos,
+        SolicitudPresupuesto {
+            periodo: dic,
+            categoria_id: comida.id,
+            codigo_moneda: "USD".into(),
+            monto: 65_000,
+        },
+    )
+    .unwrap();
+
+    // No permite copiar sobre el mismo período
+    assert_eq!(
+        ServicioPresupuestos::copiar_mes(&mut ctx.presupuestos, &ctx.monedas, dic, dic, "USD"),
+        Err(ErrorFinanzas::MismoPeriodoCopia(dic))
+    );
+
+    let resultado =
+        ServicioPresupuestos::copiar_mes(&mut ctx.presupuestos, &ctx.monedas, nov, dic, "USD")
+            .unwrap();
+    assert_eq!(
+        resultado,
+        ResultadoCopiaPresupuesto {
+            copiados: 2,
+            omitidos: 1,
+        }
+    );
+
+    // Alimentación conservó su ajuste manual; Transporte y Salario se copiaron
+    let dic_comida = ctx
+        .presupuestos
+        .obtener_por_clave(dic, comida.id, "USD")
+        .unwrap()
+        .unwrap();
+    assert_eq!(dic_comida.monto.monto, 65_000);
+
+    let dic_transporte = ctx
+        .presupuestos
+        .obtener_por_clave(dic, transporte.id, "USD")
+        .unwrap()
+        .unwrap();
+    assert_eq!(dic_transporte.monto.monto, 20_000);
+
+    // No se copió la partida COP
+    assert!(ctx
+        .presupuestos
+        .obtener_por_clave(dic, comida.id, "COP")
+        .unwrap()
+        .is_none());
+
+    // Ajustar diciembre no altera noviembre
+    ServicioPresupuestos::actualizar(&mut ctx.presupuestos, dic_transporte.id, 25_000).unwrap();
+    assert_eq!(
+        ServicioPresupuestos::obtener(&ctx.presupuestos, p_nov_comida.id)
+            .unwrap()
+            .unwrap()
+            .monto
+            .monto,
+        50_000
+    );
+    assert_eq!(
+        ctx.presupuestos
+            .obtener_por_clave(nov, transporte.id, "USD")
+            .unwrap()
+            .unwrap()
+            .monto
+            .monto,
+        20_000
+    );
+}
+
+#[test]
+fn calcular_resumen_mensual_cruza_ingresos_y_gastos_solo_completados() {
+    let mut ctx = ContextoPrueba::con_cuentas_usd();
+    let usd = moneda_usd();
+    let cop = Moneda {
+        codigo: "COP".into(),
+        decimales: 0,
+    };
+    ServicioMonedas::crear(&mut ctx.monedas, cop.clone()).unwrap();
+    let cta_cop = ServicioCuentas::crear(
+        &mut ctx.cuentas,
+        &ctx.monedas,
+        NuevaCuenta {
+            nombre: "Banco COP".into(),
+            tipo: TipoCuenta::Banco,
+            moneda: cop.clone(),
+            saldo: 5_000_000,
+        },
+    )
+    .unwrap();
+
+    let salario = ServicioCategorias::crear(
+        &mut ctx.categorias,
+        NuevaCategoria {
+            nombre: "Salario".into(),
+            tipo: DireccionFlujo::Entrada,
+        },
+    )
+    .unwrap();
+    let comida = ServicioCategorias::crear(
+        &mut ctx.categorias,
+        NuevaCategoria {
+            nombre: "Alimentación".into(),
+            tipo: DireccionFlujo::Salida,
+        },
+    )
+    .unwrap();
+    let transporte = ServicioCategorias::crear(
+        &mut ctx.categorias,
+        NuevaCategoria {
+            nombre: "Transporte".into(),
+            tipo: DireccionFlujo::Salida,
+        },
+    )
+    .unwrap();
+    let ocio = ServicioCategorias::crear(
+        &mut ctx.categorias,
+        NuevaCategoria {
+            nombre: "Ocio".into(),
+            tipo: DireccionFlujo::Salida,
+        },
+    )
+    .unwrap();
+    let sin_actividad = ServicioCategorias::crear(
+        &mut ctx.categorias,
+        NuevaCategoria {
+            nombre: "Salud".into(),
+            tipo: DireccionFlujo::Salida,
+        },
+    )
+    .unwrap();
+
+    let dic = PeriodoMensual::nuevo(2026, 12).unwrap();
+
+    // Presupuestos de diciembre en USD:
+    // Ingresos: Salario 300.000
+    // Gastos: Alimentación 50.000, Transporte 20.000 (Ocio sin presupuesto; Salud sin actividad)
+    ServicioPresupuestos::crear(
+        &ctx.categorias,
+        &ctx.monedas,
+        &mut ctx.presupuestos,
+        SolicitudPresupuesto {
+            periodo: dic,
+            categoria_id: salario.id,
+            codigo_moneda: "USD".into(),
+            monto: 300_000,
+        },
+    )
+    .unwrap();
+    ServicioPresupuestos::crear(
+        &ctx.categorias,
+        &ctx.monedas,
+        &mut ctx.presupuestos,
+        SolicitudPresupuesto {
+            periodo: dic,
+            categoria_id: comida.id,
+            codigo_moneda: "USD".into(),
+            monto: 50_000,
+        },
+    )
+    .unwrap();
+    ServicioPresupuestos::crear(
+        &ctx.categorias,
+        &ctx.monedas,
+        &mut ctx.presupuestos,
+        SolicitudPresupuesto {
+            periodo: dic,
+            categoria_id: transporte.id,
+            codigo_moneda: "USD".into(),
+            monto: 20_000,
+        },
+    )
+    .unwrap();
+
+    // 1) Ingreso completado en diciembre: 320.000 (supera meta en +20.000)
+    ServicioMovimientos::registrar(
+        &mut ctx.cuentas,
+        &ctx.categorias,
+        &mut ctx.movimientos,
+        SolicitudMovimiento {
+            cuenta_id: ctx.cta_banco,
+            categoria_id: Some(salario.id),
+            fecha: fecha(2026, 12, 1),
+            monto: dinero(320_000, &usd),
+            transaccion: ClasificacionTransaccion::Ingreso,
+            tipo: DireccionFlujo::Entrada,
+            descripcion: "Nómina".into(),
+            estado: EstadoTransaccion::Completado,
+        },
+    )
+    .unwrap();
+
+    // 2) Gasto completado Alimentación: 60.000 (excedido en -10.000)
+    ServicioMovimientos::registrar(
+        &mut ctx.cuentas,
+        &ctx.categorias,
+        &mut ctx.movimientos,
+        SolicitudMovimiento {
+            cuenta_id: ctx.cta_banco,
+            categoria_id: Some(comida.id),
+            fecha: fecha(2026, 12, 5),
+            monto: dinero(60_000, &usd),
+            transaccion: ClasificacionTransaccion::Gasto,
+            tipo: DireccionFlujo::Salida,
+            descripcion: "Supermercado".into(),
+            estado: EstadoTransaccion::Completado,
+        },
+    )
+    .unwrap();
+
+    // 3) Gasto completado Transporte: 18.000 (90% -> Atención, disponible +2.000)
+    ServicioMovimientos::registrar(
+        &mut ctx.cuentas,
+        &ctx.categorias,
+        &mut ctx.movimientos,
+        SolicitudMovimiento {
+            cuenta_id: ctx.cta_efectivo,
+            categoria_id: Some(transporte.id),
+            fecha: fecha(2026, 12, 7),
+            monto: dinero(18_000, &usd),
+            transaccion: ClasificacionTransaccion::Gasto,
+            tipo: DireccionFlujo::Salida,
+            descripcion: "Transporte".into(),
+            estado: EstadoTransaccion::Completado,
+        },
+    )
+    .unwrap();
+
+    // 4) Gasto completado en categoría SIN presupuesto (Ocio: 5.000)
+    ServicioMovimientos::registrar(
+        &mut ctx.cuentas,
+        &ctx.categorias,
+        &mut ctx.movimientos,
+        SolicitudMovimiento {
+            cuenta_id: ctx.cta_banco,
+            categoria_id: Some(ocio.id),
+            fecha: fecha(2026, 12, 8),
+            monto: dinero(5_000, &usd),
+            transaccion: ClasificacionTransaccion::Gasto,
+            tipo: DireccionFlujo::Salida,
+            descripcion: "Cine".into(),
+            estado: EstadoTransaccion::Completado,
+        },
+    )
+    .unwrap();
+
+    // 5) Gasto completado SIN categoría: 3.000
+    ServicioMovimientos::registrar(
+        &mut ctx.cuentas,
+        &ctx.categorias,
+        &mut ctx.movimientos,
+        SolicitudMovimiento {
+            cuenta_id: ctx.cta_banco,
+            categoria_id: None,
+            fecha: fecha(2026, 12, 9),
+            monto: dinero(3_000, &usd),
+            transaccion: ClasificacionTransaccion::Gasto,
+            tipo: DireccionFlujo::Salida,
+            descripcion: "Varios".into(),
+            estado: EstadoTransaccion::Completado,
+        },
+    )
+    .unwrap();
+
+    // 6) Movimiento PENDIENTE en diciembre: NO debe sumarse a real, sí contarse como excluido
+    ServicioMovimientos::registrar(
+        &mut ctx.cuentas,
+        &ctx.categorias,
+        &mut ctx.movimientos,
+        SolicitudMovimiento {
+            cuenta_id: ctx.cta_banco,
+            categoria_id: Some(comida.id),
+            fecha: fecha(2026, 12, 10),
+            monto: dinero(15_000, &usd),
+            transaccion: ClasificacionTransaccion::Gasto,
+            tipo: DireccionFlujo::Salida,
+            descripcion: "Pedido pendiente".into(),
+            estado: EstadoTransaccion::Pendiente,
+        },
+    )
+    .unwrap();
+
+    // 7) Transferencia entre cuentas en diciembre: NO debe contar como ingreso ni gasto
+    ServicioTransferencias::transferir(
+        &mut ctx.cuentas,
+        &mut ctx.movimientos,
+        SolicitudTransferencia {
+            origen_id: ctx.cta_banco,
+            destino_id: ctx.cta_efectivo,
+            fecha: fecha(2026, 12, 11),
+            monto: 25_000,
+            descripcion: "Retiro".into(),
+        },
+    )
+    .unwrap();
+
+    // 8) Movimiento en otro mes (noviembre) y en otra moneda (COP): ignorados
+    ServicioMovimientos::registrar(
+        &mut ctx.cuentas,
+        &ctx.categorias,
+        &mut ctx.movimientos,
+        SolicitudMovimiento {
+            cuenta_id: ctx.cta_banco,
+            categoria_id: Some(comida.id),
+            fecha: fecha(2026, 11, 20),
+            monto: dinero(99_000, &usd),
+            transaccion: ClasificacionTransaccion::Gasto,
+            tipo: DireccionFlujo::Salida,
+            descripcion: "Noviembre".into(),
+            estado: EstadoTransaccion::Completado,
+        },
+    )
+    .unwrap();
+    ServicioMovimientos::registrar(
+        &mut ctx.cuentas,
+        &ctx.categorias,
+        &mut ctx.movimientos,
+        SolicitudMovimiento {
+            cuenta_id: cta_cop.id,
+            categoria_id: Some(comida.id),
+            fecha: fecha(2026, 12, 12),
+            monto: dinero(200_000, &cop),
+            transaccion: ClasificacionTransaccion::Gasto,
+            tipo: DireccionFlujo::Salida,
+            descripcion: "En COP".into(),
+            estado: EstadoTransaccion::Completado,
+        },
+    )
+    .unwrap();
+
+    let categorias = ServicioCategorias::listar(&ctx.categorias).unwrap();
+    let presupuestos = ServicioPresupuestos::listar(&ctx.presupuestos).unwrap();
+    let movimientos = ServicioMovimientos::listar(&ctx.movimientos).unwrap();
+
+    let resumen = ServicioPresupuestos::calcular_resumen_mensual(
+        dic,
+        usd,
+        &categorias,
+        &presupuestos,
+        &movimientos,
+    );
+
+    // Totales de ingresos
+    assert_eq!(resumen.ingresos.presupuestado, 300_000);
+    assert_eq!(resumen.ingresos.real, 320_000);
+    assert_eq!(resumen.ingresos.sin_categoria, 0);
+    assert_eq!(resumen.ingresos.diferencia(&DireccionFlujo::Entrada), 20_000);
+    assert_eq!(
+        resumen.ingresos.estado(&DireccionFlujo::Entrada),
+        EstadoEjecucionPresupuesto::EnRango
+    );
+
+    // Totales de gastos (60.000 + 18.000 + 5.000 Ocio + 3.000 sin categoría = 86.000)
+    assert_eq!(resumen.gastos.presupuestado, 70_000);
+    assert_eq!(resumen.gastos.real, 86_000);
+    assert_eq!(resumen.gastos.sin_categoria, 3_000);
+    assert_eq!(resumen.gastos.diferencia(&DireccionFlujo::Salida), -16_000);
+    assert_eq!(
+        resumen.gastos.estado(&DireccionFlujo::Salida),
+        EstadoEjecucionPresupuesto::Excedido
+    );
+
+    // Balance: presupuestado = 300k - 70k = 230k; real = 320k - 86k = 234k (+4k favorable)
+    assert_eq!(resumen.balance_presupuestado(), 230_000);
+    assert_eq!(resumen.balance_real(), 234_000);
+    assert_eq!(resumen.diferencia_balance(), 4_000);
+    assert_eq!(resumen.movimientos_pendientes_excluidos, 1);
+    assert!(resumen.tiene_presupuestos());
+
+    // Salud (sin presupuesto ni movimientos) no debe aparecer
+    assert!(!resumen
+        .partidas
+        .iter()
+        .any(|p| p.categoria.id == sin_actividad.id));
+
+    // Orden: presupuestadas primero alfabéticamente, luego sin presupuesto (Ocio)
+    let nombres: Vec<&str> = resumen
+        .partidas
+        .iter()
+        .map(|p| p.categoria.nombre.as_str())
+        .collect();
+    assert_eq!(nombres, vec!["Alimentación", "Salario", "Transporte", "Ocio"]);
+
+    // Verificar estados individuales
+    let p_comida = resumen
+        .partidas
+        .iter()
+        .find(|p| p.categoria.id == comida.id)
+        .unwrap();
+    assert!(p_comida.excedido());
+    assert_eq!(p_comida.diferencia(), -10_000);
+    assert_eq!(p_comida.estado(), EstadoEjecucionPresupuesto::Excedido);
+
+    let p_transporte = resumen
+        .partidas
+        .iter()
+        .find(|p| p.categoria.id == transporte.id)
+        .unwrap();
+    assert!(!p_transporte.excedido());
+    assert_eq!(p_transporte.diferencia(), 2_000);
+    assert_eq!(p_transporte.estado(), EstadoEjecucionPresupuesto::Atencion);
+
+    let p_ocio = resumen
+        .partidas
+        .iter()
+        .find(|p| p.categoria.id == ocio.id)
+        .unwrap();
+    assert!(!p_ocio.tiene_presupuesto());
+    assert_eq!(p_ocio.presupuestado, 0);
+    assert_eq!(p_ocio.real, 5_000);
+    assert_eq!(p_ocio.porcentaje_ejecucion(), None);
+    assert_eq!(p_ocio.estado(), EstadoEjecucionPresupuesto::SinPresupuesto);
 }

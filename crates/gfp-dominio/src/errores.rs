@@ -1,7 +1,9 @@
 use std::error::Error;
 use std::fmt;
 
-use crate::entidades::{CategoriaId, CuentaId, DireccionFlujo, MovimientoId};
+use crate::entidades::{
+    CategoriaId, CuentaId, DireccionFlujo, MovimientoId, PeriodoMensual, PresupuestoId,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ErrorFinanzas {
@@ -18,6 +20,17 @@ pub enum ErrorFinanzas {
     },
     CuentaNoEncontrada(CuentaId),
     MovimientoNoEncontrado(MovimientoId),
+    PeriodoInvalido {
+        anio: i32,
+        mes: u8,
+    },
+    PresupuestoNoEncontrado(PresupuestoId),
+    PresupuestoDuplicado {
+        periodo: PeriodoMensual,
+        categoria_id: CategoriaId,
+        moneda_codigo: String,
+    },
+    MismoPeriodoCopia(PeriodoMensual),
     MonedaIncompatible {
         esperada: String,
         recibida: String,
@@ -71,6 +84,26 @@ impl fmt::Display for ErrorFinanzas {
             ),
             Self::CuentaNoEncontrada(id) => write!(f, "Cuenta {} no encontrada", id),
             Self::MovimientoNoEncontrado(id) => write!(f, "Movimiento {} no encontrado", id),
+            Self::PeriodoInvalido { anio, mes } => write!(
+                f,
+                "El período {:04}-{:02} es inválido; el mes debe estar entre 1 y 12",
+                anio, mes
+            ),
+            Self::PresupuestoNoEncontrado(id) => write!(f, "Presupuesto {} no encontrado", id),
+            Self::PresupuestoDuplicado {
+                periodo,
+                categoria_id,
+                moneda_codigo,
+            } => write!(
+                f,
+                "Ya existe un presupuesto para la categoría {} en {} ({})",
+                categoria_id, periodo, moneda_codigo
+            ),
+            Self::MismoPeriodoCopia(periodo) => write!(
+                f,
+                "No se puede copiar el presupuesto de {} sobre el mismo período",
+                periodo
+            ),
             Self::MonedaIncompatible { esperada, recibida } => write!(
                 f,
                 "Moneda incompatible: se esperaba '{}' y se recibió '{}'",

@@ -1,6 +1,6 @@
 use crate::entidades::{
     Categoria, CategoriaId, Cuenta, CuentaId, Moneda, Movimiento, MovimientoId, NuevaCategoria,
-    NuevaCuenta, NuevoMovimiento,
+    NuevaCuenta, NuevoMovimiento, NuevoPresupuesto, PeriodoMensual, Presupuesto, PresupuestoId,
 };
 use crate::errores::ErrorFinanzas;
 
@@ -40,4 +40,24 @@ pub trait RepositorioMovimientos {
     fn actualizar(&mut self, movimiento: Movimiento) -> Result<Movimiento, ErrorFinanzas>;
     fn eliminar(&mut self, id: MovimientoId) -> Result<Movimiento, ErrorFinanzas>;
     fn existe_con_categoria(&self, categoria_id: CategoriaId) -> Result<bool, ErrorFinanzas>;
+}
+
+pub trait RepositorioPresupuestos {
+    fn guardar(&mut self, nuevo: NuevoPresupuesto) -> Result<Presupuesto, ErrorFinanzas>;
+    fn obtener(&self, id: PresupuestoId) -> Result<Option<Presupuesto>, ErrorFinanzas>;
+    fn obtener_por_clave(
+        &self,
+        periodo: PeriodoMensual,
+        categoria_id: CategoriaId,
+        codigo_moneda: &str,
+    ) -> Result<Option<Presupuesto>, ErrorFinanzas>;
+    fn listar(&self) -> Result<Vec<Presupuesto>, ErrorFinanzas>;
+    fn listar_por_periodo(
+        &self,
+        periodo: PeriodoMensual,
+    ) -> Result<Vec<Presupuesto>, ErrorFinanzas>;
+    fn actualizar(&mut self, presupuesto: Presupuesto) -> Result<Presupuesto, ErrorFinanzas>;
+    fn eliminar(&mut self, id: PresupuestoId) -> Result<Presupuesto, ErrorFinanzas>;
+    fn existe_con_categoria(&self, categoria_id: CategoriaId) -> Result<bool, ErrorFinanzas>;
+    fn existe_con_moneda(&self, codigo_moneda: &str) -> Result<bool, ErrorFinanzas>;
 }
