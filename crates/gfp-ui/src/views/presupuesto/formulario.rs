@@ -1,18 +1,18 @@
 use gfp_dominio::entidades::{
     Categoria, CategoriaId, DireccionFlujo, Moneda, PeriodoMensual, Presupuesto, PresupuestoId,
 };
-use gfp_dominio::servicios::presupuesto_servicio::SolicitudPresupuesto;
-use gpui_kit::component::button::{Button, ButtonVariants};
+use gfp_dominio::servicios::presupuesto_servicio::{
+    ResultadoCopiaPresupuesto, SolicitudPresupuesto,
+};
 use gpui_kit::component::input::{Input, InputState};
-use gpui_kit::component::notification::Notification;
-use gpui_kit::component::{ActiveTheme, WindowExt, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use crate::components::dialogs::{
-    ANCHO_COMPACTO, FormularioDialog, abrir_dialog_confirmar, abrir_dialog_formulario,
+    ANCHO_COMPACTO, AvisoConfirmacion, EstiloConfirmacion, FormularioDialog,
+    abrir_dialog_confirmar, abrir_dialog_confirmar_accion, abrir_dialog_formulario,
 };
-use crate::components::escala::rem_seguro;
 use crate::components::form::{desplegable, error_banner, form_field};
 use crate::components::money_input::campo_monto;
 use crate::format::{
@@ -200,7 +200,7 @@ impl Render for PresupuestoForm {
 
         let nota_contexto = if let Some(cat) = self
             .editar_id
-            .and_then(|_| self.categoria_id)
+            .and(self.categoria_id)
             .and_then(|cid| self.categorias.iter().find(|c| c.id == cid))
         {
             let flujo = match cat.tipo {
@@ -368,6 +368,41 @@ pub fn abrir_dialog_eliminar_presupuesto(
     );
 }
 
+fn aviso_resultado_copia(
+    resultado: ResultadoCopiaPresupuesto,
+    codigo_moneda: &str,
+    origen_txt: &str,
+    destino_txt: &str,
+) -> AvisoConfirmacion {
+    match resultado {
+        ResultadoCopiaPresupuesto {
+            copiados: 0,
+            omitidos: 0,
+        } => AvisoConfirmacion::Info(format!(
+            "No había partidas en {} durante {} para copiar.",
+            codigo_moneda, origen_txt
+        )),
+        ResultadoCopiaPresupuesto {
+            copiados: 0,
+            omitidos,
+        } => AvisoConfirmacion::Info(format!(
+            "Todas las categorías de {} ({}) ya estaban definidas en {}.",
+            origen_txt, omitidos, destino_txt
+        )),
+        ResultadoCopiaPresupuesto {
+            copiados,
+            omitidos: 0,
+        } => AvisoConfirmacion::Exito(format!(
+            "Se copiaron {} partida(s) de {} a {}.",
+            copiados, origen_txt, destino_txt
+        )),
+        ResultadoCopiaPresupuesto { copiados, omitidos } => AvisoConfirmacion::Exito(format!(
+            "Se copiaron {} partida(s) de {} a {} ({} ya existente(s) se mantuvieron).",
+            copiados, origen_txt, destino_txt, omitidos
+        )),
+    }
+}
+
 pub fn abrir_dialog_copiar_mes(
     store: Entity<AppStore>,
     origen: PeriodoMensual,
@@ -383,85 +418,20 @@ pub fn abrir_dialog_copiar_mes(
         codigo_moneda, origen_txt, destino_txt, destino_txt
     );
 
-    window.open_dialog(cx, move |dialog, window, _cx| {
-        let store = store.clone();
-        let codigo_moneda = codigo_moneda.clone();
-        let origen_txt = origen_txt.clone();
-        let destino_txt = destino_txt.clone();
-
-        dialog
-            .title("Copiar mes anterior")
-            .centered()
-            .w(ANCHO_COMPACTO.to_pixels(rem_seguro(window.rem_size())))
-            .child(div().py_2().text_sm().child(mensaje.clone()))
-            .footer(
-                h_flex()
-                    .w_full()
-                    .justify_end()
-                    .gap_2()
-                    .child(
-                        Button::new("dialog-copiar-cancelar")
-                            .outline()
-                            .label("Cancelar")
-                            .on_click(|_, window, cx| {
-                                window.close_dialog(cx);
-                            }),
-                    )
-                    .child(
-                        Button::new("dialog-copiar-ok")
-                            .primary()
-                            .label("Copiar presupuesto")
-                            .on_click(move |_, window, cx| {
-                                let res = store.update(cx, |s, cx| {
-                                    s.copiar_presupuesto_mes(origen, destino, &codigo_moneda, cx)
-                                });
-                                window.close_dialog(cx);
-                                match res {
-                                    Ok(r) if r.copiados == 0 && r.omitidos == 0 => {
-                                        window.push_notification(
-                                            Notification::info(format!(
-                                                "No había partidas en {} durante {} para copiar.",
-                                                codigo_moneda, origen_txt
-                                            )),
-                                            cx,
-                                        );
-                                    }
-                                    Ok(r) if r.copiados == 0 => {
-                                        window.push_notification(
-                                            Notification::info(format!(
-                                                "Todas las categorías de {} ({}) ya estaban definidas en {}.",
-                                                origen_txt, r.omitidos, destino_txt
-                                            )),
-                                            cx,
-                                        );
-                                    }
-                                    Ok(r) if r.omitidos == 0 => {
-                                        window.push_notification(
-                                            Notification::success(format!(
-                                                "Se copiaron {} partida(s) de {} a {}.",
-                                                r.copiados, origen_txt, destino_txt
-                                            )),
-                                            cx,
-                                        );
-                                    }
-                                    Ok(r) => {
-                                        window.push_notification(
-                                            Notification::success(format!(
-                                                "Se copiaron {} partida(s) de {} a {} ({} ya existente(s) se mantuvieron).",
-                                                r.copiados, origen_txt, destino_txt, r.omitidos
-                                            )),
-                                            cx,
-                                        );
-                                    }
-                                    Err(err) => {
-                                        window.push_notification(
-                                            Notification::error(err.to_string()),
-                                            cx,
-                                        );
-                                    }
-                                }
-                            }),
-                    ),
-            )
-    });
+    abrir_dialog_confirmar_accion(
+        "Copiar mes anterior",
+        mensaje,
+        "Copiar presupuesto",
+        EstiloConfirmacion::Primario,
+        move |_window, cx| {
+            store
+                .update(cx, |s, cx| {
+                    s.copiar_presupuesto_mes(origen, destino, &codigo_moneda, cx)
+                })
+                .map(|r| aviso_resultado_copia(r, &codigo_moneda, &origen_txt, &destino_txt))
+                .map_err(|err| err.to_string())
+        },
+        window,
+        cx,
+    );
 }

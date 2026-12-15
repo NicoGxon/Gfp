@@ -85,12 +85,26 @@ pub fn abrir_dialog_formulario<F: FormularioDialog>(
     });
 }
 
-/// Abre un `Dialog` de confirmación destructiva (ej. eliminar un registro).
-pub fn abrir_dialog_confirmar(
+/// Tipo de notificación emitida tras confirmar un diálogo de acción.
+pub enum AvisoConfirmacion {
+    Exito(String),
+    Info(String),
+}
+
+/// Estilo visual del botón principal en un diálogo de confirmación.
+#[derive(Clone, Copy)]
+pub enum EstiloConfirmacion {
+    Primario,
+    Peligro,
+}
+
+/// Abre un `Dialog` de confirmación reutilizable (primario o destructivo).
+pub fn abrir_dialog_confirmar_accion(
     titulo: impl Into<SharedString>,
     mensaje: impl Into<SharedString>,
     texto_confirmar: impl Into<SharedString>,
-    on_confirm: impl Fn(&mut Window, &mut App) -> Result<String, String> + 'static,
+    estilo: EstiloConfirmacion,
+    on_confirm: impl Fn(&mut Window, &mut App) -> Result<AvisoConfirmacion, String> + 'static,
     window: &mut Window,
     cx: &mut App,
 ) {
@@ -101,6 +115,11 @@ pub fn abrir_dialog_confirmar(
 
     window.open_dialog(cx, move |dialog, window, _cx| {
         let on_confirm = Rc::clone(&on_confirm);
+        let boton_confirmar = Button::new("dialog-confirm-ok").label(texto_confirmar.clone());
+        let boton_confirmar = match estilo {
+            EstiloConfirmacion::Primario => boton_confirmar.primary(),
+            EstiloConfirmacion::Peligro => boton_confirmar.danger(),
+        };
 
         dialog
             .title(titulo.clone())
@@ -120,23 +139,41 @@ pub fn abrir_dialog_confirmar(
                                 window.close_dialog(cx);
                             }),
                     )
-                    .child(
-                        Button::new("dialog-confirm-ok")
-                            .danger()
-                            .label(texto_confirmar.clone())
-                            .on_click(move |_, window, cx| {
-                                let res = on_confirm(window, cx);
-                                window.close_dialog(cx);
-                                match res {
-                                    Ok(msg) => {
-                                        window.push_notification(Notification::success(msg), cx);
-                                    }
-                                    Err(err) => {
-                                        window.push_notification(Notification::error(err), cx);
-                                    }
-                                }
-                            }),
-                    ),
+                    .child(boton_confirmar.on_click(move |_, window, cx| {
+                        let res = on_confirm(window, cx);
+                        window.close_dialog(cx);
+                        match res {
+                            Ok(AvisoConfirmacion::Exito(msg)) => {
+                                window.push_notification(Notification::success(msg), cx);
+                            }
+                            Ok(AvisoConfirmacion::Info(msg)) => {
+                                window.push_notification(Notification::info(msg), cx);
+                            }
+                            Err(err) => {
+                                window.push_notification(Notification::error(err), cx);
+                            }
+                        }
+                    })),
             )
     });
+}
+
+/// Abre un `Dialog` de confirmación destructiva (ej. eliminar un registro).
+pub fn abrir_dialog_confirmar(
+    titulo: impl Into<SharedString>,
+    mensaje: impl Into<SharedString>,
+    texto_confirmar: impl Into<SharedString>,
+    on_confirm: impl Fn(&mut Window, &mut App) -> Result<String, String> + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    abrir_dialog_confirmar_accion(
+        titulo,
+        mensaje,
+        texto_confirmar,
+        EstiloConfirmacion::Peligro,
+        move |window, cx| on_confirm(window, cx).map(AvisoConfirmacion::Exito),
+        window,
+        cx,
+    );
 }

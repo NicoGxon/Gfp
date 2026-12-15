@@ -18,6 +18,12 @@ impl SqliteRepoPresupuestos {
     }
 }
 
+const SELECT_PRESUPUESTOS: &str = "
+SELECT p.id, p.anio, p.mes, p.categoria_id, m.codigo, m.decimales, p.monto
+FROM presupuestos p
+INNER JOIN monedas m ON m.codigo = p.moneda_codigo
+";
+
 fn error_persistencia(err: rusqlite::Error) -> ErrorFinanzas {
     ErrorFinanzas::Persistencia(err.to_string())
 }
@@ -52,6 +58,16 @@ fn fila_a_presupuesto(fila: FilaPresupuesto) -> Result<Presupuesto, ErrorFinanza
     })
 }
 
+fn recolectar_presupuestos(
+    filas: rusqlite::MappedRows<'_, fn(&rusqlite::Row<'_>) -> rusqlite::Result<FilaPresupuesto>>,
+) -> Result<Vec<Presupuesto>, ErrorFinanzas> {
+    let mut resultado = Vec::new();
+    for fila in filas {
+        resultado.push(fila_a_presupuesto(fila.map_err(error_persistencia)?)?);
+    }
+    Ok(resultado)
+}
+
 impl RepositorioPresupuestos for SqliteRepoPresupuestos {
     fn guardar(&mut self, nuevo: NuevoPresupuesto) -> Result<Presupuesto, ErrorFinanzas> {
         let conn = self.conn.borrow();
@@ -78,17 +94,11 @@ impl RepositorioPresupuestos for SqliteRepoPresupuestos {
     }
 
     fn obtener(&self, id: PresupuestoId) -> Result<Option<Presupuesto>, ErrorFinanzas> {
+        let sql = format!("{SELECT_PRESUPUESTOS} WHERE p.id = ?1");
         let fila = self
             .conn
             .borrow()
-            .query_row(
-                "SELECT p.id, p.anio, p.mes, p.categoria_id, m.codigo, m.decimales, p.monto
-                 FROM presupuestos p
-                 INNER JOIN monedas m ON m.codigo = p.moneda_codigo
-                 WHERE p.id = ?1",
-                params![id.0],
-                extraer_fila,
-            )
+            .query_row(&sql, params![id.0], extraer_fila)
             .optional()
             .map_err(error_persistencia)?;
 
@@ -101,14 +111,14 @@ impl RepositorioPresupuestos for SqliteRepoPresupuestos {
         categoria_id: CategoriaId,
         codigo_moneda: &str,
     ) -> Result<Option<Presupuesto>, ErrorFinanzas> {
+        let sql = format!(
+            "{SELECT_PRESUPUESTOS} WHERE p.anio = ?1 AND p.mes = ?2 AND p.categoria_id = ?3 AND p.moneda_codigo = ?4"
+        );
         let fila = self
             .conn
             .borrow()
             .query_row(
-                "SELECT p.id, p.anio, p.mes, p.categoria_id, m.codigo, m.decimales, p.monto
-                 FROM presupuestos p
-                 INNER JOIN monedas m ON m.codigo = p.moneda_codigo
-                 WHERE p.anio = ?1 AND p.mes = ?2 AND p.categoria_id = ?3 AND p.moneda_codigo = ?4",
+                &sql,
                 params![periodo.anio(), periodo.mes(), categoria_id.0, codigo_moneda],
                 extraer_fila,
             )
@@ -119,49 +129,31 @@ impl RepositorioPresupuestos for SqliteRepoPresupuestos {
     }
 
     fn listar(&self) -> Result<Vec<Presupuesto>, ErrorFinanzas> {
+        let sql = format!("{SELECT_PRESUPUESTOS} ORDER BY p.anio, p.mes, p.id");
         let conn = self.conn.borrow();
-        let mut stmt = conn
-            .prepare(
-                "SELECT p.id, p.anio, p.mes, p.categoria_id, m.codigo, m.decimales, p.monto
-                 FROM presupuestos p
-                 INNER JOIN monedas m ON m.codigo = p.moneda_codigo
-                 ORDER BY p.anio, p.mes, p.id",
-            )
-            .map_err(error_persistencia)?;
+        let mut stmt = conn.prepare(&sql).map_err(error_persistencia)?;
         let filas = stmt
-            .query_map([], extraer_fila)
+            .query_map([], extraer_fila as fn(&rusqlite::Row<'_>) -> _)
             .map_err(error_persistencia)?;
 
-        let mut resultado = Vec::new();
-        for fila in filas {
-            resultado.push(fila_a_presupuesto(fila.map_err(error_persistencia)?)?);
-        }
-        Ok(resultado)
+        recolectar_presupuestos(filas)
     }
 
     fn listar_por_periodo(
         &self,
         periodo: PeriodoMensual,
     ) -> Result<Vec<Presupuesto>, ErrorFinanzas> {
+        let sql = format!("{SELECT_PRESUPUESTOS} WHERE p.anio = ?1 AND p.mes = ?2 ORDER BY p.id");
         let conn = self.conn.borrow();
-        let mut stmt = conn
-            .prepare(
-                "SELECT p.id, p.anio, p.mes, p.categoria_id, m.codigo, m.decimales, p.monto
-                 FROM presupuestos p
-                 INNER JOIN monedas m ON m.codigo = p.moneda_codigo
-                 WHERE p.anio = ?1 AND p.mes = ?2
-                 ORDER BY p.id",
+        let mut stmt = conn.prepare(&sql).map_err(error_persistencia)?;
+        let filas = stmt
+            .query_map(
+                params![periodo.anio(), periodo.mes()],
+                extraer_fila as fn(&rusqlite::Row<'_>) -> _,
             )
             .map_err(error_persistencia)?;
-        let filas = stmt
-            .query_map(params![periodo.anio(), periodo.mes()], extraer_fila)
-            .map_err(error_persistencia)?;
 
-        let mut resultado = Vec::new();
-        for fila in filas {
-            resultado.push(fila_a_presupuesto(fila.map_err(error_persistencia)?)?);
-        }
-        Ok(resultado)
+        recolectar_presupuestos(filas)
     }
 
     fn actualizar(&mut self, presupuesto: Presupuesto) -> Result<Presupuesto, ErrorFinanzas> {

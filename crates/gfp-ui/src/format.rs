@@ -2,7 +2,7 @@ use chrono::Local;
 use gfp_config::FormatoNumero;
 use gfp_dominio::entidades::{
     ClasificacionTransaccion, DireccionFlujo, EstadoEjecucionPresupuesto, EstadoTransaccion,
-    Moneda, PeriodoMensual, TipoCuenta,
+    Moneda, PeriodoMensual, TipoCuenta, TotalesFlujoPresupuesto,
 };
 
 pub fn formatear_dinero(monto: i64, moneda: &Moneda, formato: FormatoNumero) -> String {
@@ -177,6 +177,87 @@ pub fn formatear_diferencia_con_signo(
     }
 }
 
+pub fn etiqueta_desviacion_flujo(
+    diferencia: i64,
+    flujo: &DireccionFlujo,
+    moneda: &Moneda,
+    formato: FormatoNumero,
+) -> String {
+    match flujo {
+        DireccionFlujo::Salida => {
+            if diferencia >= 0 {
+                format!(
+                    "Disponible: {}",
+                    formatear_dinero(diferencia, moneda, formato)
+                )
+            } else {
+                format!(
+                    "Excedido: {}",
+                    formatear_dinero(diferencia.saturating_abs(), moneda, formato)
+                )
+            }
+        }
+        DireccionFlujo::Entrada => {
+            if diferencia >= 0 {
+                format!(
+                    "Sobre meta: {}",
+                    formatear_dinero(diferencia, moneda, formato)
+                )
+            } else {
+                format!(
+                    "Faltante: {}",
+                    formatear_dinero(diferencia.saturating_abs(), moneda, formato)
+                )
+            }
+        }
+    }
+}
+
+pub fn resumen_meta_flujo(
+    totales: &TotalesFlujoPresupuesto,
+    flujo: &DireccionFlujo,
+    moneda: &Moneda,
+    formato: FormatoNumero,
+    incluir_porcentaje: bool,
+) -> String {
+    if totales.presupuestado <= 0 {
+        return match flujo {
+            DireccionFlujo::Salida => "Sin presupuesto de gastos este mes".to_string(),
+            DireccionFlujo::Entrada => "Sin presupuesto de ingresos este mes".to_string(),
+        };
+    }
+
+    let pres = formatear_dinero(totales.presupuestado, moneda, formato);
+    let detalle_dif = etiqueta_desviacion_flujo(totales.diferencia(flujo), flujo, moneda, formato);
+
+    if incluir_porcentaje {
+        let pct = totales
+            .porcentaje_ejecucion()
+            .map(formatear_porcentaje)
+            .unwrap_or_else(|| "0 %".to_string());
+        format!("Meta: {} ({}) · {}", pres, pct, detalle_dif)
+    } else {
+        format!("Meta: {} · {}", pres, detalle_dif)
+    }
+}
+
+pub fn mensaje_pendientes_excluidos(cantidad: usize, compacto: bool) -> Option<String> {
+    if cantidad == 0 {
+        return None;
+    }
+    Some(match (cantidad, compacto) {
+        (1, true) => "Solo movimientos completados · 1 pendiente excluido".to_string(),
+        (n, true) => format!("Solo movimientos completados · {n} pendientes excluidos"),
+        (1, false) => {
+            "1 movimiento pendiente en este mes no se incluye en el real hasta completarse."
+                .to_string()
+        }
+        (n, false) => format!(
+            "{n} movimientos pendientes en este mes no se incluyen en el real hasta completarse."
+        ),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -280,6 +361,41 @@ mod tests {
                 &DireccionFlujo::Entrada
             ),
             "Alcanzado"
+        );
+
+        let totales_gasto = TotalesFlujoPresupuesto {
+            presupuestado: 50_000,
+            real: 60_000,
+            sin_categoria: 0,
+        };
+        assert_eq!(
+            resumen_meta_flujo(
+                &totales_gasto,
+                &DireccionFlujo::Salida,
+                &usd,
+                PuntoDecimal,
+                true
+            ),
+            "Meta: 500.00 USD (120 %) · Excedido: 100.00 USD"
+        );
+        assert_eq!(
+            resumen_meta_flujo(
+                &totales_gasto,
+                &DireccionFlujo::Salida,
+                &usd,
+                PuntoDecimal,
+                false
+            ),
+            "Meta: 500.00 USD · Excedido: 100.00 USD"
+        );
+        assert_eq!(mensaje_pendientes_excluidos(0, true), None);
+        assert_eq!(
+            mensaje_pendientes_excluidos(1, true).as_deref(),
+            Some("Solo movimientos completados · 1 pendiente excluido")
+        );
+        assert_eq!(
+            mensaje_pendientes_excluidos(2, false).as_deref(),
+            Some("2 movimientos pendientes en este mes no se incluyen en el real hasta completarse.")
         );
     }
 }

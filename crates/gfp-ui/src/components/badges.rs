@@ -63,6 +63,17 @@ pub fn tag_estado_presupuesto(
     tag.child(etiqueta_estado_presupuesto(estado, flujo))
 }
 
+pub fn color_diferencia_presupuesto(diferencia: i64, neutro: Hsla, cx: &App) -> Hsla {
+    let theme = cx.theme();
+    if diferencia < 0 {
+        theme.danger
+    } else if diferencia > 0 {
+        theme.success
+    } else {
+        neutro
+    }
+}
+
 pub fn barra_progreso_presupuesto(
     porcentaje: Option<f64>,
     estado: EstadoEjecucionPresupuesto,
