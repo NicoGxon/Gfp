@@ -7,7 +7,7 @@ use gpui_kit::component::{ActiveTheme, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
-use crate::components::dialogs::{FormularioDialog, abrir_dialog_formulario};
+use crate::components::dialogs::{ANCHO_FORMULARIO, FormularioDialog, abrir_dialog_formulario};
 use crate::components::form::{desplegable, error_banner, fila_campos, form_field};
 use crate::format::formatear_dinero;
 use crate::store::AppStore;
@@ -195,7 +195,7 @@ pub fn abrir_dialog_transferencia(store: Entity<AppStore>, window: &mut Window, 
     let form = cx.new(|cx| TransferenciaForm::new(store, window, cx));
     abrir_dialog_formulario(
         "Transferir entre cuentas",
-        rems(32.5),
+        ANCHO_FORMULARIO,
         "Transferir",
         form,
         window,

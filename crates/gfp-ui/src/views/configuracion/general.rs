@@ -6,6 +6,7 @@ use gpui_kit::component::setting::{SettingField, SettingItem, SettingPage};
 use gpui_kit::component::{ActiveTheme, Sizable};
 use gpui_kit::*;
 
+use crate::components::escala::{altura_maxima_menu, rem_seguro};
 use crate::store::{AppStore, AppStoreEvent};
 
 use super::campos::{Campos, grupo};
@@ -122,11 +123,10 @@ impl Render for SelectorMoneda {
             .label(actual.clone())
             .dropdown_caret(true)
             .dropdown_menu(move |mut menu, window, _| {
-                let rem = window.rem_size();
-                let max_h = (window.viewport_size().height * 0.45).min(rems(14.).to_pixels(rem));
+                let rem = rem_seguro(window.rem_size());
                 menu = menu
                     .min_w(rems(7.5).to_pixels(rem))
-                    .max_h(max_h)
+                    .max_h(altura_maxima_menu(window, rems(14.)))
                     .scrollable(true);
                 for codigo in &monedas {
                     let seleccionado = *codigo == actual;

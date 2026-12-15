@@ -13,7 +13,7 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use crate::components::dialogs::{
-    FormularioDialog, abrir_dialog_confirmar, abrir_dialog_formulario,
+    ANCHO_FORMULARIO, FormularioDialog, abrir_dialog_confirmar, abrir_dialog_formulario,
 };
 use crate::components::form::{error_banner, form_field, toggle_button};
 use crate::format::{formatear_dinero, formatear_monto_editable};
@@ -329,7 +329,7 @@ pub fn abrir_dialog_movimiento(
     let form = cx.new(|cx| MovimientoForm::new(store, editar.as_ref(), window, cx));
     abrir_dialog_formulario(
         titulo,
-        rems(32.5),
+        ANCHO_FORMULARIO,
         if editar.is_some() {
             "Guardar cambios"
         } else {

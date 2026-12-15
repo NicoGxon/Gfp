@@ -106,6 +106,11 @@ fn campo_tamano_fuente(campos: &Campos, window: &mut Window, cx: &mut App) -> Se
     let sesion_reset = campos.sesion.clone();
     let control = cx.new(|cx| ControlTamanoFuente::new(campos.sesion.clone(), window, cx));
 
+    let control_confirmar = control.downgrade();
+    campos.al_confirmar(move |window, cx| {
+        let _ = control_confirmar.update(cx, |this, cx| this.confirmar_entrada(window, cx));
+    });
+
     SettingItem::new(
         "Tamaño de fuente",
         SettingField::render(move |_, _, _| control.clone()).on_reset(
@@ -178,31 +183,16 @@ impl ControlTamanoFuente {
         });
     }
 
-    /// Previsualiza en vivo solo cuando el número escrito ya es definitivo:
-    /// evita que escribir el primer dígito de "20" encoja la interfaz a `MIN`.
     fn previsualizar_si_valido(&mut self, cx: &mut Context<Self>) {
         let texto = self.input.read(cx).value();
-        let Ok(valor) = texto.trim().parse::<u16>() else {
-            return;
-        };
-        if valor >= TamanoFuente::MIN {
-            self.aplicar(TamanoFuente::nuevo(valor), cx);
+        if let Some(nuevo) = TamanoFuente::desde_texto_en_vivo(&texto) {
+            self.aplicar(nuevo, cx);
         }
     }
 
     fn confirmar_entrada(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let texto = self.input.read(cx).value().to_string();
-        let resuelto = texto
-            .trim()
-            .parse::<f64>()
-            .ok()
-            .filter(|v| v.is_finite())
-            .map(|v| {
-                let redondeado = v
-                    .round()
-                    .clamp(f64::from(TamanoFuente::MIN), f64::from(TamanoFuente::MAX));
-                TamanoFuente::nuevo(redondeado as u16)
-            })
+        let resuelto = TamanoFuente::desde_texto(&texto)
             .unwrap_or_else(|| self.sesion.read(cx).borrador().apariencia.tamano_fuente);
 
         self.aplicar(resuelto, cx);

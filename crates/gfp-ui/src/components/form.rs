@@ -4,6 +4,8 @@ use gpui_kit::component::{ActiveTheme, Selectable, StyledExt, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
+use crate::components::escala::{altura_maxima_menu, rem_seguro};
+
 /// La selección se identifica por su valor, no por el texto visible.
 pub fn desplegable<T: 'static, V: Copy + PartialEq + 'static>(
     id: &'static str,
@@ -26,13 +28,11 @@ pub fn desplegable<T: 'static, V: Copy + PartialEq + 'static>(
         .label(etiqueta)
         .dropdown_caret(true)
         .dropdown_menu(move |mut menu, window, _| {
-            let rem = window.rem_size();
-            let viewport = window.viewport_size();
-            let min_w = rems(12.).to_pixels(rem);
-            let max_w = rems(21.25)
-                .to_pixels(rem)
-                .min((viewport.width - px(32.)).max(min_w));
-            let max_h = (viewport.height * 0.45).min(rems(14.).to_pixels(rem));
+            let rem = rem_seguro(window.rem_size());
+            let disponible = (window.viewport_size().width - px(32.)).max(px(1.));
+            let min_w = rems(12.).to_pixels(rem).min(disponible);
+            let max_w = rems(21.25).to_pixels(rem).min(disponible).max(min_w);
+            let max_h = altura_maxima_menu(window, rems(14.));
             menu = menu
                 .min_w(min_w)
                 .max_w(max_w)

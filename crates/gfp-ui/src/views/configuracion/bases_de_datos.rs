@@ -16,7 +16,7 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use crate::components::dialogs::{
-    abrir_dialog_confirmar, abrir_dialog_formulario, FormularioDialog,
+    ANCHO_COMPACTO, FormularioDialog, abrir_dialog_confirmar, abrir_dialog_formulario,
 };
 use crate::components::form::{error_banner, form_field};
 use crate::store::{AppStore, AppStoreEvent};
@@ -552,7 +552,7 @@ fn abrir_dialog_renombrar_db(
     let form = cx.new(|cx| RenombrarDbForm::new(store, origen, window, cx));
     abrir_dialog_formulario(
         "Renombrar base de datos",
-        rems(26.25),
+        ANCHO_COMPACTO,
         "Renombrar",
         form,
         window,
@@ -647,7 +647,7 @@ fn abrir_dialog_respaldar_db(
     let form = cx.new(|cx| RespaldarDbForm::new(store, origen, window, cx));
     abrir_dialog_formulario(
         "Respaldar base de datos",
-        rems(26.25),
+        ANCHO_COMPACTO,
         "Crear respaldo",
         form,
         window,

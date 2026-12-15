@@ -11,6 +11,8 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use crate::components::badges::{tag_clasificacion, tag_estado};
+use crate::components::dialogs::ANCHO_DETALLE;
+use crate::components::escala::{ancho_en_rems, rem_seguro};
 use crate::components::form::desplegable;
 use crate::components::{EmptyState, PageHeader, RowActions};
 use crate::format::{etiqueta_clasificacion, etiqueta_estado, formatear_dinero};
@@ -46,7 +48,7 @@ struct ColumnasVisibles {
 
 impl ColumnasVisibles {
     fn desde_ancho(ancho: Pixels, rem: Pixels) -> Self {
-        let rems_disponibles = f32::from(ancho) / f32::from(rem).max(1.0);
+        let rems_disponibles = ancho_en_rems(ancho, rem);
         Self {
             cuenta: rems_disponibles >= 60.0,
             categoria: rems_disponibles >= 68.75,
@@ -397,7 +399,7 @@ fn abrir_dialog_detalle(fila: FilaMovimiento, window: &mut Window, cx: &mut App)
         dialog
             .centered()
             .title(format!("Movimiento #{}", fila.movimiento.id))
-            .w(rems(28.75).to_pixels(window.rem_size()))
+            .w(ANCHO_DETALLE.to_pixels(rem_seguro(window.rem_size())))
             .child(
                 v_flex()
                     .gap_2()

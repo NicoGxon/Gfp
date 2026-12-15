@@ -2,6 +2,7 @@ mod apariencia;
 mod bases_de_datos;
 mod campos;
 mod general;
+mod geometria;
 mod sesion;
 
 use gpui_kit::assets::IconName;
@@ -17,6 +18,7 @@ use crate::apariencia::{CatalogoApariencia, actualizar_catalogo, instalar_tema};
 use crate::store::AppStore;
 
 use campos::Campos;
+use geometria::GeometriaConfiguracion;
 use sesion::SesionConfiguracion;
 
 pub fn abrir_dialog_configuracion(store: Entity<AppStore>, window: &mut Window, cx: &mut App) {
@@ -29,55 +31,36 @@ pub fn abrir_dialog_configuracion(store: Entity<AppStore>, window: &mut Window, 
         .global::<CatalogoApariencia>()
         .resolver(&inicial.apariencia);
     let sesion = cx.new(|cx| SesionConfiguracion::con_store(inicial, &store, cx));
-    let campos = Campos {
-        inicial: sesion.read(cx).borrador().clone(),
-        sesion: sesion.clone(),
-    };
+    let campos = Campos::new(sesion.read(cx).borrador().clone(), sesion.clone());
     let paginas = [
         apariencia::pagina(&campos, &directorio, window, cx),
         general::pagina(&campos, store.clone(), cx),
         bases_de_datos::pagina(store.clone(), window, cx),
     ];
+    let confirmadores = campos.confirmadores();
 
     window.open_dialog(cx, move |dialog, window, cx| {
-        let rem = window.rem_size();
-        let viewport = window.viewport_size();
-        let ancho = rems(57.).to_pixels(rem);
-        let ancho_efectivo = ancho.min((viewport.width - rem * 3.).max(px(0.)));
-
-        let sidebar_max = rems(18.75)
-            .to_pixels(rem)
-            .min((ancho_efectivo * 0.38).max(px(140.)));
-        let sidebar_min = rems(11.)
-            .to_pixels(rem)
-            .min((ancho_efectivo * 0.28).max(px(120.)))
-            .min(sidebar_max);
-        let sidebar_ancho = rems(13.5).to_pixels(rem).clamp(sidebar_min, sidebar_max);
-
-        // Reserva espacio proporcional para título, pie y márgenes del diálogo.
-        let reserva_vertical = px(72.) + rem * 7.5;
-        let alto_disponible = (viewport.height - reserva_vertical).max(px(180.));
-        let alto_ideal = rems(38.).to_pixels(rem).max(px(360.));
-        let alto = alto_disponible.min(alto_ideal);
+        let geom = GeometriaConfiguracion::desde_ventana(window);
 
         let panel = Settings::new("cfg-ajustes")
-            .sidebar_width(sidebar_ancho)
-            .sidebar_size_range(sidebar_min..sidebar_max)
+            .sidebar_width(geom.sidebar_ancho)
+            .sidebar_size_range(geom.sidebar_rango)
             .with_group_variant(GroupBoxVariant::Outline)
             .small()
             .pages(paginas.clone());
 
         let guardar = sesion.clone();
         let cerrar = sesion.clone();
+        let confirmadores = confirmadores.clone();
         let store = store.clone();
         dialog
             .title("Configuración")
             .centered()
-            .w(ancho)
+            .w(geom.ancho_dialogo)
             .child(
                 div()
                     .w_full()
-                    .h(alto)
+                    .h(geom.alto_panel)
                     .border_1()
                     .border_color(cx.theme().border)
                     .rounded(cx.theme().radius)
@@ -86,6 +69,7 @@ pub fn abrir_dialog_configuracion(store: Entity<AppStore>, window: &mut Window, 
             )
             .footer(pie(cx))
             .on_ok(move |_, window, cx| {
+                confirmadores.confirmar_todos(window, cx);
                 let resultado = guardar.update(cx, |s, cx| {
                     s.guardar(|apariencia, formato| {
                         store.update(cx, |datos, cx| {

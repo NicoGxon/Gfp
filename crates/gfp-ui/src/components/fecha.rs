@@ -7,6 +7,8 @@ use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::popover::Popover;
 use gpui_kit::*;
 
+use crate::components::escala::{limite_en_viewport, rem_seguro};
+
 fn interpretar(texto: &str, formato: FormatoFecha) -> Result<NaiveDate, String> {
     NaiveDate::parse_from_str(texto.trim(), formato.patron())
         .map_err(|_| format!("Fecha inválida. Usa {}.", formato.etiqueta()))
@@ -85,9 +87,10 @@ impl Render for CampoFecha {
                     .tooltip("Elegir fecha"),
             )
             .content(move |_, window, _| {
-                let ancho = rems(16.)
-                    .to_pixels(window.rem_size())
-                    .min((window.viewport_size().width - px(32.)).max(px(220.)));
+                let rem = rem_seguro(window.rem_size());
+                let disponible = (window.viewport_size().width - px(32.)).max(px(0.));
+                let limite = limite_en_viewport(disponible, 1.0, px(220.)).max(px(1.));
+                let ancho = rems(16.).to_pixels(rem).min(limite);
                 Calendar::new(&calendario)
                     .border_0()
                     .rounded_none()

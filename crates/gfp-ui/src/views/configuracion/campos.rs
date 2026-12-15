@@ -1,38 +1,66 @@
+use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
 
 use gfp_config::Configuracion;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::Button;
-use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
+use gpui_kit::component::menu::{DropdownMenu, PopupMenu, PopupMenuItem};
 use gpui_kit::component::setting::{SettingField, SettingGroup, SettingItem};
 use gpui_kit::component::{Disableable, Sizable};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
+use crate::components::escala::altura_maxima_menu;
+
+use super::geometria::GeometriaConfiguracion;
 use super::sesion::SesionConfiguracion;
 
-/// Ancho máximo del desplegable en layout horizontal para evitar desbordes con fuentes grandes.
-fn max_ancho_selector(window: &Window) -> Pixels {
-    let rem = window.rem_size();
-    let viewport = window.viewport_size();
-    let dialogo = rems(57.)
-        .to_pixels(rem)
-        .min((viewport.width - rem * 3.).max(px(0.)));
-    let sidebar = rems(13.5)
-        .to_pixels(rem)
-        .min((dialogo * 0.34).max(px(120.)));
-    let panel_derecho = (dialogo - sidebar - rem * 4.).max(px(160.));
-    (panel_derecho * 0.38).min(rems(16.).to_pixels(rem))
+type CallbackConfirmar = Box<dyn Fn(&mut Window, &mut App)>;
+
+/// Permite que campos con edición pendiente normalicen su valor justo antes de guardar.
+#[derive(Clone, Default)]
+pub(super) struct Confirmadores {
+    callbacks: Rc<RefCell<Vec<CallbackConfirmar>>>,
+}
+
+impl Confirmadores {
+    pub fn registrar(&self, callback: impl Fn(&mut Window, &mut App) + 'static) {
+        self.callbacks.borrow_mut().push(Box::new(callback));
+    }
+
+    pub fn confirmar_todos(&self, window: &mut Window, cx: &mut App) {
+        let callbacks = self.callbacks.borrow();
+        for confirmar in callbacks.iter() {
+            confirmar(window, cx);
+        }
+    }
 }
 
 /// Los controles comparten una sesión y se restablecen a los valores de apertura.
 pub(super) struct Campos {
     pub inicial: Configuracion,
     pub sesion: Entity<SesionConfiguracion>,
+    confirmadores: Confirmadores,
 }
 
 impl Campos {
+    pub fn new(inicial: Configuracion, sesion: Entity<SesionConfiguracion>) -> Self {
+        Self {
+            inicial,
+            sesion,
+            confirmadores: Confirmadores::default(),
+        }
+    }
+
+    pub fn al_confirmar(&self, callback: impl Fn(&mut Window, &mut App) + 'static) {
+        self.confirmadores.registrar(callback);
+    }
+
+    pub fn confirmadores(&self) -> Confirmadores {
+        self.confirmadores.clone()
+    }
+
     fn escritor<T: 'static>(
         &self,
         escribir: fn(&mut Configuracion, T),
@@ -52,8 +80,7 @@ impl Campos {
         leer: fn(&Configuracion) -> T,
         escribir: fn(&mut Configuracion, T),
     ) -> SettingItem {
-        // Las claves son locales al selector. Una fuente llamada «Sistema»
-        // no debe confundirse con la opción sin familia explícita.
+        // Las opciones se comparan por valor, no por etiqueta visible.
         let entradas: Rc<Vec<(T, SharedString)>> = Rc::new(
             opciones
                 .into_iter()
@@ -65,11 +92,10 @@ impl Campos {
 
         let sesion_render = self.sesion.clone();
         let sesion_dirty = self.sesion.clone();
-        let sesion_reset = self.sesion.clone();
-        let inicial_dirty = valor_inicial.clone();
-        let inicial_reset = valor_inicial;
         let actualizar = Rc::new(self.escritor(escribir));
+        let actualizar_reset = Rc::clone(&actualizar);
         let entradas_render = Rc::clone(&entradas);
+        let inicial_dirty = valor_inicial.clone();
 
         let campo = SettingField::render(move |options, window, cx| {
             let actual = leer(sesion_render.read(cx).borrador());
@@ -88,37 +114,20 @@ impl Campos {
                 .with_size(options.size())
                 .disabled(options.is_disabled())
                 .when(vertical, |this| this.w_full())
-                .when(!vertical, |this| this.max_w(max_ancho_selector(window)))
+                .when(!vertical, |this| {
+                    this.max_w(GeometriaConfiguracion::desde_ventana(window).max_ancho_selector)
+                })
                 .accessibility_label(format!("{titulo}: {etiqueta_actual}"))
                 .tooltip(etiqueta_actual.clone())
                 .label(etiqueta_actual)
                 .dropdown_caret(true)
-                .dropdown_menu_with_anchor(Anchor::TopRight, move |mut menu, window, _| {
-                    let max_h = (window.viewport_size().height * 0.45)
-                        .min(rems(15.).to_pixels(window.rem_size()));
-                    menu = menu.max_h(max_h).scrollable(true);
-                    for (valor, etiqueta) in entradas_menu.iter() {
-                        let seleccionado = *valor == actual;
-                        let valor = valor.clone();
-                        let actualizar = Rc::clone(&actualizar_menu);
-                        menu = menu.item(
-                            PopupMenuItem::new(etiqueta.clone())
-                                .checked(seleccionado)
-                                .on_click(move |_, _, cx| {
-                                    actualizar(valor.clone(), cx);
-                                }),
-                        );
-                    }
-                    menu
+                .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, window, _| {
+                    construir_menu_selector(menu, window, &entradas_menu, &actual, &actualizar_menu)
                 })
         })
         .on_reset(
             move |cx| leer(sesion_dirty.read(cx).borrador()) != inicial_dirty,
-            move |_, cx| {
-                sesion_reset.update(cx, |s, cx| {
-                    s.actualizar(|cfg| escribir(cfg, inicial_reset.clone()), cx);
-                });
-            },
+            move |_, cx| actualizar_reset(valor_inicial.clone(), cx),
         );
 
         SettingItem::new(titulo, campo).keywords(etiquetas)
@@ -140,6 +149,29 @@ impl Campos {
             .default_value(leer(&self.inicial)),
         )
     }
+}
+
+fn construir_menu_selector<T: PartialEq + Clone + 'static>(
+    mut menu: PopupMenu,
+    window: &Window,
+    entradas: &[(T, SharedString)],
+    actual: &T,
+    actualizar: &Rc<impl Fn(T, &mut App) + 'static>,
+) -> PopupMenu {
+    menu = menu
+        .max_h(altura_maxima_menu(window, rems(15.)))
+        .scrollable(true);
+    for (valor, etiqueta) in entradas {
+        let seleccionado = valor == actual;
+        let valor = valor.clone();
+        let actualizar = Rc::clone(actualizar);
+        menu = menu.item(
+            PopupMenuItem::new(etiqueta.clone())
+                .checked(seleccionado)
+                .on_click(move |_, _, cx| actualizar(valor.clone(), cx)),
+        );
+    }
+    menu
 }
 
 /// El buscador de GPUI solo indexa los campos, no los títulos de navegación.

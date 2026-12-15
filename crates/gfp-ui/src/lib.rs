@@ -12,6 +12,7 @@ use gpui_kit::component::TitleBar;
 use gpui_kit::*;
 
 use crate::app::GfpApp;
+use crate::components::escala::limite_en_viewport;
 use crate::store::AppStore;
 
 /// Inicia la interfaz gráfica de GFP resolviendo la base de datos según prioridad:
@@ -72,7 +73,7 @@ pub fn ejecutar(directorio: DirectorioApp, ruta_db_cli: Option<String>) {
 }
 
 /// Escala la ventana inicial con la fuente configurada (70×45 rem), manteniendo
-/// un mínimo cómodo y acotándola al área visible de la pantalla.
+/// un mínimo cómodo sin superar nunca el área visible de la pantalla.
 fn tamano_ventana_inicial(
     fuente: TamanoFuente,
     pantalla_visible: Option<Size<Pixels>>,
@@ -82,8 +83,8 @@ fn tamano_ventana_inicial(
     let mut alto = rems(45.).to_pixels(rem).max(px(560.));
 
     if let Some(pantalla) = pantalla_visible {
-        ancho = ancho.min((pantalla.width * 0.92).max(px(640.)));
-        alto = alto.min((pantalla.height * 0.90).max(px(480.)));
+        ancho = ancho.min(limite_en_viewport(pantalla.width, 0.92, px(640.)));
+        alto = alto.min(limite_en_viewport(pantalla.height, 0.90, px(480.)));
     }
 
     size(ancho, alto)
@@ -174,5 +175,12 @@ mod tests {
         );
         assert!(acotada.width <= px(1366. * 0.92 + 0.01));
         assert!(acotada.height <= px(768. * 0.90 + 0.01));
+
+        let diminuta = tamano_ventana_inicial(
+            TamanoFuente::nuevo(16),
+            Some(size(px(600.), px(400.))),
+        );
+        assert!(diminuta.width <= px(600.));
+        assert!(diminuta.height <= px(400.));
     }
 }

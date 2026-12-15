@@ -5,6 +5,13 @@ use gpui_kit::component::notification::Notification;
 use gpui_kit::component::{WindowExt, h_flex};
 use gpui_kit::*;
 
+use crate::components::escala::rem_seguro;
+
+/// Anchos semánticos reutilizables para diálogos en unidades `rem`.
+pub const ANCHO_COMPACTO: Rems = rems(26.25);
+pub const ANCHO_DETALLE: Rems = rems(28.75);
+pub const ANCHO_FORMULARIO: Rems = rems(32.5);
+
 /// Contrato común para cualquier formulario renderizado dentro de un `Dialog`.
 /// Encapsula la lectura de inputs, validación y persistencia en `AppStore`.
 pub trait FormularioDialog: Render + 'static {
@@ -29,7 +36,7 @@ pub fn abrir_dialog_formulario<F: FormularioDialog>(
 
     window.open_dialog(cx, move |dialog, window, _cx| {
         let form_ok = form.clone();
-        let ancho_px = ancho.to_pixels(window.rem_size());
+        let ancho_px = ancho.to_pixels(rem_seguro(window.rem_size()));
 
         dialog
             .title(titulo.clone())
@@ -98,7 +105,7 @@ pub fn abrir_dialog_confirmar(
         dialog
             .title(titulo.clone())
             .centered()
-            .w(rems(26.25).to_pixels(window.rem_size()))
+            .w(ANCHO_COMPACTO.to_pixels(rem_seguro(window.rem_size())))
             .child(div().py_2().text_sm().child(mensaje.clone()))
             .footer(
                 h_flex()

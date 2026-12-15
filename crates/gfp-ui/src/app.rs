@@ -7,6 +7,7 @@ use gpui_kit::component::{ActiveTheme, Icon, StyledExt, TitleBar, h_flex, v_flex
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
+use crate::components::escala::{limite_en_viewport, rem_seguro};
 use crate::components::form::error_banner;
 use crate::store::{AppStore, AppStoreEvent};
 use crate::views::{
@@ -118,10 +119,9 @@ impl Render for GfpApp {
                 }))
         });
 
-        let rem = window.rem_size();
-        let ancho_sidebar = rems(15.5)
-            .to_pixels(rem)
-            .min((window.viewport_size().width * 0.3).max(px(160.)));
+        let rem = rem_seguro(window.rem_size());
+        let limite_sidebar = limite_en_viewport(window.viewport_size().width, 0.3, px(160.));
+        let ancho_sidebar = rems(15.5).to_pixels(rem).min(limite_sidebar).max(px(1.));
         let sidebar = Sidebar::new("gfp-sidebar")
             .w(ancho_sidebar)
             .collapsed(self.sidebar_collapsed)

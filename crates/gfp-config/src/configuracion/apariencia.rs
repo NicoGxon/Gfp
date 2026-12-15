@@ -55,6 +55,45 @@ impl TamanoFuente {
         }
     }
 
+    /// Convierte un entero con signo positivo en `TamanoFuente`, acotándolo al rango seguro.
+    pub fn desde_i64(valor: i64) -> Option<Self> {
+        u64::try_from(valor).ok().and_then(Self::desde_u64)
+    }
+
+    /// Convierte un entero sin signo positivo en `TamanoFuente`, acotándolo al rango seguro.
+    pub fn desde_u64(valor: u64) -> Option<Self> {
+        if valor == 0 {
+            return None;
+        }
+        let acotado = valor.clamp(u64::from(Self::MIN), u64::from(Self::MAX));
+        u16::try_from(acotado).ok().map(Self::nuevo)
+    }
+
+    /// Convierte un número en punto flotante finito y positivo en `TamanoFuente`.
+    pub fn desde_f64(valor: f64) -> Option<Self> {
+        if !valor.is_finite() || valor <= 0.0 {
+            return None;
+        }
+        let acotado = valor
+            .round()
+            .clamp(f64::from(Self::MIN), f64::from(Self::MAX));
+        Some(Self::nuevo(acotado as u16))
+    }
+
+    /// Interpreta un texto numérico al confirmar la entrada del usuario.
+    pub fn desde_texto(texto: &str) -> Option<Self> {
+        texto.trim().parse::<f64>().ok().and_then(Self::desde_f64)
+    }
+
+    /// Interpreta un texto durante la escritura en vivo sin aplicar valores
+    /// menores a [`Self::MIN`], evitando encoger la interfaz al teclear dígitos iniciales.
+    pub fn desde_texto_en_vivo(texto: &str) -> Option<Self> {
+        let valor = texto.trim().parse::<u64>().ok()?;
+        (valor >= u64::from(Self::MIN))
+            .then(|| Self::desde_u64(valor))
+            .flatten()
+    }
+
     pub const fn valor(self) -> u16 {
         self.0
     }
@@ -83,7 +122,7 @@ impl<'de> Deserialize<'de> for TamanoFuente {
             fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
                 write!(
                     formatter,
-                    "un tamaño en píxeles entre {} y {} (o 'pequeno', 'normal', 'grande')",
+                    "un tamaño en píxeles entre {} y {}",
                     TamanoFuente::MIN,
                     TamanoFuente::MAX
                 )
@@ -93,47 +132,24 @@ impl<'de> Deserialize<'de> for TamanoFuente {
             where
                 E: de::Error,
             {
-                if v <= 0 {
-                    return Err(E::invalid_value(de::Unexpected::Signed(v), &self));
-                }
-                let acotado = v.clamp(i64::from(TamanoFuente::MIN), i64::from(TamanoFuente::MAX));
-                Ok(TamanoFuente::nuevo(acotado as u16))
+                TamanoFuente::desde_i64(v)
+                    .ok_or_else(|| E::invalid_value(de::Unexpected::Signed(v), &self))
             }
 
             fn visit_u64<E>(self, v: u64) -> Result<Self::Value, E>
             where
                 E: de::Error,
             {
-                if v == 0 {
-                    return Err(E::invalid_value(de::Unexpected::Unsigned(v), &self));
-                }
-                let acotado = v.clamp(u64::from(TamanoFuente::MIN), u64::from(TamanoFuente::MAX));
-                Ok(TamanoFuente::nuevo(acotado as u16))
+                TamanoFuente::desde_u64(v)
+                    .ok_or_else(|| E::invalid_value(de::Unexpected::Unsigned(v), &self))
             }
 
             fn visit_f64<E>(self, v: f64) -> Result<Self::Value, E>
             where
                 E: de::Error,
             {
-                if !v.is_finite() || v <= 0.0 {
-                    return Err(E::invalid_value(de::Unexpected::Float(v), &self));
-                }
-                let acotado = v
-                    .round()
-                    .clamp(f64::from(TamanoFuente::MIN), f64::from(TamanoFuente::MAX));
-                Ok(TamanoFuente::nuevo(acotado as u16))
-            }
-
-            fn visit_str<E>(self, v: &str) -> Result<Self::Value, E>
-            where
-                E: de::Error,
-            {
-                match v {
-                    "pequeno" => Ok(TamanoFuente::nuevo(14)),
-                    "normal" => Ok(TamanoFuente::nuevo(16)),
-                    "grande" => Ok(TamanoFuente::nuevo(18)),
-                    _ => Err(E::unknown_variant(v, &["pequeno", "normal", "grande"])),
-                }
+                TamanoFuente::desde_f64(v)
+                    .ok_or_else(|| E::invalid_value(de::Unexpected::Float(v), &self))
             }
         }
 
@@ -174,5 +190,53 @@ impl EstiloBordes {
             EstiloBordes::Estandar => (6.0, 8.0),
             EstiloBordes::Redondeado => (12.0, 16.0),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::TamanoFuente;
+
+    #[test]
+    fn parseo_en_vivo_evita_saltos_en_digitos_iniciales() {
+        assert_eq!(TamanoFuente::desde_texto_en_vivo(""), None);
+        assert_eq!(TamanoFuente::desde_texto_en_vivo("1"), None);
+        assert_eq!(TamanoFuente::desde_texto_en_vivo("2"), None);
+        assert_eq!(TamanoFuente::desde_texto_en_vivo("7"), None);
+        assert_eq!(
+            TamanoFuente::desde_texto_en_vivo("8"),
+            Some(TamanoFuente::nuevo(8))
+        );
+        assert_eq!(
+            TamanoFuente::desde_texto_en_vivo("20"),
+            Some(TamanoFuente::nuevo(20))
+        );
+        assert_eq!(
+            TamanoFuente::desde_texto_en_vivo("45"),
+            Some(TamanoFuente::nuevo(TamanoFuente::MAX))
+        );
+        assert_eq!(TamanoFuente::desde_texto_en_vivo("-10"), None);
+    }
+
+    #[test]
+    fn parseo_al_confirmar_rechaza_valores_invalidos_y_acota_positivos() {
+        assert_eq!(
+            TamanoFuente::desde_texto("5"),
+            Some(TamanoFuente::nuevo(TamanoFuente::MIN))
+        );
+        assert_eq!(
+            TamanoFuente::desde_texto("18.6"),
+            Some(TamanoFuente::nuevo(19))
+        );
+        assert_eq!(
+            TamanoFuente::desde_texto("100"),
+            Some(TamanoFuente::nuevo(TamanoFuente::MAX))
+        );
+        assert_eq!(TamanoFuente::desde_texto("0"), None);
+        assert_eq!(TamanoFuente::desde_texto("-5"), None);
+        assert_eq!(TamanoFuente::desde_texto("abc"), None);
+        assert_eq!(TamanoFuente::desde_f64(f64::NAN), None);
+        assert_eq!(TamanoFuente::desde_f64(f64::INFINITY), None);
+        assert_eq!(TamanoFuente::desde_f64(f64::NEG_INFINITY), None);
     }
 }

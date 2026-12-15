@@ -1,5 +1,6 @@
 pub mod badges;
 pub mod dialogs;
+pub mod escala;
 pub mod fecha;
 pub mod form;
 pub mod list;

@@ -195,15 +195,12 @@ mod tests {
     }
 
     #[test]
-    fn tamano_fuente_acepta_valores_antiguos_y_acota_extremos() {
+    fn tamano_fuente_acota_extremos_y_rechaza_valores_invalidos() {
         let desde_toml = |valor: &str| {
             let contenido = format!("[apariencia]\ntamano_fuente = {valor}\n");
             toml::from_str::<Configuracion>(&contenido).map(|c| c.apariencia.tamano_fuente.valor())
         };
 
-        assert_eq!(desde_toml("\"pequeno\""), Ok(14));
-        assert_eq!(desde_toml("\"normal\""), Ok(16));
-        assert_eq!(desde_toml("\"grande\""), Ok(18));
         assert_eq!(desde_toml("8"), Ok(8));
         assert_eq!(desde_toml("21"), Ok(21));
         assert_eq!(desde_toml("32"), Ok(32));
@@ -212,6 +209,6 @@ mod tests {
         assert_eq!(desde_toml("17.6"), Ok(18));
         assert!(desde_toml("0").is_err());
         assert!(desde_toml("-10").is_err());
-        assert!(desde_toml("\"gigante\"").is_err());
+        assert!(desde_toml("\"normal\"").is_err());
     }
 }

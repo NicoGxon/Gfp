@@ -8,7 +8,7 @@ use gpui_kit::*;
 
 use crate::components::badges::tag_flujo;
 use crate::components::dialogs::{
-    FormularioDialog, abrir_dialog_confirmar, abrir_dialog_formulario,
+    ANCHO_COMPACTO, FormularioDialog, abrir_dialog_confirmar, abrir_dialog_formulario,
 };
 use crate::components::form::{error_banner, form_field, toggle_button};
 use crate::components::{EmptyState, RowActions};
@@ -144,7 +144,7 @@ pub fn abrir_dialog_categoria(
     let form = cx.new(|cx| CategoriaForm::new(store, editar.as_ref(), window, cx));
     abrir_dialog_formulario(
         titulo,
-        rems(26.25),
+        ANCHO_COMPACTO,
         if editar.is_some() {
             "Guardar cambios"
         } else {
