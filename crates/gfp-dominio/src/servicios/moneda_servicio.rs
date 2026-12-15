@@ -1,6 +1,6 @@
 use crate::entidades::Moneda;
 use crate::errores::ErrorFinanzas;
-use crate::repositorios::{RepositorioCuentas, RepositorioMonedas};
+use crate::repositorios::{RepositorioCuentas, RepositorioMonedas, RepositorioPresupuestos};
 
 pub struct ServicioMonedas;
 
@@ -26,31 +26,46 @@ impl ServicioMonedas {
         repo.listar()
     }
 
-    pub fn actualizar<M: RepositorioMonedas, C: RepositorioCuentas>(
+    pub fn actualizar<
+        M: RepositorioMonedas,
+        C: RepositorioCuentas,
+        P: RepositorioPresupuestos,
+    >(
         repo_monedas: &mut M,
         repo_cuentas: &C,
+        repo_presupuestos: &P,
         codigo: &str,
         decimales: u8,
     ) -> Result<Moneda, ErrorFinanzas> {
         let mut moneda = repo_monedas
             .obtener(codigo)?
             .ok_or_else(|| ErrorFinanzas::MonedaNoEncontrada(codigo.to_string()))?;
-        if moneda.decimales != decimales && repo_cuentas.existe_con_moneda(codigo)? {
+        if moneda.decimales != decimales
+            && (repo_cuentas.existe_con_moneda(codigo)?
+                || repo_presupuestos.existe_con_moneda(codigo)?)
+        {
             return Err(ErrorFinanzas::DecimalesMonedaEnUso(codigo.to_string()));
         }
         moneda.decimales = decimales;
         repo_monedas.actualizar(moneda)
     }
 
-    pub fn eliminar<M: RepositorioMonedas, C: RepositorioCuentas>(
+    pub fn eliminar<
+        M: RepositorioMonedas,
+        C: RepositorioCuentas,
+        P: RepositorioPresupuestos,
+    >(
         repo_monedas: &mut M,
         repo_cuentas: &C,
+        repo_presupuestos: &P,
         codigo: &str,
     ) -> Result<Moneda, ErrorFinanzas> {
         if !repo_monedas.existe(codigo)? {
             return Err(ErrorFinanzas::MonedaNoEncontrada(codigo.to_string()));
         }
-        if repo_cuentas.existe_con_moneda(codigo)? {
+        if repo_cuentas.existe_con_moneda(codigo)?
+            || repo_presupuestos.existe_con_moneda(codigo)?
+        {
             return Err(ErrorFinanzas::MonedaEnUso(codigo.to_string()));
         }
         repo_monedas.eliminar(codigo)

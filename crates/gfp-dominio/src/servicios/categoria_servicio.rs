@@ -1,6 +1,8 @@
 use crate::entidades::{Categoria, CategoriaId, DireccionFlujo, NuevaCategoria};
 use crate::errores::ErrorFinanzas;
-use crate::repositorios::{RepositorioCategorias, RepositorioMovimientos};
+use crate::repositorios::{
+    RepositorioCategorias, RepositorioMovimientos, RepositorioPresupuestos,
+};
 
 pub struct ServicioCategorias;
 
@@ -37,15 +39,22 @@ impl ServicioCategorias {
         repo.actualizar(categoria)
     }
 
-    pub fn eliminar<C: RepositorioCategorias, M: RepositorioMovimientos>(
+    pub fn eliminar<
+        C: RepositorioCategorias,
+        M: RepositorioMovimientos,
+        P: RepositorioPresupuestos,
+    >(
         repo_categorias: &mut C,
         repo_movimientos: &M,
+        repo_presupuestos: &P,
         id: CategoriaId,
     ) -> Result<Categoria, ErrorFinanzas> {
         if !repo_categorias.existe(id)? {
             return Err(ErrorFinanzas::CategoriaNoEncontrada(id));
         }
-        if repo_movimientos.existe_con_categoria(id)? {
+        if repo_movimientos.existe_con_categoria(id)?
+            || repo_presupuestos.existe_con_categoria(id)?
+        {
             return Err(ErrorFinanzas::CategoriaEnUso(id));
         }
         repo_categorias.eliminar(id)

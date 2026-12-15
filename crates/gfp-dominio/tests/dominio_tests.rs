@@ -416,10 +416,14 @@ fn crud_moneda_completo() {
     assert_eq!(obtenida, moneda_usd());
     assert_eq!(ServicioMonedas::listar(&ctx.monedas).unwrap().len(), 2);
 
-    let actualizada = ServicioMonedas::actualizar(&mut ctx.monedas, &ctx.cuentas, "COP", 2).unwrap();
+    let actualizada =
+        ServicioMonedas::actualizar(&mut ctx.monedas, &ctx.cuentas, &ctx.presupuestos, "COP", 2)
+            .unwrap();
     assert_eq!(actualizada.decimales, 2);
 
-    let eliminada = ServicioMonedas::eliminar(&mut ctx.monedas, &ctx.cuentas, "COP").unwrap();
+    let eliminada =
+        ServicioMonedas::eliminar(&mut ctx.monedas, &ctx.cuentas, &ctx.presupuestos, "COP")
+            .unwrap();
     assert_eq!(eliminada.codigo, "COP");
     assert!(ServicioMonedas::obtener(&ctx.monedas, "COP")
         .unwrap()
@@ -440,7 +444,7 @@ fn crear_moneda_duplicada_falla() {
 fn eliminar_moneda_en_uso_falla() {
     let mut ctx = ContextoPrueba::con_cuentas_usd();
 
-    let res = ServicioMonedas::eliminar(&mut ctx.monedas, &ctx.cuentas, "USD");
+    let res = ServicioMonedas::eliminar(&mut ctx.monedas, &ctx.cuentas, &ctx.presupuestos, "USD");
     assert_eq!(res, Err(ErrorFinanzas::MonedaEnUso("USD".to_string())));
 }
 
@@ -448,7 +452,8 @@ fn eliminar_moneda_en_uso_falla() {
 fn actualizar_decimales_moneda_en_uso_falla() {
     let mut ctx = ContextoPrueba::con_cuentas_usd();
 
-    let res = ServicioMonedas::actualizar(&mut ctx.monedas, &ctx.cuentas, "USD", 0);
+    let res =
+        ServicioMonedas::actualizar(&mut ctx.monedas, &ctx.cuentas, &ctx.presupuestos, "USD", 0);
     assert_eq!(
         res,
         Err(ErrorFinanzas::DecimalesMonedaEnUso("USD".to_string()))
@@ -462,7 +467,9 @@ fn actualizar_decimales_moneda_en_uso_falla() {
     );
 
     // Guardar sin cambiar los decimales sigue siendo válido
-    let sin_cambio = ServicioMonedas::actualizar(&mut ctx.monedas, &ctx.cuentas, "USD", 2).unwrap();
+    let sin_cambio =
+        ServicioMonedas::actualizar(&mut ctx.monedas, &ctx.cuentas, &ctx.presupuestos, "USD", 2)
+            .unwrap();
     assert_eq!(sin_cambio.decimales, 2);
 }
 
@@ -471,11 +478,11 @@ fn actualizar_y_eliminar_moneda_inexistente_falla() {
     let mut ctx = ContextoPrueba::vacio();
 
     assert_eq!(
-        ServicioMonedas::actualizar(&mut ctx.monedas, &ctx.cuentas, "EUR", 2),
+        ServicioMonedas::actualizar(&mut ctx.monedas, &ctx.cuentas, &ctx.presupuestos, "EUR", 2),
         Err(ErrorFinanzas::MonedaNoEncontrada("EUR".to_string()))
     );
     assert_eq!(
-        ServicioMonedas::eliminar(&mut ctx.monedas, &ctx.cuentas, "EUR"),
+        ServicioMonedas::eliminar(&mut ctx.monedas, &ctx.cuentas, &ctx.presupuestos, "EUR"),
         Err(ErrorFinanzas::MonedaNoEncontrada("EUR".to_string()))
     );
 }
@@ -1077,8 +1084,13 @@ fn crud_categoria_completo() {
     .unwrap();
     assert_eq!(actualizada.nombre, "Vivienda y Renta");
 
-    let eliminada =
-        ServicioCategorias::eliminar(&mut ctx.categorias, &ctx.movimientos, renta.id).unwrap();
+    let eliminada = ServicioCategorias::eliminar(
+        &mut ctx.categorias,
+        &ctx.movimientos,
+        &ctx.presupuestos,
+        renta.id,
+    )
+    .unwrap();
     assert_eq!(eliminada.id, renta.id);
     assert!(ServicioCategorias::obtener(&ctx.categorias, renta.id)
         .unwrap()
@@ -1119,8 +1131,12 @@ fn registrar_movimiento_con_categoria_valida_y_proteger_eliminacion() {
 
     assert_eq!(mov.categoria_id, Some(salario.id));
 
-    let res_eliminar =
-        ServicioCategorias::eliminar(&mut ctx.categorias, &ctx.movimientos, salario.id);
+    let res_eliminar = ServicioCategorias::eliminar(
+        &mut ctx.categorias,
+        &ctx.movimientos,
+        &ctx.presupuestos,
+        salario.id,
+    );
     assert_eq!(res_eliminar, Err(ErrorFinanzas::CategoriaEnUso(salario.id)));
 }
 
@@ -2138,4 +2154,61 @@ fn calcular_resumen_mensual_cruza_ingresos_y_gastos_solo_completados() {
     assert_eq!(p_ocio.real, 5_000);
     assert_eq!(p_ocio.porcentaje_ejecucion(), None);
     assert_eq!(p_ocio.estado(), EstadoEjecucionPresupuesto::SinPresupuesto);
+}
+
+#[test]
+fn presupuestos_protegen_eliminacion_de_categoria_y_moneda() {
+    let mut ctx = ContextoPrueba::vacio();
+    ServicioMonedas::crear(&mut ctx.monedas, moneda_cop()).unwrap();
+    let comida = ServicioCategorias::crear(
+        &mut ctx.categorias,
+        NuevaCategoria {
+            nombre: "Alimentación".into(),
+            tipo: DireccionFlujo::Salida,
+        },
+    )
+    .unwrap();
+    let dic = PeriodoMensual::nuevo(2026, 12).unwrap();
+
+    let presupuesto = ServicioPresupuestos::crear(
+        &ctx.categorias,
+        &ctx.monedas,
+        &mut ctx.presupuestos,
+        SolicitudPresupuesto {
+            periodo: dic,
+            categoria_id: comida.id,
+            codigo_moneda: "COP".into(),
+            monto: 900_000,
+        },
+    )
+    .unwrap();
+
+    assert_eq!(
+        ServicioCategorias::eliminar(
+            &mut ctx.categorias,
+            &ctx.movimientos,
+            &ctx.presupuestos,
+            comida.id,
+        ),
+        Err(ErrorFinanzas::CategoriaEnUso(comida.id))
+    );
+    assert_eq!(
+        ServicioMonedas::eliminar(&mut ctx.monedas, &ctx.cuentas, &ctx.presupuestos, "COP"),
+        Err(ErrorFinanzas::MonedaEnUso("COP".into()))
+    );
+    assert_eq!(
+        ServicioMonedas::actualizar(&mut ctx.monedas, &ctx.cuentas, &ctx.presupuestos, "COP", 2),
+        Err(ErrorFinanzas::DecimalesMonedaEnUso("COP".into()))
+    );
+
+    // Al eliminar el presupuesto, la categoría y la moneda quedan libres
+    ServicioPresupuestos::eliminar(&mut ctx.presupuestos, presupuesto.id).unwrap();
+    ServicioCategorias::eliminar(
+        &mut ctx.categorias,
+        &ctx.movimientos,
+        &ctx.presupuestos,
+        comida.id,
+    )
+    .unwrap();
+    ServicioMonedas::eliminar(&mut ctx.monedas, &ctx.cuentas, &ctx.presupuestos, "COP").unwrap();
 }

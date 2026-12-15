@@ -12,6 +12,7 @@ pub mod repositorios;
 
 use repositorios::{
     SqliteRepoCategorias, SqliteRepoCuentas, SqliteRepoMonedas, SqliteRepoMovimientos,
+    SqliteRepoPresupuestos,
 };
 
 pub struct BaseDatosSqlite {
@@ -94,6 +95,10 @@ impl BaseDatosSqlite {
 
     pub fn movimientos(&self) -> SqliteRepoMovimientos {
         SqliteRepoMovimientos::nuevo(Rc::clone(&self.conn))
+    }
+
+    pub fn presupuestos(&self) -> SqliteRepoPresupuestos {
+        SqliteRepoPresupuestos::nuevo(Rc::clone(&self.conn))
     }
 
     /// Crea un respaldo consistente e independiente de la base de datos mediante `VACUUM INTO`.

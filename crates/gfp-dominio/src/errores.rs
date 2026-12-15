@@ -61,7 +61,7 @@ impl fmt::Display for ErrorFinanzas {
             Self::DecimalesMonedaEnUso(codigo) => {
                 write!(
                     f,
-                    "No se pueden modificar los decimales de la moneda '{}' porque está en uso por una o más cuentas",
+                    "No se pueden modificar los decimales de la moneda '{}' porque está en uso por cuentas o presupuestos",
                     codigo
                 )
             }

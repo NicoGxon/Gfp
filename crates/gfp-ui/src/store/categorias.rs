@@ -43,7 +43,8 @@ impl AppStore {
         self.ejecutar_mutacion(cx, |db| {
             let mut repo_cat = db.categorias();
             let repo_mov = db.movimientos();
-            ServicioCategorias::eliminar(&mut repo_cat, &repo_mov, id)
+            let repo_pres = db.presupuestos();
+            ServicioCategorias::eliminar(&mut repo_cat, &repo_mov, &repo_pres, id)
         })
     }
 }

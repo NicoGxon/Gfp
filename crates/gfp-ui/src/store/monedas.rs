@@ -35,7 +35,8 @@ impl AppStore {
         self.ejecutar_mutacion(cx, |db| {
             let mut repo_mon = db.monedas();
             let repo_cta = db.cuentas();
-            ServicioMonedas::actualizar(&mut repo_mon, &repo_cta, codigo, decimales)
+            let repo_pres = db.presupuestos();
+            ServicioMonedas::actualizar(&mut repo_mon, &repo_cta, &repo_pres, codigo, decimales)
         })
     }
 
@@ -47,7 +48,8 @@ impl AppStore {
         self.ejecutar_mutacion(cx, |db| {
             let mut repo_mon = db.monedas();
             let repo_cta = db.cuentas();
-            ServicioMonedas::eliminar(&mut repo_mon, &repo_cta, codigo)
+            let repo_pres = db.presupuestos();
+            ServicioMonedas::eliminar(&mut repo_mon, &repo_cta, &repo_pres, codigo)
         })
     }
 }

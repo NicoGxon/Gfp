@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use gfp_dominio::errores::ErrorFinanzas;
 use rusqlite::Connection;
 
-const ESQUEMA_REQUERIDO: [(&str, &[&str]); 4] = [
+const ESQUEMA_REQUERIDO: [(&str, &[&str]); 5] = [
     ("monedas", &["codigo", "decimales"]),
     ("categorias", &["id", "nombre", "tipo"]),
     ("cuentas", &["id", "nombre", "tipo", "moneda_codigo", "saldo"]),
@@ -21,6 +21,17 @@ const ESQUEMA_REQUERIDO: [(&str, &[&str]); 4] = [
             "descripcion",
             "estado",
             "movimiento_asociado_id",
+        ],
+    ),
+    (
+        "presupuestos",
+        &[
+            "id",
+            "anio",
+            "mes",
+            "categoria_id",
+            "moneda_codigo",
+            "monto",
         ],
     ),
 ];
@@ -59,6 +70,16 @@ CREATE TABLE IF NOT EXISTS movimientos (
     descripcion TEXT NOT NULL,
     estado TEXT NOT NULL,
     movimiento_asociado_id INTEGER REFERENCES movimientos(id) ON DELETE SET NULL
+);
+
+CREATE TABLE IF NOT EXISTS presupuestos (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    anio INTEGER NOT NULL,
+    mes INTEGER NOT NULL CHECK (mes BETWEEN 1 AND 12),
+    categoria_id INTEGER NOT NULL REFERENCES categorias(id),
+    moneda_codigo TEXT NOT NULL REFERENCES monedas(codigo),
+    monto INTEGER NOT NULL CHECK (monto > 0),
+    UNIQUE (anio, mes, categoria_id, moneda_codigo)
 );
 ";
 
@@ -135,6 +156,10 @@ mod tests {
             tablas.contains("movimientos"),
             "Debe existir la tabla 'movimientos'"
         );
+        assert!(
+            tablas.contains("presupuestos"),
+            "Debe existir la tabla 'presupuestos'"
+        );
     }
 
     #[test]
@@ -159,12 +184,12 @@ mod tests {
 
         let conteo_tablas: i64 = conn
             .query_row(
-                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('monedas', 'categorias', 'cuentas', 'movimientos')",
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('monedas', 'categorias', 'cuentas', 'movimientos', 'presupuestos')",
                 [],
                 |row| row.get(0),
             )
             .expect("Error al contar tablas");
 
-        assert_eq!(conteo_tablas, 4);
+        assert_eq!(conteo_tablas, 5);
     }
 }

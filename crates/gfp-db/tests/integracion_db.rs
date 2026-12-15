@@ -1,13 +1,16 @@
 use gfp_db::BaseDatosSqlite;
 use gfp_dominio::entidades::{
-    ClasificacionTransaccion, CuentaId, Dinero, DireccionFlujo, EstadoTransaccion, Moneda,
-    NaiveDate, NuevaCategoria, NuevaCuenta, TipoCuenta,
+    ClasificacionTransaccion, CuentaId, Dinero, DireccionFlujo, EstadoEjecucionPresupuesto,
+    EstadoTransaccion, Moneda, NaiveDate, NuevaCategoria, NuevaCuenta, PeriodoMensual, TipoCuenta,
 };
 use gfp_dominio::errores::ErrorFinanzas;
 use gfp_dominio::servicios::categoria_servicio::ServicioCategorias;
 use gfp_dominio::servicios::cuenta_servicio::ServicioCuentas;
 use gfp_dominio::servicios::moneda_servicio::ServicioMonedas;
 use gfp_dominio::servicios::movimiento_servicio::{ServicioMovimientos, SolicitudMovimiento};
+use gfp_dominio::servicios::presupuesto_servicio::{
+    ResultadoCopiaPresupuesto, ServicioPresupuestos, SolicitudPresupuesto,
+};
 use gfp_dominio::servicios::transferencia_servicio::{
     ServicioTransferencias, SolicitudTransferencia,
 };
@@ -26,6 +29,7 @@ fn flujo_completo_end_to_end() {
     let mut repo_categorias = db.categorias();
     let mut repo_cuentas = db.cuentas();
     let mut repo_movimientos = db.movimientos();
+    let repo_presupuestos = db.presupuestos();
 
     let cat_salario = ServicioCategorias::crear(
         &mut repo_categorias,
@@ -202,8 +206,14 @@ fn flujo_completo_end_to_end() {
     .unwrap();
 
     // Actualizaciones de moneda y cuenta
-    let eur_act =
-        ServicioMonedas::actualizar(&mut repo_monedas, &repo_cuentas, &eur.codigo, 4).unwrap();
+    let eur_act = ServicioMonedas::actualizar(
+        &mut repo_monedas,
+        &repo_cuentas,
+        &repo_presupuestos,
+        &eur.codigo,
+        4,
+    )
+    .unwrap();
     assert_eq!(eur_act.decimales, 4);
 
     let banco_act = ServicioCuentas::actualizar(
@@ -260,7 +270,13 @@ fn flujo_completo_end_to_end() {
     );
 
     // Moneda en uso no permite cambiar decimales ni eliminarse
-    let err_decimales = ServicioMonedas::actualizar(&mut repo_monedas, &repo_cuentas, "USD", 0);
+    let err_decimales = ServicioMonedas::actualizar(
+        &mut repo_monedas,
+        &repo_cuentas,
+        &repo_presupuestos,
+        "USD",
+        0,
+    );
     assert_eq!(
         err_decimales,
         Err(ErrorFinanzas::DecimalesMonedaEnUso("USD".to_string()))
@@ -273,20 +289,35 @@ fn flujo_completo_end_to_end() {
         2
     );
 
-    let err_en_uso = ServicioMonedas::eliminar(&mut repo_monedas, &repo_cuentas, "USD");
+    let err_en_uso = ServicioMonedas::eliminar(
+        &mut repo_monedas,
+        &repo_cuentas,
+        &repo_presupuestos,
+        "USD",
+    );
     assert_eq!(
         err_en_uso,
         Err(ErrorFinanzas::MonedaEnUso("USD".to_string()))
     );
 
-    let err_cat_en_uso =
-        ServicioCategorias::eliminar(&mut repo_categorias, &repo_movimientos, cat_salario.id);
+    let err_cat_en_uso = ServicioCategorias::eliminar(
+        &mut repo_categorias,
+        &repo_movimientos,
+        &repo_presupuestos,
+        cat_salario.id,
+    );
     assert_eq!(
         err_cat_en_uso,
         Err(ErrorFinanzas::CategoriaEnUso(cat_salario.id))
     );
 
-    let ars_eliminada = ServicioMonedas::eliminar(&mut repo_monedas, &repo_cuentas, "ARS").unwrap();
+    let ars_eliminada = ServicioMonedas::eliminar(
+        &mut repo_monedas,
+        &repo_cuentas,
+        &repo_presupuestos,
+        "ARS",
+    )
+    .unwrap();
     assert_eq!(ars_eliminada.codigo, "ARS");
     assert_eq!(ServicioMonedas::listar(&repo_monedas).unwrap().len(), 2);
 }
@@ -922,4 +953,263 @@ fn eliminar_movimiento_de_transferencia_en_sqlite_elimina_par_y_hace_rollback_si
             .saldo,
         5_000
     );
+}
+
+#[test]
+fn presupuestos_persistencia_copia_resumen_e_integridad_en_sqlite() {
+    let archivo = NamedTempFile::new().expect("No se pudo crear archivo temporal");
+    let ruta = archivo.path().to_path_buf();
+
+    let nov = PeriodoMensual::nuevo(2026, 11).unwrap();
+    let dic = PeriodoMensual::nuevo(2026, 12).unwrap();
+
+    let (cat_salario_id, cat_comida_id, cat_ocio_id);
+
+    // Sesión 1: crear monedas, categorías, cuentas, presupuestos de noviembre y movimientos de diciembre
+    {
+        let db = BaseDatosSqlite::abrir(&ruta).unwrap();
+        let mut repo_mon = db.monedas();
+        let mut repo_cat = db.categorias();
+        let mut repo_cta = db.cuentas();
+        let mut repo_mov = db.movimientos();
+        let mut repo_pres = db.presupuestos();
+
+        let usd = ServicioMonedas::crear(
+            &mut repo_mon,
+            Moneda {
+                codigo: "USD".into(),
+                decimales: 2,
+            },
+        )
+        .unwrap();
+        ServicioMonedas::crear(
+            &mut repo_mon,
+            Moneda {
+                codigo: "EUR".into(),
+                decimales: 2,
+            },
+        )
+        .unwrap();
+
+        let salario = ServicioCategorias::crear(
+            &mut repo_cat,
+            NuevaCategoria {
+                nombre: "Salario".into(),
+                tipo: DireccionFlujo::Entrada,
+            },
+        )
+        .unwrap();
+        let comida = ServicioCategorias::crear(
+            &mut repo_cat,
+            NuevaCategoria {
+                nombre: "Alimentación".into(),
+                tipo: DireccionFlujo::Salida,
+            },
+        )
+        .unwrap();
+        let ocio = ServicioCategorias::crear(
+            &mut repo_cat,
+            NuevaCategoria {
+                nombre: "Ocio".into(),
+                tipo: DireccionFlujo::Salida,
+            },
+        )
+        .unwrap();
+
+        cat_salario_id = salario.id;
+        cat_comida_id = comida.id;
+        cat_ocio_id = ocio.id;
+
+        let banco = ServicioCuentas::crear(
+            &mut repo_cta,
+            &repo_mon,
+            NuevaCuenta {
+                nombre: "Banco".into(),
+                tipo: TipoCuenta::Banco,
+                moneda: usd.clone(),
+                saldo: 100_000,
+            },
+        )
+        .unwrap();
+
+        // Presupuesto noviembre (USD) + uno en EUR sin cuentas (para probar protección de moneda)
+        ServicioPresupuestos::definir(
+            &repo_cat,
+            &repo_mon,
+            &mut repo_pres,
+            SolicitudPresupuesto {
+                periodo: nov,
+                categoria_id: salario.id,
+                codigo_moneda: "USD".into(),
+                monto: 300_000,
+            },
+        )
+        .unwrap();
+        ServicioPresupuestos::definir(
+            &repo_cat,
+            &repo_mon,
+            &mut repo_pres,
+            SolicitudPresupuesto {
+                periodo: nov,
+                categoria_id: comida.id,
+                codigo_moneda: "USD".into(),
+                monto: 50_000,
+            },
+        )
+        .unwrap();
+        ServicioPresupuestos::definir(
+            &repo_cat,
+            &repo_mon,
+            &mut repo_pres,
+            SolicitudPresupuesto {
+                periodo: nov,
+                categoria_id: ocio.id,
+                codigo_moneda: "EUR".into(),
+                monto: 15_000,
+            },
+        )
+        .unwrap();
+
+        // Ajuste manual previo en diciembre para Alimentación
+        ServicioPresupuestos::definir(
+            &repo_cat,
+            &repo_mon,
+            &mut repo_pres,
+            SolicitudPresupuesto {
+                periodo: dic,
+                categoria_id: comida.id,
+                codigo_moneda: "USD".into(),
+                monto: 60_000,
+            },
+        )
+        .unwrap();
+
+        // Copiar noviembre -> diciembre en transacción
+        let copia = db
+            .ejecutar_en_transaccion(|| {
+                ServicioPresupuestos::copiar_mes(&mut repo_pres, &repo_mon, nov, dic, "USD")
+            })
+            .unwrap();
+        assert_eq!(
+            copia,
+            ResultadoCopiaPresupuesto {
+                copiados: 1,
+                omitidos: 1,
+            }
+        );
+
+        // Movimientos en diciembre: 1 ingreso completado, 1 gasto completado y 1 gasto pendiente
+        ServicioMovimientos::registrar(
+            &mut repo_cta,
+            &repo_cat,
+            &mut repo_mov,
+            SolicitudMovimiento {
+                cuenta_id: banco.id,
+                categoria_id: Some(salario.id),
+                fecha: fecha(2026, 12, 1),
+                monto: Dinero {
+                    monto: 310_000,
+                    moneda: usd.clone(),
+                },
+                transaccion: ClasificacionTransaccion::Ingreso,
+                tipo: DireccionFlujo::Entrada,
+                descripcion: "Nómina".into(),
+                estado: EstadoTransaccion::Completado,
+            },
+        )
+        .unwrap();
+        ServicioMovimientos::registrar(
+            &mut repo_cta,
+            &repo_cat,
+            &mut repo_mov,
+            SolicitudMovimiento {
+                cuenta_id: banco.id,
+                categoria_id: Some(comida.id),
+                fecha: fecha(2026, 12, 5),
+                monto: Dinero {
+                    monto: 65_000,
+                    moneda: usd.clone(),
+                },
+                transaccion: ClasificacionTransaccion::Gasto,
+                tipo: DireccionFlujo::Salida,
+                descripcion: "Mercado".into(),
+                estado: EstadoTransaccion::Completado,
+            },
+        )
+        .unwrap();
+        ServicioMovimientos::registrar(
+            &mut repo_cta,
+            &repo_cat,
+            &mut repo_mov,
+            SolicitudMovimiento {
+                cuenta_id: banco.id,
+                categoria_id: Some(comida.id),
+                fecha: fecha(2026, 12, 10),
+                monto: Dinero {
+                    monto: 20_000,
+                    moneda: usd,
+                },
+                transaccion: ClasificacionTransaccion::Gasto,
+                tipo: DireccionFlujo::Salida,
+                descripcion: "Pendiente".into(),
+                estado: EstadoTransaccion::Pendiente,
+            },
+        )
+        .unwrap();
+    }
+
+    // Sesión 2: reabrir como base existente, verificar esquema, integridad y resumen mensual
+    {
+        let db = BaseDatosSqlite::abrir_existente(&ruta).unwrap();
+        let mut repo_mon = db.monedas();
+        let mut repo_cat = db.categorias();
+        let repo_cta = db.cuentas();
+        let repo_mov = db.movimientos();
+        let repo_pres = db.presupuestos();
+
+        // Protección de categoría y moneda usadas solo en presupuestos (ocio + EUR)
+        assert_eq!(
+            ServicioCategorias::eliminar(&mut repo_cat, &repo_mov, &repo_pres, cat_ocio_id),
+            Err(ErrorFinanzas::CategoriaEnUso(cat_ocio_id))
+        );
+        assert_eq!(
+            ServicioMonedas::eliminar(&mut repo_mon, &repo_cta, &repo_pres, "EUR"),
+            Err(ErrorFinanzas::MonedaEnUso("EUR".into()))
+        );
+        assert_eq!(
+            ServicioMonedas::actualizar(&mut repo_mon, &repo_cta, &repo_pres, "EUR", 0),
+            Err(ErrorFinanzas::DecimalesMonedaEnUso("EUR".into()))
+        );
+
+        let usd = ServicioMonedas::obtener(&repo_mon, "USD").unwrap().unwrap();
+        let resumen = ServicioPresupuestos::calcular_resumen_mensual(
+            dic,
+            usd,
+            &ServicioCategorias::listar(&repo_cat).unwrap(),
+            &ServicioPresupuestos::listar(&repo_pres).unwrap(),
+            &ServicioMovimientos::listar(&repo_mov).unwrap(),
+        );
+
+        assert_eq!(resumen.ingresos.presupuestado, 300_000);
+        assert_eq!(resumen.ingresos.real, 310_000);
+        assert_eq!(resumen.gastos.presupuestado, 60_000);
+        assert_eq!(resumen.gastos.real, 65_000);
+        assert_eq!(resumen.movimientos_pendientes_excluidos, 1);
+        assert_eq!(resumen.balance_presupuestado(), 240_000);
+        assert_eq!(resumen.balance_real(), 245_000);
+
+        let p_comida = resumen
+            .partidas
+            .iter()
+            .find(|p| p.categoria.id == cat_comida_id)
+            .unwrap();
+        assert_eq!(p_comida.estado(), EstadoEjecucionPresupuesto::Excedido);
+
+        let p_salario = resumen
+            .partidas
+            .iter()
+            .find(|p| p.categoria.id == cat_salario_id)
+            .unwrap();
+        assert_eq!(p_salario.estado(), EstadoEjecucionPresupuesto::EnRango);
+    }
 }
