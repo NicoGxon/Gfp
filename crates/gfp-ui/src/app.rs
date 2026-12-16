@@ -15,6 +15,9 @@ use crate::views::{
     abrir_dialog_configuracion,
 };
 
+#[cfg(all(test, debug_assertions))]
+mod tests;
+
 fn icono_seccion(seccion: Seccion) -> IconName {
     match seccion {
         Seccion::Resumen => IconName::LayoutDashboard,
@@ -48,11 +51,22 @@ impl GfpApp {
         let sub_store = cx.subscribe(&store, |_this, _store, _event: &AppStoreEvent, cx| {
             cx.notify();
         });
-        let sub_resumen = cx.subscribe(&resumen, |this, _resumen, event: &ResumenEvent, cx| {
-            match event {
-                ResumenEvent::IrAPresupuesto => this.seleccionar(Seccion::Presupuesto, cx),
-            }
-        });
+        let sub_resumen =
+            cx.subscribe(
+                &resumen,
+                |this, _resumen, event: &ResumenEvent, cx| match event {
+                    ResumenEvent::IrAPresupuesto(filtro) => {
+                        this.presupuesto
+                            .update(cx, |vista, cx| vista.abrir_mes(filtro, cx));
+                        this.seleccionar(Seccion::Presupuesto, cx);
+                    }
+                    ResumenEvent::IrAPendientes(filtro) => {
+                        this.movimientos
+                            .update(cx, |vista, cx| vista.abrir_pendientes(filtro, cx));
+                        this.seleccionar(Seccion::Movimientos, cx);
+                    }
+                },
+            );
 
         let seccion_activa = store.read(cx).configuracion().formato.vista_inicial;
         let sidebar_collapsed = store

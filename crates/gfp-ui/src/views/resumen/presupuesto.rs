@@ -1,385 +1,218 @@
 use gfp_config::FormatoNumero;
 use gfp_dominio::entidades::{
-    DireccionFlujo, EstadoEjecucionPresupuesto, EstadoPartidaPresupuesto, Moneda, PeriodoMensual,
-    ResumenPresupuestoMensual, TotalesFlujoPresupuesto,
+    DireccionFlujo, EstadoPartidaPresupuesto, ResumenFinanciero, ResumenPresupuestoMensual,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::Button;
-use gpui_kit::component::{ActiveTheme, Sizable, StyledExt, h_flex, v_flex};
+use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::component::{ActiveTheme, Disableable, Sizable, StyledExt, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
-use crate::components::EmptyState;
-use crate::components::badges::{
-    barra_progreso_presupuesto, color_diferencia_presupuesto, tag_estado_presupuesto,
-};
-use crate::format::{
-    formatear_diferencia_con_signo, formatear_dinero, formatear_periodo, formatear_porcentaje,
-    mensaje_pendientes_excluidos, resumen_meta_flujo,
-};
+use super::{FiltroMensual, ResumenEvent, ResumenView, panel};
+use crate::components::badges::{barra_progreso_presupuesto, color_diferencia_presupuesto};
+use crate::format::{formatear_diferencia_con_signo, formatear_dinero, formatear_periodo};
 use crate::store::AppStore;
 
-use super::{ResumenEvent, ResumenView};
-
-const MAX_CATEGORIAS_DESTACADAS: usize = 4;
-
-pub(super) fn render_seccion_presupuesto(
+pub(super) fn render(
     store: &AppStore,
-    periodo: PeriodoMensual,
-    moneda: &Moneda,
+    resumen: &ResumenFinanciero,
     cx: &Context<ResumenView>,
-) -> impl IntoElement {
-    let periodo_txt = formatear_periodo(periodo);
+) -> Div {
+    let periodo = resumen.actividad().periodo;
+    let moneda = &resumen.moneda;
+    let presupuesto = store.resumen_presupuesto_mensual(periodo, moneda);
+    let filtro = FiltroMensual {
+        periodo,
+        codigo_moneda: moneda.codigo.clone(),
+    };
+    let mes = format!("{} · {}", formatear_periodo(periodo), moneda.codigo);
     let formato = store.formato_numero();
-    let hay_presupuesto = store.tiene_presupuestos_en_periodo(periodo, &moneda.codigo);
-
-    let accion_ir = Button::new("resumen-ir-presupuesto")
+    let cantidad = presupuesto.movimientos_pendientes_excluidos;
+    let subtitulo = match cantidad {
+        0 => format!("{mes} · Sin pendientes"),
+        1 => format!("{mes} · 1 movimiento"),
+        n => format!("{mes} · {n} movimientos"),
+    };
+    let ir_presupuesto = ResumenEvent::IrAPresupuesto(filtro.clone());
+    let ir_pendientes = ResumenEvent::IrAPendientes(filtro);
+    let boton_presupuesto = Button::new("resumen-ir-presupuesto")
+        .debug_selector(|| "resumen-ir-presupuesto".into())
         .outline()
         .small()
         .icon(IconName::ChartPie)
-        .label(if !hay_presupuesto {
-            "Configurar presupuesto"
-        } else {
+        .label(if presupuesto.gastos.presupuestado > 0 {
             "Ver presupuesto"
+        } else {
+            "Configurar presupuesto"
         })
-        .on_click(cx.listener(|_, _, _, cx| {
-            cx.emit(ResumenEvent::IrAPresupuesto);
-        }));
+        .on_click(cx.listener(move |_, _, _, cx| cx.emit(ir_presupuesto.clone())));
+    let boton_pendientes = Button::new("resumen-ir-pendientes")
+        .debug_selector(|| "resumen-ir-pendientes".into())
+        .outline()
+        .small()
+        .icon(IconName::ArrowLeftRight)
+        .label("Ver pendientes")
+        .disabled(cantidad == 0)
+        .on_click(cx.listener(move |_, _, _, cx| cx.emit(ir_pendientes.clone())));
 
-    v_flex()
-        .gap_3()
+    h_flex()
+        .w_full()
+        .flex_wrap()
+        .items_stretch()
+        .gap_4()
+        .child(
+            panel("Presupuesto de gastos", mes, rems(20.), cx)
+                .child(ejecucion(&presupuesto, formato, cx))
+                .child(h_flex().justify_end().child(boton_presupuesto)),
+        )
+        .child(
+            panel("Pendientes del mes", subtitulo, rems(26.), cx)
+                .child(pendientes(resumen, formato, cx))
+                .child(h_flex().justify_end().child(boton_pendientes)),
+        )
+}
+
+fn fila(etiqueta: &'static str, importe: String, color: Hsla, cx: &App) -> Div {
+    let tema = cx.theme();
+    h_flex()
+        .w_full()
+        .flex_wrap()
+        .justify_between()
+        .gap_2()
+        .text_sm()
+        .child(div().text_color(tema.muted_foreground).child(etiqueta))
+        .child(
+            div()
+                .font_medium()
+                .font_family(tema.mono_font_family.clone())
+                .text_color(color)
+                .child(importe),
+        )
+}
+
+fn excedidas(partidas: &[EstadoPartidaPresupuesto]) -> Option<String> {
+    let nombres: Vec<_> = partidas
+        .iter()
+        .filter(|p| p.excedido())
+        .map(|p| p.categoria.nombre.as_str())
+        .collect();
+    match nombres.len() {
+        0 => None,
+        1 => Some(format!("1 categoría excedida: {}", nombres[0])),
+        n => Some(format!("{n} categorías excedidas: {}", nombres.join(", "))),
+    }
+}
+
+fn ejecucion(presupuesto: &ResumenPresupuestoMensual, formato: FormatoNumero, cx: &App) -> Div {
+    let tema = cx.theme();
+    let gastos = &presupuesto.gastos;
+    let dinero = |monto| formatear_dinero(monto, &presupuesto.moneda, formato);
+    let cuerpo = v_flex().flex_grow(1.).gap_2().child(fila(
+        "Gastado",
+        dinero(gastos.real),
+        tema.foreground,
+        cx,
+    ));
+    let Some(pct) = gastos.porcentaje_ejecucion() else {
+        return cuerpo.child(
+            div()
+                .text_sm()
+                .text_color(tema.muted_foreground)
+                .child("No hay un presupuesto de gastos para este mes y moneda."),
+        );
+    };
+    let flujo = DireccionFlujo::Salida;
+    let diferencia = gastos.diferencia(&flujo);
+    let etiqueta = if diferencia < 0 { "Exceso" } else { "Restante" };
+    let color = color_diferencia_presupuesto(diferencia, tema.foreground, cx);
+    cuerpo
+        .child(fila(
+            "Presupuestado",
+            dinero(gastos.presupuestado),
+            tema.foreground,
+            cx,
+        ))
         .child(
             h_flex()
                 .w_full()
-                .items_center()
-                .justify_between()
-                .flex_wrap()
                 .gap_3()
-                .child(
-                    div()
-                        .text_base()
-                        .font_semibold()
-                        .child(format!("Presupuesto de {}", periodo_txt)),
-                )
-                .child(accion_ir),
-        )
-        .child(if hay_presupuesto {
-            let resumen = store.resumen_presupuesto_mensual(periodo, moneda);
-            render_tarjeta_presupuesto(&resumen, formato, cx)
-        } else {
-            EmptyState::new(format!(
-                "No hay un presupuesto en {} para {}. Usa «Configurar presupuesto» para comparar tus finanzas reales del mes.",
-                moneda.codigo, periodo_txt
-            ))
-            .into_any_element()
-        })
-}
-
-fn prioridad_partida(partida: &EstadoPartidaPresupuesto) -> (u8, i64, String) {
-    let nivel = match (partida.estado(), &partida.categoria.tipo) {
-        (EstadoEjecucionPresupuesto::Excedido, _) => 0,
-        (EstadoEjecucionPresupuesto::Atencion, DireccionFlujo::Salida) => 1,
-        (EstadoEjecucionPresupuesto::SinPresupuesto, DireccionFlujo::Salida) => 2,
-        (EstadoEjecucionPresupuesto::Atencion, DireccionFlujo::Entrada) => 3,
-        (EstadoEjecucionPresupuesto::EnRango, _) => 4,
-        (EstadoEjecucionPresupuesto::SinPresupuesto, DireccionFlujo::Entrada) => 5,
-    };
-    let peso_pct = partida
-        .porcentaje_ejecucion()
-        .map(|p| -((p * 100.0) as i64))
-        .unwrap_or(-partida.real);
-    (nivel, peso_pct, partida.categoria.nombre.to_lowercase())
-}
-
-fn seleccionar_categorias_destacadas(
-    partidas: &[EstadoPartidaPresupuesto],
-    limite: usize,
-) -> Vec<&EstadoPartidaPresupuesto> {
-    let mut ordenadas: Vec<&EstadoPartidaPresupuesto> = partidas.iter().collect();
-    ordenadas.sort_by_key(|p| prioridad_partida(p));
-    ordenadas.truncate(limite);
-    ordenadas
-}
-
-fn render_bloque_flujo(
-    titulo: &'static str,
-    flujo: DireccionFlujo,
-    totales: &TotalesFlujoPresupuesto,
-    resumen: &ResumenPresupuestoMensual,
-    formato: FormatoNumero,
-    cx: &App,
-) -> AnyElement {
-    let theme = cx.theme();
-    let moneda = &resumen.moneda;
-    let porcentaje = totales.porcentaje_ejecucion();
-    let estado = totales.estado(&flujo);
-    let subtitulo = resumen_meta_flujo(totales, &flujo, moneda, formato, false);
-
-    v_flex()
-        .flex_1()
-        .min_w(rems(13.5))
-        .gap_2()
-        .child(
-            h_flex()
-                .items_center()
-                .justify_between()
-                .gap_2()
+                .child(div().flex_1().min_w_0().child(barra_progreso_presupuesto(
+                    Some(pct),
+                    gastos.estado(&flujo),
+                    cx,
+                )))
                 .child(
                     div()
                         .text_xs()
                         .font_semibold()
-                        .text_color(theme.muted_foreground)
-                        .child(titulo),
-                )
-                .when_some(porcentaje, |row, pct| {
-                    row.child(
-                        div()
-                            .text_xs()
-                            .font_family(theme.mono_font_family.clone())
-                            .text_color(theme.muted_foreground)
-                            .child(formatear_porcentaje(pct)),
-                    )
-                }),
-        )
-        .child(
-            div()
-                .text_base()
-                .font_semibold()
-                .font_family(theme.mono_font_family.clone())
-                .text_color(theme.foreground)
-                .child(formatear_dinero(totales.real, moneda, formato)),
-        )
-        .when(totales.presupuestado > 0, |col| {
-            col.child(barra_progreso_presupuesto(porcentaje, estado, cx))
-        })
-        .child(
-            div()
-                .text_xs()
-                .text_color(theme.muted_foreground)
-                .child(subtitulo),
-        )
-        .into_any_element()
-}
-
-fn render_tarjeta_presupuesto(
-    resumen: &ResumenPresupuestoMensual,
-    formato: FormatoNumero,
-    cx: &App,
-) -> AnyElement {
-    let theme = cx.theme();
-    let moneda = &resumen.moneda;
-    let destacadas =
-        seleccionar_categorias_destacadas(&resumen.partidas, MAX_CATEGORIAS_DESTACADAS);
-
-    let balance_real = resumen.balance_real();
-    let balance_pres = resumen.balance_presupuestado();
-    let dif_balance = resumen.diferencia_balance();
-    let color_dif_balance = color_diferencia_presupuesto(dif_balance, theme.muted_foreground, cx);
-    let aviso_pendientes =
-        mensaje_pendientes_excluidos(resumen.movimientos_pendientes_excluidos, true);
-
-    let bloque_balance = v_flex()
-        .flex_1()
-        .min_w(rems(13.5))
-        .gap_2()
-        .child(
-            div()
-                .text_xs()
-                .font_semibold()
-                .text_color(theme.muted_foreground)
-                .child("Balance neto real"),
-        )
-        .child(
-            div()
-                .text_base()
-                .font_semibold()
-                .font_family(theme.mono_font_family.clone())
-                .text_color(theme.foreground)
-                .child(formatear_dinero(balance_real, moneda, formato)),
-        )
-        .child(
-            h_flex()
-                .flex_wrap()
-                .items_center()
-                .gap_2()
-                .text_xs()
-                .child(div().text_color(theme.muted_foreground).child(format!(
-                    "Proyectado: {}",
-                    formatear_dinero(balance_pres, moneda, formato)
-                )))
-                .child(
-                    div()
-                        .font_family(theme.mono_font_family.clone())
-                        .font_medium()
-                        .text_color(color_dif_balance)
-                        .child(format!(
-                            "({})",
-                            formatear_diferencia_con_signo(dif_balance, moneda, formato)
-                        )),
+                        .child(super::indicadores::porcentaje(pct, formato, false)),
                 ),
-        );
-
-    v_flex()
-        .rounded(theme.radius_lg)
-        .border_1()
-        .border_color(theme.border)
-        .bg(theme.background)
-        .p_4()
-        .gap_4()
-        .child(
-            h_flex()
-                .w_full()
-                .items_center()
-                .justify_between()
-                .gap_3()
-                .child(
-                    h_flex()
-                        .items_center()
-                        .gap_2()
-                        .child(
-                            div()
-                                .text_sm()
-                                .font_semibold()
-                                .text_color(theme.foreground)
-                                .child(format!("Real vs Presupuesto ({})", moneda.codigo)),
-                        )
-                        .when(resumen.gastos.presupuestado > 0, |row| {
-                            row.child(tag_estado_presupuesto(
-                                resumen.gastos.estado(&DireccionFlujo::Salida),
-                                &DireccionFlujo::Salida,
-                            ))
-                        }),
-                )
-                .when_some(aviso_pendientes, |row, aviso| {
-                    row.child(
-                        div()
-                            .text_xs()
-                            .text_color(theme.muted_foreground)
-                            .child(aviso),
-                    )
-                }),
         )
-        .child(
-            h_flex()
-                .w_full()
-                .flex_wrap()
-                .items_start()
-                .gap_6()
-                .child(render_bloque_flujo(
-                    "Gastos",
-                    DireccionFlujo::Salida,
-                    &resumen.gastos,
-                    resumen,
-                    formato,
-                    cx,
-                ))
-                .child(render_bloque_flujo(
-                    "Ingresos",
-                    DireccionFlujo::Entrada,
-                    &resumen.ingresos,
-                    resumen,
-                    formato,
-                    cx,
-                ))
-                .child(bloque_balance),
-        )
-        .when(!destacadas.is_empty(), |card| {
-            card.child(
-                v_flex()
-                    .pt_2()
-                    .border_t_1()
-                    .border_color(theme.border)
-                    .gap_2()
-                    .child(
-                        div()
-                            .text_xs()
-                            .font_semibold()
-                            .text_color(theme.muted_foreground)
-                            .child("Seguimiento por categoría"),
-                    )
-                    .children(destacadas.into_iter().map(|partida| {
-                        let estado = partida.estado();
-                        let pct = partida.porcentaje_ejecucion();
-                        let comparativa = if partida.tiene_presupuesto() {
-                            format!(
-                                "{} / {}",
-                                formatear_dinero(partida.real, moneda, formato),
-                                formatear_dinero(partida.presupuestado, moneda, formato)
-                            )
-                        } else {
-                            formatear_dinero(partida.real, moneda, formato)
-                        };
-
-                        h_flex()
-                            .w_full()
-                            .items_center()
-                            .justify_between()
-                            .gap_3()
-                            .py_1()
-                            .child(
-                                h_flex()
-                                    .min_w_0()
-                                    .flex_1()
-                                    .items_center()
-                                    .gap_2()
-                                    .child(
-                                        div()
-                                            .min_w_0()
-                                            .text_sm()
-                                            .text_color(theme.foreground)
-                                            .overflow_hidden()
-                                            .whitespace_nowrap()
-                                            .text_ellipsis()
-                                            .child(partida.categoria.nombre.clone()),
-                                    )
-                                    .child(tag_estado_presupuesto(estado, &partida.categoria.tipo)),
-                            )
-                            .child(
-                                h_flex()
-                                    .flex_shrink_0()
-                                    .items_center()
-                                    .gap_3()
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .font_family(theme.mono_font_family.clone())
-                                            .text_color(theme.foreground)
-                                            .child(comparativa),
-                                    )
-                                    .when_some(pct, |row, p| {
-                                        row.child(
-                                            div()
-                                                .min_w(rems(3.5))
-                                                .text_right()
-                                                .text_xs()
-                                                .font_family(theme.mono_font_family.clone())
-                                                .text_color(theme.muted_foreground)
-                                                .child(formatear_porcentaje(p)),
-                                        )
-                                    }),
-                            )
-                    })),
+        .child(fila(etiqueta, dinero(diferencia.abs()), color, cx))
+        .when_some(excedidas(&presupuesto.partidas), |el, aviso| {
+            el.child(
+                div()
+                    .id("resumen-excedidas")
+                    .debug_selector(|| "resumen-excedidas".into())
+                    .text_xs()
+                    .text_color(tema.danger)
+                    .truncate()
+                    .child(aviso.clone())
+                    .tooltip(move |window, cx| Tooltip::new(aviso.clone()).build(window, cx)),
             )
         })
-        .into_any_element()
+}
+
+fn pendientes(resumen: &ResumenFinanciero, formato: FormatoNumero, cx: &App) -> Div {
+    let tema = cx.theme();
+    let importe = |monto| formatear_diferencia_con_signo(monto, &resumen.moneda, formato);
+    let color = |monto| color_diferencia_presupuesto(monto, tema.foreground, cx);
+    let proyectado = resumen.balance_proyectado;
+    v_flex()
+        .flex_grow(1.)
+        .gap_2()
+        .child(fila(
+            "Balance real",
+            importe(resumen.actividad().balance()),
+            tema.foreground,
+            cx,
+        ))
+        .child(fila(
+            "Por cobrar",
+            importe(resumen.por_cobrar),
+            color(resumen.por_cobrar),
+            cx,
+        ))
+        .child(fila(
+            "Por pagar",
+            importe(-resumen.por_pagar),
+            color(-resumen.por_pagar),
+            cx,
+        ))
+        .child(
+            fila(
+                "Balance proyectado",
+                importe(proyectado),
+                color(proyectado),
+                cx,
+            )
+            .border_t_1()
+            .border_color(tema.border)
+            .pt_2(),
+        )
 }
 
 #[cfg(test)]
 mod tests {
+    use super::excedidas;
     use gfp_dominio::entidades::{
         Categoria, CategoriaId, DireccionFlujo, EstadoPartidaPresupuesto, PresupuestoId,
     };
 
-    use super::seleccionar_categorias_destacadas;
-
-    fn partida(
-        id: i64,
-        nombre: &str,
-        tipo: DireccionFlujo,
-        presupuestado: i64,
-        real: i64,
-    ) -> EstadoPartidaPresupuesto {
-        EstadoPartidaPresupuesto {
+    #[test]
+    fn alerta_identifica_solo_los_gastos_que_superan_un_limite_asignado() {
+        let partida = |id, nombre: &str, tipo, presupuestado, real| EstadoPartidaPresupuesto {
             presupuesto_id: (presupuestado > 0).then_some(PresupuestoId(id)),
             categoria: Categoria {
                 id: CategoriaId(id),
@@ -388,24 +221,22 @@ mod tests {
             },
             presupuestado,
             real,
-        }
-    }
-
-    #[test]
-    fn destacadas_priorizan_excedidas_y_cercanas_al_limite() {
-        let partidas = vec![
-            partida(1, "Salario", DireccionFlujo::Entrada, 300_000, 300_000),
-            partida(2, "Transporte", DireccionFlujo::Salida, 20_000, 10_000),
-            partida(3, "Servicios", DireccionFlujo::Salida, 30_000, 27_000),
-            partida(4, "Alimentación", DireccionFlujo::Salida, 50_000, 62_000),
-            partida(5, "Ocio", DireccionFlujo::Salida, 0, 8_000),
+        };
+        let partidas = [
+            partida(1, "Salario", DireccionFlujo::Entrada, 100, 150),
+            partida(2, "Ocio", DireccionFlujo::Salida, 0, 10),
+            partida(3, "Transporte", DireccionFlujo::Salida, 20, 20),
+            partida(4, "Servicios", DireccionFlujo::Salida, 30, 31),
+            partida(5, "Alimentación", DireccionFlujo::Salida, 50, 62),
         ];
-
-        let top = seleccionar_categorias_destacadas(&partidas, 4);
-        let nombres: Vec<&str> = top.iter().map(|p| p.categoria.nombre.as_str()).collect();
+        assert_eq!(excedidas(&partidas[..3]), None);
         assert_eq!(
-            nombres,
-            vec!["Alimentación", "Servicios", "Ocio", "Salario"]
+            excedidas(&partidas[..4]).as_deref(),
+            Some("1 categoría excedida: Servicios")
+        );
+        assert_eq!(
+            excedidas(&partidas).as_deref(),
+            Some("2 categorías excedidas: Servicios, Alimentación")
         );
     }
 }

@@ -18,9 +18,12 @@ use crate::components::{EmptyState, PageHeader};
 use crate::format::{formatear_dinero, periodo_actual};
 use crate::store::{AppStore, AppStoreEvent};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+use super::FiltroMensual;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ResumenEvent {
-    IrAPresupuesto,
+    IrAPresupuesto(FiltroMensual),
+    IrAPendientes(FiltroMensual),
 }
 
 pub struct ResumenView {
@@ -139,14 +142,35 @@ impl Render for ResumenView {
             )
             .child(actividad.child(indicadores::actividad(&resumen, formato, cx)))
             .child(graficos::render(&resumen, formato, cx))
-            .child(presupuesto::render_seccion_presupuesto(
-                store,
-                self.periodo,
-                moneda,
-                cx,
-            ))
+            .child(presupuesto::render(store, &resumen, cx))
             .child(recientes(store, cx))
     }
+}
+
+fn panel(titulo: &'static str, subtitulo: String, base: Rems, cx: &App) -> Div {
+    let theme = cx.theme();
+    v_flex()
+        .debug_selector(move || titulo.into())
+        .min_w_0()
+        .flex_basis(base)
+        .flex_grow(1.)
+        .gap_3()
+        .p_4()
+        .rounded(theme.radius_lg)
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.background)
+        .child(
+            v_flex()
+                .gap_1()
+                .child(div().font_semibold().child(titulo))
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(theme.muted_foreground)
+                        .child(subtitulo),
+                ),
+        )
 }
 
 fn encabezado(titulo: &'static str) -> Div {

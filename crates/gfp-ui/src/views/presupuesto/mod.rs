@@ -21,6 +21,7 @@ use crate::store::{AppStore, AppStoreEvent};
 
 use self::formulario::{abrir_dialog_copiar_mes, abrir_dialog_presupuesto};
 use self::tabla::{ColumnasPresupuesto, ContextoTablaPresupuesto, render_seccion_flujo};
+use super::FiltroMensual;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum FiltroFlujo {
@@ -59,6 +60,13 @@ impl PresupuestoView {
             columnas: ColumnasPresupuesto::default(),
             _subscription: subscription,
         }
+    }
+
+    pub fn abrir_mes(&mut self, filtro: &FiltroMensual, cx: &mut Context<Self>) {
+        self.periodo = filtro.periodo;
+        self.moneda_codigo = Some(filtro.codigo_moneda.clone());
+        self.filtro_flujo = FiltroFlujo::Todos;
+        cx.notify();
     }
 
     fn render_barra_contexto(

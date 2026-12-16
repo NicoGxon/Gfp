@@ -50,10 +50,7 @@ pub fn tag_estado(estado: &EstadoTransaccion) -> Tag {
     tag.child(etiqueta_estado(estado))
 }
 
-pub fn tag_estado_presupuesto(
-    estado: EstadoEjecucionPresupuesto,
-    flujo: &DireccionFlujo,
-) -> Tag {
+pub fn tag_estado_presupuesto(estado: EstadoEjecucionPresupuesto, flujo: &DireccionFlujo) -> Tag {
     let tag = match estado {
         EstadoEjecucionPresupuesto::EnRango => Tag::success().outline(),
         EstadoEjecucionPresupuesto::Atencion => Tag::warning().outline(),
@@ -91,7 +88,7 @@ pub fn barra_progreso_presupuesto(
     };
 
     div()
-        .h(px(6.))
+        .h(rems(0.375))
         .w_full()
         .rounded(theme.radius)
         .bg(theme.secondary)

@@ -2,7 +2,7 @@ mod campos;
 pub(super) mod formulario;
 mod transferencia;
 
-use gfp_dominio::entidades::{CuentaId, Movimiento};
+use gfp_dominio::entidades::{ClasificacionTransaccion, CuentaId, EstadoTransaccion, Movimiento};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::scroll::ScrollableElement;
@@ -16,11 +16,12 @@ use crate::components::escala::{ancho_en_rems, rem_seguro};
 use crate::components::form::desplegable;
 use crate::components::list::radio_interior_tabla;
 use crate::components::{EmptyState, PageHeader, RowActions};
-use crate::format::{etiqueta_clasificacion, etiqueta_estado, formatear_dinero};
+use crate::format::{etiqueta_clasificacion, etiqueta_estado, formatear_dinero, formatear_periodo};
 use crate::store::{AppStore, AppStoreEvent};
 
 use self::formulario::{abrir_dialog_eliminar_movimiento, abrir_dialog_movimiento};
 use self::transferencia::abrir_dialog_transferencia;
+use super::FiltroMensual;
 
 #[derive(Clone)]
 struct FilaMovimiento {
@@ -61,6 +62,7 @@ impl ColumnasVisibles {
 pub struct MovimientosView {
     store: Entity<AppStore>,
     filtro_cuenta: Option<CuentaId>,
+    pendientes_de: Option<FiltroMensual>,
     _subscription: Subscription,
 }
 
@@ -68,9 +70,19 @@ impl MovimientosView {
     pub fn new(store: Entity<AppStore>, cx: &mut Context<Self>) -> Self {
         let subscription = cx.subscribe(&store, |this, store, event: &AppStoreEvent, cx| {
             if *event == AppStoreEvent::BaseDatosCambiada
-                || this
-                    .filtro_cuenta
-                    .is_some_and(|id| !store.read(cx).cuentas().iter().any(|c| c.id == id))
+                || this.pendientes_de.as_ref().is_some_and(|f| {
+                    !store
+                        .read(cx)
+                        .monedas()
+                        .iter()
+                        .any(|m| m.codigo == f.codigo_moneda)
+                })
+            {
+                this.pendientes_de = None;
+                this.filtro_cuenta = None;
+            } else if this
+                .filtro_cuenta
+                .is_some_and(|id| !store.read(cx).cuentas().iter().any(|c| c.id == id))
             {
                 this.filtro_cuenta = None;
             }
@@ -79,8 +91,24 @@ impl MovimientosView {
         Self {
             store,
             filtro_cuenta: None,
+            pendientes_de: None,
             _subscription: subscription,
         }
+    }
+
+    pub fn abrir_pendientes(&mut self, filtro: &FiltroMensual, cx: &mut Context<Self>) {
+        self.filtro_cuenta = None;
+        self.pendientes_de = Some(filtro.clone());
+        cx.notify();
+    }
+
+    fn coincide(&self, m: &Movimiento) -> bool {
+        self.filtro_cuenta.is_none_or(|id| m.cuenta_id == id)
+            && self.pendientes_de.as_ref().is_none_or(|filtro| {
+                filtro.contiene(m)
+                    && m.estado == EstadoTransaccion::Pendiente
+                    && m.transaccion != ClasificacionTransaccion::Transferencia
+            })
     }
 
     fn render_filtros(&self, cx: &Context<Self>) -> impl IntoElement {
@@ -90,16 +118,41 @@ impl MovimientosView {
                     .read(cx)
                     .cuentas()
                     .iter()
+                    .filter(|c| {
+                        self.pendientes_de
+                            .as_ref()
+                            .is_none_or(|f| c.moneda.codigo == f.codigo_moneda)
+                    })
                     .map(|c| (Some(c.id), format!("{} ({})", c.nombre, c.moneda.codigo))),
             )
             .collect();
-        div().w(rems(16.25)).max_w_full().child(desplegable(
+        let cuentas = div().w(rems(16.25)).max_w_full().child(desplegable(
             "filtro-cuenta",
             opciones,
             self.filtro_cuenta,
             |this, id| this.filtro_cuenta = id,
             cx,
-        ))
+        ));
+        h_flex().flex_wrap().gap_3().child(cuentas).when_some(
+            self.pendientes_de.as_ref(),
+            |el, filtro| {
+                el.child(div().text_sm().child(format!(
+                    "Pendientes · {} · {}",
+                    formatear_periodo(filtro.periodo),
+                    filtro.codigo_moneda
+                )))
+                .child(
+                    Button::new("mov-quitar-pendientes")
+                        .debug_selector(|| "mov-quitar-pendientes".into())
+                        .outline()
+                        .label("Quitar filtro")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.pendientes_de = None;
+                            cx.notify();
+                        })),
+                )
+            },
+        )
     }
 }
 
@@ -108,13 +161,12 @@ impl Render for MovimientosView {
         let columnas =
             ColumnasVisibles::desde_ancho(window.viewport_size().width, window.rem_size());
         let store = self.store.read(cx);
-        let filtro_cuenta = self.filtro_cuenta;
 
         let filas: Vec<FilaMovimiento> = store
             .movimientos()
             .iter()
             .rev()
-            .filter(|m| filtro_cuenta.is_none_or(|id| m.cuenta_id == id))
+            .filter(|m| self.coincide(m))
             .map(|m| FilaMovimiento {
                 movimiento: m.clone(),
                 fecha: m.fecha.format(store.formato_fecha().patron()).to_string(),
@@ -181,12 +233,12 @@ impl Render for MovimientosView {
                     ),
             )
             .child(self.render_filtros(cx))
-            .child(render_tabla_movimientos(
-                self.store.clone(),
-                filas,
-                columnas,
-                cx,
-            ))
+            .child(if filas.is_empty() && self.pendientes_de.is_some() {
+                EmptyState::new("No hay movimientos pendientes para esta selección.")
+                    .into_any_element()
+            } else {
+                render_tabla_movimientos(self.store.clone(), filas, columnas, cx)
+            })
     }
 }
 
@@ -275,6 +327,7 @@ fn render_fila_movimiento(
 
     h_flex()
         .id(("mov-row", mov_id.0 as usize))
+        .debug_selector(move || format!("mov-row-{mov_id}"))
         .w_full()
         .min_w_0()
         .items_center()
