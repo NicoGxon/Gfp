@@ -1,3 +1,4 @@
+mod graficos;
 mod indicadores;
 mod presupuesto;
 
@@ -137,6 +138,7 @@ impl Render for ResumenView {
                     .child(indicadores::situacion(&resumen, formato)),
             )
             .child(actividad.child(indicadores::actividad(&resumen, formato, cx)))
+            .child(graficos::render(&resumen, formato, cx))
             .child(presupuesto::render_seccion_presupuesto(
                 store,
                 self.periodo,

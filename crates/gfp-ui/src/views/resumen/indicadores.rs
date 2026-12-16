@@ -48,7 +48,7 @@ pub(super) fn situacion(resumen: &ResumenFinanciero, formato: FormatoNumero) -> 
 }
 
 /// A diferencia de la ejecución de un presupuesto, el ahorro y las variaciones admiten negativos.
-fn porcentaje(valor: f64, formato: FormatoNumero, con_signo: bool) -> String {
+pub(super) fn porcentaje(valor: f64, formato: FormatoNumero, con_signo: bool) -> String {
     let (_, decimal) = formato.separadores();
     let cifra = format!("{:.1}", valor.abs());
     let cifra = cifra.strip_suffix(".0").unwrap_or(&cifra);
