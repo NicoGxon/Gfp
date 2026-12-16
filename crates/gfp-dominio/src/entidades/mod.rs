@@ -3,6 +3,7 @@ mod cuenta;
 mod moneda;
 mod movimiento;
 mod presupuesto;
+mod resumen;
 
 pub use categoria::{Categoria, CategoriaId, NuevaCategoria};
 pub use chrono::NaiveDate;
@@ -14,4 +15,7 @@ pub use movimiento::{
 pub use presupuesto::{
     EstadoEjecucionPresupuesto, EstadoPartidaPresupuesto, NuevoPresupuesto, PeriodoMensual,
     Presupuesto, PresupuestoId, ResumenPresupuestoMensual, TotalesFlujoPresupuesto,
+};
+pub use resumen::{
+    ActividadMensual, ComparacionMensual, GastoPorCategoria, ResumenFinanciero, SituacionActual,
 };
