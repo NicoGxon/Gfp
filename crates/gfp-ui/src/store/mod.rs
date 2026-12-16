@@ -149,11 +149,14 @@ impl AppStore {
         let repo_movimientos = db.movimientos();
         let repo_presupuestos = db.presupuestos();
 
+        // Ordenar al cargar, no en cada render. El id desempata los movimientos del mismo día.
+        let mut movimientos = ServicioMovimientos::listar(&repo_movimientos)?;
+        movimientos.sort_unstable_by_key(|m| (m.fecha, m.id));
         Ok(DatosCargados {
             monedas: ServicioMonedas::listar(&repo_monedas)?,
             categorias: ServicioCategorias::listar(&repo_categorias)?,
             cuentas: ServicioCuentas::listar(&repo_cuentas)?,
-            movimientos: ServicioMovimientos::listar(&repo_movimientos)?,
+            movimientos,
             presupuestos: ServicioPresupuestos::listar(&repo_presupuestos)?,
         })
     }

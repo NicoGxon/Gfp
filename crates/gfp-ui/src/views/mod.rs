@@ -1,4 +1,8 @@
-use gfp_dominio::entidades::{Movimiento, PeriodoMensual};
+use gfp_dominio::entidades::{
+    ClasificacionTransaccion, EstadoTransaccion, Movimiento, PeriodoMensual,
+};
+
+use crate::format::formatear_periodo;
 
 pub mod catalogos;
 pub mod configuracion;
@@ -21,8 +25,31 @@ pub struct FiltroMensual {
 }
 
 impl FiltroMensual {
+    fn etiqueta(&self) -> String {
+        format!(
+            "{} · {}",
+            formatear_periodo(self.periodo),
+            self.codigo_moneda
+        )
+    }
+
     fn contiene(&self, movimiento: &Movimiento) -> bool {
         self.periodo.contiene_fecha(movimiento.fecha)
             && self.codigo_moneda == movimiento.monto.moneda.codigo
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FiltroMovimientos {
+    pub mes: FiltroMensual,
+    pub solo_pendientes: bool,
+}
+
+impl FiltroMovimientos {
+    fn contiene(&self, movimiento: &Movimiento) -> bool {
+        self.mes.contiene(movimiento)
+            && (!self.solo_pendientes
+                || (movimiento.estado == EstadoTransaccion::Pendiente
+                    && movimiento.transaccion != ClasificacionTransaccion::Transferencia))
     }
 }

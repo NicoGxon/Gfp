@@ -2,7 +2,7 @@ mod campos;
 pub(super) mod formulario;
 mod transferencia;
 
-use gfp_dominio::entidades::{ClasificacionTransaccion, CuentaId, EstadoTransaccion, Movimiento};
+use gfp_dominio::entidades::{CuentaId, Movimiento};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::scroll::ScrollableElement;
@@ -16,12 +16,12 @@ use crate::components::escala::{ancho_en_rems, rem_seguro};
 use crate::components::form::desplegable;
 use crate::components::list::radio_interior_tabla;
 use crate::components::{EmptyState, PageHeader, RowActions};
-use crate::format::{etiqueta_clasificacion, etiqueta_estado, formatear_dinero, formatear_periodo};
+use crate::format::{etiqueta_clasificacion, etiqueta_estado, formatear_dinero};
 use crate::store::{AppStore, AppStoreEvent};
 
 use self::formulario::{abrir_dialog_eliminar_movimiento, abrir_dialog_movimiento};
 use self::transferencia::abrir_dialog_transferencia;
-use super::FiltroMensual;
+use super::FiltroMovimientos;
 
 #[derive(Clone)]
 struct FilaMovimiento {
@@ -62,7 +62,7 @@ impl ColumnasVisibles {
 pub struct MovimientosView {
     store: Entity<AppStore>,
     filtro_cuenta: Option<CuentaId>,
-    pendientes_de: Option<FiltroMensual>,
+    filtro_mes: Option<FiltroMovimientos>,
     _subscription: Subscription,
 }
 
@@ -70,15 +70,15 @@ impl MovimientosView {
     pub fn new(store: Entity<AppStore>, cx: &mut Context<Self>) -> Self {
         let subscription = cx.subscribe(&store, |this, store, event: &AppStoreEvent, cx| {
             if *event == AppStoreEvent::BaseDatosCambiada
-                || this.pendientes_de.as_ref().is_some_and(|f| {
+                || this.filtro_mes.as_ref().is_some_and(|f| {
                     !store
                         .read(cx)
                         .monedas()
                         .iter()
-                        .any(|m| m.codigo == f.codigo_moneda)
+                        .any(|m| m.codigo == f.mes.codigo_moneda)
                 })
             {
-                this.pendientes_de = None;
+                this.filtro_mes = None;
                 this.filtro_cuenta = None;
             } else if this
                 .filtro_cuenta
@@ -91,24 +91,23 @@ impl MovimientosView {
         Self {
             store,
             filtro_cuenta: None,
-            pendientes_de: None,
+            filtro_mes: None,
             _subscription: subscription,
         }
     }
 
-    pub fn abrir_pendientes(&mut self, filtro: &FiltroMensual, cx: &mut Context<Self>) {
+    pub fn abrir_filtrados(&mut self, filtro: &FiltroMovimientos, cx: &mut Context<Self>) {
         self.filtro_cuenta = None;
-        self.pendientes_de = Some(filtro.clone());
+        self.filtro_mes = Some(filtro.clone());
         cx.notify();
     }
 
     fn coincide(&self, m: &Movimiento) -> bool {
         self.filtro_cuenta.is_none_or(|id| m.cuenta_id == id)
-            && self.pendientes_de.as_ref().is_none_or(|filtro| {
-                filtro.contiene(m)
-                    && m.estado == EstadoTransaccion::Pendiente
-                    && m.transaccion != ClasificacionTransaccion::Transferencia
-            })
+            && self
+                .filtro_mes
+                .as_ref()
+                .is_none_or(|filtro| filtro.contiene(m))
     }
 
     fn render_filtros(&self, cx: &Context<Self>) -> impl IntoElement {
@@ -119,9 +118,9 @@ impl MovimientosView {
                     .cuentas()
                     .iter()
                     .filter(|c| {
-                        self.pendientes_de
+                        self.filtro_mes
                             .as_ref()
-                            .is_none_or(|f| c.moneda.codigo == f.codigo_moneda)
+                            .is_none_or(|f| c.moneda.codigo == f.mes.codigo_moneda)
                     })
                     .map(|c| (Some(c.id), format!("{} ({})", c.nombre, c.moneda.codigo))),
             )
@@ -134,20 +133,20 @@ impl MovimientosView {
             cx,
         ));
         h_flex().flex_wrap().gap_3().child(cuentas).when_some(
-            self.pendientes_de.as_ref(),
+            self.filtro_mes.as_ref(),
             |el, filtro| {
-                el.child(div().text_sm().child(format!(
-                    "Pendientes · {} · {}",
-                    formatear_periodo(filtro.periodo),
-                    filtro.codigo_moneda
-                )))
-                .child(
-                    Button::new("mov-quitar-pendientes")
-                        .debug_selector(|| "mov-quitar-pendientes".into())
+                let etiqueta = if filtro.solo_pendientes {
+                    format!("Pendientes · {}", filtro.mes.etiqueta())
+                } else {
+                    filtro.mes.etiqueta()
+                };
+                el.child(div().text_sm().child(etiqueta)).child(
+                    Button::new("mov-quitar-filtro-mes")
+                        .debug_selector(|| "mov-quitar-filtro-mes".into())
                         .outline()
                         .label("Quitar filtro")
                         .on_click(cx.listener(|this, _, _, cx| {
-                            this.pendientes_de = None;
+                            this.filtro_mes = None;
                             cx.notify();
                         })),
                 )
@@ -233,12 +232,20 @@ impl Render for MovimientosView {
                     ),
             )
             .child(self.render_filtros(cx))
-            .child(if filas.is_empty() && self.pendientes_de.is_some() {
-                EmptyState::new("No hay movimientos pendientes para esta selección.")
+            .child(
+                if let Some(filtro) = &self.filtro_mes
+                    && filas.is_empty()
+                {
+                    EmptyState::new(if filtro.solo_pendientes {
+                        "No hay movimientos pendientes para esta selección."
+                    } else {
+                        "No hay movimientos para esta selección."
+                    })
                     .into_any_element()
-            } else {
-                render_tabla_movimientos(self.store.clone(), filas, columnas, cx)
-            })
+                } else {
+                    render_tabla_movimientos(self.store.clone(), filas, columnas, cx)
+                },
+            )
     }
 }
 

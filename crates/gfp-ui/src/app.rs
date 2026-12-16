@@ -60,9 +60,9 @@ impl GfpApp {
                             .update(cx, |vista, cx| vista.abrir_mes(filtro, cx));
                         this.seleccionar(Seccion::Presupuesto, cx);
                     }
-                    ResumenEvent::IrAPendientes(filtro) => {
+                    ResumenEvent::IrAMovimientos(filtro) => {
                         this.movimientos
-                            .update(cx, |vista, cx| vista.abrir_pendientes(filtro, cx));
+                            .update(cx, |vista, cx| vista.abrir_filtrados(filtro, cx));
                         this.seleccionar(Seccion::Movimientos, cx);
                     }
                 },

@@ -41,16 +41,19 @@ pub struct PresupuestoView {
 
 impl PresupuestoView {
     pub fn new(store: Entity<AppStore>, cx: &mut Context<Self>) -> Self {
-        let subscription = cx.subscribe(&store, |this, store, event: &AppStoreEvent, cx| {
-            if *event == AppStoreEvent::BaseDatosCambiada
-                || this.moneda_codigo.as_deref().is_some_and(|codigo| {
+        let subscription =
+            cx.subscribe(&store, |this, store, event: &AppStoreEvent, cx| {
+                if *event == AppStoreEvent::BaseDatosCambiada {
+                    this.periodo = periodo_actual();
+                    this.filtro_flujo = FiltroFlujo::Todos;
+                    this.moneda_codigo = None;
+                } else if this.moneda_codigo.as_deref().is_some_and(|codigo| {
                     !store.read(cx).monedas().iter().any(|m| m.codigo == codigo)
-                })
-            {
-                this.moneda_codigo = None;
-            }
-            cx.notify();
-        });
+                }) {
+                    this.moneda_codigo = None;
+                }
+                cx.notify();
+            });
 
         Self {
             store,

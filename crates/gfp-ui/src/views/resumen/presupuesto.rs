@@ -9,24 +9,19 @@ use gpui_kit::component::{ActiveTheme, Disableable, Sizable, StyledExt, h_flex, 
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
-use super::{FiltroMensual, ResumenEvent, ResumenView, panel};
+use super::{FiltroMensual, FiltroMovimientos, ResumenEvent, ResumenView, panel};
 use crate::components::badges::{barra_progreso_presupuesto, color_diferencia_presupuesto};
-use crate::format::{formatear_diferencia_con_signo, formatear_dinero, formatear_periodo};
+use crate::format::{formatear_diferencia_con_signo, formatear_dinero};
 use crate::store::AppStore;
 
 pub(super) fn render(
     store: &AppStore,
     resumen: &ResumenFinanciero,
+    filtro: &FiltroMensual,
     cx: &Context<ResumenView>,
 ) -> Div {
-    let periodo = resumen.actividad().periodo;
-    let moneda = &resumen.moneda;
-    let presupuesto = store.resumen_presupuesto_mensual(periodo, moneda);
-    let filtro = FiltroMensual {
-        periodo,
-        codigo_moneda: moneda.codigo.clone(),
-    };
-    let mes = format!("{} · {}", formatear_periodo(periodo), moneda.codigo);
+    let presupuesto = store.resumen_presupuesto_mensual(filtro.periodo, &resumen.moneda);
+    let mes = filtro.etiqueta();
     let formato = store.formato_numero();
     let cantidad = presupuesto.movimientos_pendientes_excluidos;
     let subtitulo = match cantidad {
@@ -35,7 +30,10 @@ pub(super) fn render(
         n => format!("{mes} · {n} movimientos"),
     };
     let ir_presupuesto = ResumenEvent::IrAPresupuesto(filtro.clone());
-    let ir_pendientes = ResumenEvent::IrAPendientes(filtro);
+    let ir_pendientes = ResumenEvent::IrAMovimientos(FiltroMovimientos {
+        mes: filtro.clone(),
+        solo_pendientes: true,
+    });
     let boton_presupuesto = Button::new("resumen-ir-presupuesto")
         .debug_selector(|| "resumen-ir-presupuesto".into())
         .outline()

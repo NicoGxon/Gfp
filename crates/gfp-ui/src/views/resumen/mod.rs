@@ -1,6 +1,7 @@
 mod graficos;
 mod indicadores;
 mod presupuesto;
+mod recientes;
 
 use chrono::Local;
 use gfp_dominio::entidades::PeriodoMensual;
@@ -11,19 +12,18 @@ use gpui_kit::component::{ActiveTheme, StyledExt, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
-use crate::components::badges::{tag_clasificacion, tag_estado};
 use crate::components::filtros::{selector_moneda, selector_periodo};
 use crate::components::form::error_banner;
 use crate::components::{EmptyState, PageHeader};
-use crate::format::{formatear_dinero, periodo_actual};
+use crate::format::periodo_actual;
 use crate::store::{AppStore, AppStoreEvent};
 
-use super::FiltroMensual;
+use super::{FiltroMensual, FiltroMovimientos};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ResumenEvent {
     IrAPresupuesto(FiltroMensual),
-    IrAPendientes(FiltroMensual),
+    IrAMovimientos(FiltroMovimientos),
 }
 
 pub struct ResumenView {
@@ -130,6 +130,10 @@ impl Render for ResumenView {
             }
         };
         let formato = store.formato_numero();
+        let filtro = FiltroMensual {
+            periodo: self.periodo,
+            codigo_moneda: moneda.codigo.clone(),
+        };
         pagina
             .child(
                 situacion
@@ -142,8 +146,8 @@ impl Render for ResumenView {
             )
             .child(actividad.child(indicadores::actividad(&resumen, formato, cx)))
             .child(graficos::render(&resumen, formato, cx))
-            .child(presupuesto::render(store, &resumen, cx))
-            .child(recientes(store, cx))
+            .child(presupuesto::render(store, &resumen, &filtro, cx))
+            .child(recientes::render(store, filtro, cx))
     }
 }
 
@@ -181,112 +185,6 @@ fn encabezado(titulo: &'static str) -> Div {
         .justify_between()
         .gap_2()
         .child(div().text_base().font_semibold().child(titulo))
-}
-
-fn recientes(store: &AppStore, cx: &App) -> impl IntoElement {
-    let theme = cx.theme();
-    let recientes: Vec<_> = store
-        .movimientos()
-        .iter()
-        .rev()
-        .take(5)
-        .map(|m| {
-            (
-                m.fecha.format(store.formato_fecha().patron()).to_string(),
-                m.descripcion.clone(),
-                store.nombre_cuenta(m.cuenta_id),
-                store.categoria_movimiento(m),
-                m.transaccion.clone(),
-                m.estado.clone(),
-                formatear_dinero(m.monto.monto, &m.monto.moneda, store.formato_numero()),
-            )
-        })
-        .collect();
-
-    v_flex().child(
-        v_flex()
-            .gap_3()
-            .child(
-                div()
-                    .text_base()
-                    .font_semibold()
-                    .child("Últimos movimientos · Todas las fechas y monedas"),
-            )
-            .child(if recientes.is_empty() {
-                EmptyState::new("No hay movimientos registrados todavía.").into_any_element()
-            } else {
-                v_flex()
-                    .rounded(theme.radius_lg)
-                    .border_1()
-                    .border_color(theme.border)
-                    .overflow_hidden()
-                    .children(recientes.into_iter().enumerate().map(
-                        |(idx, (fecha, desc, cuenta, cat, clasif, estado, monto))| {
-                            h_flex()
-                                .w_full()
-                                .items_center()
-                                .justify_between()
-                                .gap_4()
-                                .px_4()
-                                .py_3()
-                                .when(idx > 0, |el| el.border_t_1().border_color(theme.border))
-                                .child(
-                                    v_flex()
-                                        .min_w_0()
-                                        .flex_1()
-                                        .overflow_hidden()
-                                        .gap_1()
-                                        .child(
-                                            div()
-                                                .text_sm()
-                                                .font_medium()
-                                                .text_color(theme.foreground)
-                                                .overflow_hidden()
-                                                .whitespace_nowrap()
-                                                .text_ellipsis()
-                                                .child(if desc.is_empty() {
-                                                    "(Sin descripción)".to_string()
-                                                } else {
-                                                    desc
-                                                }),
-                                        )
-                                        .child(
-                                            h_flex()
-                                                .items_center()
-                                                .gap_1()
-                                                .text_xs()
-                                                .text_color(theme.muted_foreground)
-                                                .child(
-                                                    div()
-                                                        .font_family(theme.mono_font_family.clone())
-                                                        .child(fecha),
-                                                )
-                                                .child(format!("· {} · {}", cuenta, cat)),
-                                        ),
-                                )
-                                .child(
-                                    h_flex()
-                                        .items_center()
-                                        .gap_2()
-                                        .flex_shrink_0()
-                                        .child(tag_clasificacion(&clasif))
-                                        .child(tag_estado(&estado))
-                                        .child(
-                                            div()
-                                                .min_w(rems(10.5))
-                                                .text_right()
-                                                .text_sm()
-                                                .font_semibold()
-                                                .font_family(theme.mono_font_family.clone())
-                                                .text_color(theme.foreground)
-                                                .child(monto),
-                                        ),
-                                )
-                        },
-                    ))
-                    .into_any_element()
-            }),
-    )
 }
 
 #[cfg(all(test, debug_assertions))]
