@@ -201,6 +201,24 @@ fn respaldar_inactiva_copia_la_base_elegida_sin_activarla(cx: &mut TestAppContex
 }
 
 #[gpui_kit::test]
+fn moneda_activa_prioriza_seleccion_y_preferencia_validas(cx: &mut TestAppContext) {
+    let tmp = tempdir().unwrap();
+    let (_, store) = abrir_store(tmp.path(), cx);
+    store.update(cx, |s, cx| {
+        assert_eq!(s.moneda_activa(None), None);
+        let cop = s.crear_moneda("COP".into(), 0, cx).unwrap();
+        let usd = s.crear_moneda("USD".into(), 2, cx).unwrap();
+        assert_eq!(s.moneda_activa(None), Some(&cop));
+        s.config.formato.moneda_predeterminada = Some("USD".into());
+        assert_eq!(s.moneda_activa(None), Some(&usd));
+        assert_eq!(s.moneda_activa(Some("COP")), Some(&cop));
+        assert_eq!(s.moneda_activa(Some("EUR")), Some(&usd));
+        s.eliminar_moneda("USD", cx).unwrap();
+        assert_eq!(s.moneda_activa(Some("USD")), Some(&cop));
+    });
+}
+
+#[gpui_kit::test]
 fn store_gestiona_presupuestos_copia_resumen_y_cambio_de_base(cx: &mut TestAppContext) {
     use gfp_dominio::entidades::{
         ClasificacionTransaccion, Dinero, DireccionFlujo, EstadoTransaccion, NaiveDate,
@@ -334,8 +352,21 @@ fn store_gestiona_presupuestos_copia_resumen_y_cambio_de_base(cx: &mut TestAppCo
         assert_eq!(resumen.gastos.real, 45_000);
         assert_eq!(resumen.movimientos_pendientes_excluidos, 1);
 
-        let monedas_dic = s.monedas_con_presupuesto(dic);
-        assert_eq!(monedas_dic, vec![usd]);
+        let hoy = NaiveDate::from_ymd_opt(2026, 12, 10).unwrap();
+        let actual = s.resumen_financiero(dic, hoy, &usd).unwrap();
+        let previo = s.resumen_financiero(nov, hoy, &usd).unwrap();
+        assert_eq!(actual.situacion.disponible, 55_000);
+        assert_eq!(previo.situacion, actual.situacion);
+        assert_eq!(actual.actividad().gastos, resumen.gastos.real);
+        assert_eq!(actual.por_pagar, 20_000);
+        assert_eq!(previo.actividad().gastos, 0);
+        assert_eq!(
+            s.resumen_financiero(dic, hoy, &eur)
+                .unwrap()
+                .actividad()
+                .gastos,
+            0
+        );
 
         // Eliminar el presupuesto EUR libera la moneda
         s.eliminar_presupuesto(p_eur.id, cx).unwrap();

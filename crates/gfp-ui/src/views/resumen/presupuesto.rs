@@ -1,6 +1,6 @@
 use gfp_config::FormatoNumero;
 use gfp_dominio::entidades::{
-    DireccionFlujo, EstadoEjecucionPresupuesto, EstadoPartidaPresupuesto,
+    DireccionFlujo, EstadoEjecucionPresupuesto, EstadoPartidaPresupuesto, Moneda, PeriodoMensual,
     ResumenPresupuestoMensual, TotalesFlujoPresupuesto,
 };
 use gpui_kit::assets::IconName;
@@ -15,7 +15,7 @@ use crate::components::badges::{
 };
 use crate::format::{
     formatear_diferencia_con_signo, formatear_dinero, formatear_periodo, formatear_porcentaje,
-    mensaje_pendientes_excluidos, periodo_actual, resumen_meta_flujo,
+    mensaje_pendientes_excluidos, resumen_meta_flujo,
 };
 use crate::store::AppStore;
 
@@ -24,25 +24,20 @@ use super::{ResumenEvent, ResumenView};
 const MAX_CATEGORIAS_DESTACADAS: usize = 4;
 
 pub(super) fn render_seccion_presupuesto(
-    store_entity: &Entity<AppStore>,
+    store: &AppStore,
+    periodo: PeriodoMensual,
+    moneda: &Moneda,
     cx: &Context<ResumenView>,
 ) -> impl IntoElement {
-    let store = store_entity.read(cx);
-    let periodo = periodo_actual();
     let periodo_txt = formatear_periodo(periodo);
     let formato = store.formato_numero();
-    let monedas_pres = store.monedas_con_presupuesto(periodo);
-
-    let resumenes: Vec<ResumenPresupuestoMensual> = monedas_pres
-        .iter()
-        .map(|moneda| store.resumen_presupuesto_mensual(periodo, moneda))
-        .collect();
+    let hay_presupuesto = store.tiene_presupuestos_en_periodo(periodo, &moneda.codigo);
 
     let accion_ir = Button::new("resumen-ir-presupuesto")
         .outline()
         .small()
         .icon(IconName::ChartPie)
-        .label(if resumenes.is_empty() {
+        .label(if !hay_presupuesto {
             "Configurar presupuesto"
         } else {
             "Ver presupuesto"
@@ -58,6 +53,7 @@ pub(super) fn render_seccion_presupuesto(
                 .w_full()
                 .items_center()
                 .justify_between()
+                .flex_wrap()
                 .gap_3()
                 .child(
                     div()
@@ -67,21 +63,15 @@ pub(super) fn render_seccion_presupuesto(
                 )
                 .child(accion_ir),
         )
-        .child(if resumenes.is_empty() {
+        .child(if hay_presupuesto {
+            let resumen = store.resumen_presupuesto_mensual(periodo, moneda);
+            render_tarjeta_presupuesto(&resumen, formato, cx)
+        } else {
             EmptyState::new(format!(
-                "No hay un presupuesto definido para {}. Usa «Configurar presupuesto» para comparar tus finanzas reales del mes.",
-                periodo_txt
+                "No hay un presupuesto en {} para {}. Usa «Configurar presupuesto» para comparar tus finanzas reales del mes.",
+                moneda.codigo, periodo_txt
             ))
             .into_any_element()
-        } else {
-            v_flex()
-                .gap_4()
-                .children(
-                    resumenes
-                        .iter()
-                        .map(|resumen| render_tarjeta_presupuesto(resumen, formato, cx)),
-                )
-                .into_any_element()
         })
 }
 
@@ -178,7 +168,8 @@ fn render_tarjeta_presupuesto(
 ) -> AnyElement {
     let theme = cx.theme();
     let moneda = &resumen.moneda;
-    let destacadas = seleccionar_categorias_destacadas(&resumen.partidas, MAX_CATEGORIAS_DESTACADAS);
+    let destacadas =
+        seleccionar_categorias_destacadas(&resumen.partidas, MAX_CATEGORIAS_DESTACADAS);
 
     let balance_real = resumen.balance_real();
     let balance_pres = resumen.balance_presupuestado();
@@ -212,14 +203,10 @@ fn render_tarjeta_presupuesto(
                 .items_center()
                 .gap_2()
                 .text_xs()
-                .child(
-                    div()
-                        .text_color(theme.muted_foreground)
-                        .child(format!(
-                            "Proyectado: {}",
-                            formatear_dinero(balance_pres, moneda, formato)
-                        )),
-                )
+                .child(div().text_color(theme.muted_foreground).child(format!(
+                    "Proyectado: {}",
+                    formatear_dinero(balance_pres, moneda, formato)
+                )))
                 .child(
                     div()
                         .font_family(theme.mono_font_family.clone())
@@ -345,10 +332,7 @@ fn render_tarjeta_presupuesto(
                                             .text_ellipsis()
                                             .child(partida.categoria.nombre.clone()),
                                     )
-                                    .child(tag_estado_presupuesto(
-                                        estado,
-                                        &partida.categoria.tipo,
-                                    )),
+                                    .child(tag_estado_presupuesto(estado, &partida.categoria.tipo)),
                             )
                             .child(
                                 h_flex()

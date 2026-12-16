@@ -2,6 +2,7 @@ pub mod badges;
 pub mod dialogs;
 pub mod escala;
 pub mod fecha;
+pub mod filtros;
 pub mod form;
 pub mod list;
 pub mod money_input;

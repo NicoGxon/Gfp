@@ -10,13 +10,17 @@ mod tests;
 
 use gfp_config::{AparienciaConfig, Configuracion, DirectorioApp};
 use gfp_db::BaseDatosSqlite;
-use gfp_dominio::entidades::{Categoria, Cuenta, Moneda, Movimiento, Presupuesto};
+use gfp_dominio::entidades::{
+    Categoria, Cuenta, Moneda, Movimiento, NaiveDate, PeriodoMensual, Presupuesto,
+    ResumenFinanciero,
+};
 use gfp_dominio::errores::ErrorFinanzas;
 use gfp_dominio::servicios::categoria_servicio::ServicioCategorias;
 use gfp_dominio::servicios::cuenta_servicio::ServicioCuentas;
 use gfp_dominio::servicios::moneda_servicio::ServicioMonedas;
 use gfp_dominio::servicios::movimiento_servicio::ServicioMovimientos;
 use gfp_dominio::servicios::presupuesto_servicio::ServicioPresupuestos;
+use gfp_dominio::servicios::resumen_servicio::ServicioResumen;
 use gpui_kit::*;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -78,6 +82,22 @@ impl AppStore {
         }
         cx.emit(AppStoreEvent::Actualizado);
         cx.notify();
+    }
+
+    pub fn resumen_financiero(
+        &self,
+        periodo: PeriodoMensual,
+        hoy: NaiveDate,
+        moneda: &Moneda,
+    ) -> Result<ResumenFinanciero, ErrorFinanzas> {
+        ServicioResumen::calcular(
+            periodo,
+            hoy,
+            moneda.clone(),
+            &self.cuentas,
+            &self.categorias,
+            &self.movimientos,
+        )
     }
 
     pub fn directorio(&self) -> &DirectorioApp {

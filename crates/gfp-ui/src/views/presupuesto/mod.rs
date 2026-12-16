@@ -1,18 +1,16 @@
 mod formulario;
 mod tabla;
 
-use gfp_dominio::entidades::{
-    DireccionFlujo, EstadoPartidaPresupuesto, Moneda, PeriodoMensual,
-};
+use gfp_dominio::entidades::{DireccionFlujo, EstadoPartidaPresupuesto, Moneda, PeriodoMensual};
 use gpui_kit::assets::IconName;
+use gpui_kit::base::ElementExt;
 use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_kit::component::scroll::ScrollableElement;
-use gpui_kit::component::{ActiveTheme, Sizable, StyledExt, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
-use crate::components::escala::{altura_maxima_menu, rem_seguro};
+use crate::components::filtros::{selector_moneda, selector_periodo};
 use crate::components::form::{segmentos, toggle_button};
 use crate::components::{EmptyState, PageHeader, StatCard};
 use crate::format::{
@@ -36,6 +34,7 @@ pub struct PresupuestoView {
     periodo: PeriodoMensual,
     moneda_codigo: Option<String>,
     filtro_flujo: FiltroFlujo,
+    columnas: ColumnasPresupuesto,
     _subscription: Subscription,
 }
 
@@ -57,80 +56,9 @@ impl PresupuestoView {
             periodo: periodo_actual(),
             moneda_codigo: None,
             filtro_flujo: FiltroFlujo::Todos,
+            columnas: ColumnasPresupuesto::default(),
             _subscription: subscription,
         }
-    }
-
-    fn moneda_activa(&self, cx: &App) -> Option<Moneda> {
-        let store = self.store.read(cx);
-        let monedas = store.monedas();
-        if let Some(codigo) = self.moneda_codigo.as_deref()
-            && let Some(m) = monedas.iter().find(|m| m.codigo == codigo)
-        {
-            return Some(m.clone());
-        }
-        if let Some(pref) = store
-            .configuracion()
-            .formato
-            .moneda_predeterminada
-            .as_deref()
-            && let Some(m) = monedas.iter().find(|m| m.codigo == pref)
-        {
-            return Some(m.clone());
-        }
-        monedas.first().cloned()
-    }
-
-    fn render_selector_moneda(
-        &self,
-        moneda_activa: &Moneda,
-        cx: &Context<Self>,
-    ) -> Option<AnyElement> {
-        let monedas: Vec<String> = self
-            .store
-            .read(cx)
-            .monedas()
-            .iter()
-            .map(|m| m.codigo.clone())
-            .collect();
-        if monedas.len() <= 1 {
-            return None;
-        }
-
-        let actual = moneda_activa.codigo.clone();
-        let vista = cx.weak_entity();
-
-        Some(
-            Button::new("pres-filtro-moneda")
-                .outline()
-                .min_w(rems(7.25))
-                .label(actual.clone())
-                .dropdown_caret(true)
-                .dropdown_menu(move |mut menu, window, _| {
-                    let rem = rem_seguro(window.rem_size());
-                    menu = menu
-                        .min_w(rems(7.25).to_pixels(rem))
-                        .max_h(altura_maxima_menu(window, rems(14.)))
-                        .scrollable(true);
-                    for codigo in &monedas {
-                        let seleccionado = *codigo == actual;
-                        let valor = codigo.clone();
-                        let vista = vista.clone();
-                        menu = menu.item(
-                            PopupMenuItem::new(codigo.clone())
-                                .checked(seleccionado)
-                                .on_click(move |_, _, cx| {
-                                    let _ = vista.update(cx, |this, cx| {
-                                        this.moneda_codigo = Some(valor.clone());
-                                        cx.notify();
-                                    });
-                                }),
-                        );
-                    }
-                    menu
-                })
-                .into_any_element(),
-        )
     }
 
     fn render_barra_contexto(
@@ -138,10 +66,16 @@ impl PresupuestoView {
         moneda_activa: Option<&Moneda>,
         cx: &Context<Self>,
     ) -> impl IntoElement {
-        let theme = cx.theme();
-        let hoy = periodo_actual();
-        let periodo_txt = formatear_periodo(self.periodo);
-        let selector_moneda = moneda_activa.and_then(|m| self.render_selector_moneda(m, cx));
+        let filtro_moneda = moneda_activa.and_then(|moneda| {
+            selector_moneda(
+                self.store.read(cx).monedas(),
+                moneda,
+                |this, codigo| {
+                    this.moneda_codigo = Some(codigo);
+                },
+                cx,
+            )
+        });
 
         let filtro = div().w(rems(16.5)).max_w_full().child(
             segmentos(cx)
@@ -192,69 +126,32 @@ impl PresupuestoView {
             .items_center()
             .justify_between()
             .gap_3()
-            .child(
-                h_flex()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        Button::new("pres-mes-anterior")
-                            .outline()
-                            .icon(IconName::ChevronLeft)
-                            .tooltip("Mes anterior")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.periodo = this.periodo.mes_anterior();
-                                cx.notify();
-                            })),
-                    )
-                    .child(
-                        div()
-                            .min_w(rems(10.5))
-                            .text_center()
-                            .text_sm()
-                            .font_semibold()
-                            .text_color(theme.foreground)
-                            .child(periodo_txt),
-                    )
-                    .child(
-                        Button::new("pres-mes-siguiente")
-                            .outline()
-                            .icon(IconName::ChevronRight)
-                            .tooltip("Mes siguiente")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.periodo = this.periodo.mes_siguiente();
-                                cx.notify();
-                            })),
-                    )
-                    .when(self.periodo != hoy, |el| {
-                        el.child(
-                            Button::new("pres-mes-actual")
-                                .ghost()
-                                .small()
-                                .label("Mes actual")
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.periodo = hoy;
-                                    cx.notify();
-                                })),
-                        )
-                    }),
-            )
+            .child(selector_periodo(
+                self.periodo,
+                |this, periodo| this.periodo = periodo,
+                cx,
+            ))
             .child(
                 h_flex()
                     .flex_wrap()
                     .items_center()
                     .gap_3()
-                    .when_some(selector_moneda, |el, sel| el.child(sel))
+                    .when_some(filtro_moneda, |el, sel| el.child(sel))
                     .child(filtro),
             )
     }
 }
 
 impl Render for PresupuestoView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let columnas =
-            ColumnasPresupuesto::desde_ancho(window.viewport_size().width, window.rem_size());
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let columnas = self.columnas;
+        let vista = cx.weak_entity();
         let theme = cx.theme();
-        let moneda_activa = self.moneda_activa(cx);
+        let moneda_activa = self
+            .store
+            .read(cx)
+            .moneda_activa(self.moneda_codigo.as_deref())
+            .cloned();
         let formato = self.store.read(cx).formato_numero();
         let hay_categorias = !self.store.read(cx).categorias().is_empty();
         let periodo = self.periodo;
@@ -403,12 +300,29 @@ impl Render for PresupuestoView {
                 };
 
                 v_flex()
+                    .w_full()
+                    .min_w_0()
                     .gap_6()
+                    // Medir el área de contenido, no la ventana con su barra lateral.
+                    .on_prepaint(move |bounds, window, _| {
+                        let nuevas =
+                            ColumnasPresupuesto::desde_ancho(bounds.size.width, window.rem_size());
+                        if nuevas != columnas {
+                            window.on_next_frame(move |_, cx| {
+                                let _ = vista.update(cx, |this, cx| {
+                                    this.columnas = nuevas;
+                                    cx.notify();
+                                });
+                            });
+                        }
+                    })
                     .child(
                         v_flex()
                             .gap_2()
                             .child(
                                 h_flex()
+                                    .w_full()
+                                    .items_stretch()
                                     .flex_wrap()
                                     .gap_4()
                                     .child(
@@ -489,9 +403,75 @@ impl Render for PresupuestoView {
         v_flex()
             .size_full()
             .gap_6()
+            .pr_4()
             .overflow_y_scrollbar()
             .child(header)
             .child(self.render_barra_contexto(moneda_activa.as_ref(), cx))
             .child(contenido)
+    }
+}
+
+#[cfg(all(test, debug_assertions))]
+mod tests {
+    use super::{ColumnasPresupuesto, PresupuestoView};
+    use crate::format::periodo_actual;
+    use crate::store::AppStore;
+    use gfp_config::{Configuracion, DirectorioApp};
+    use gfp_dominio::entidades::DireccionFlujo;
+    use gfp_dominio::servicios::presupuesto_servicio::SolicitudPresupuesto;
+    use gpui_kit::{AppContext, TestAppContext, px, size};
+
+    #[gpui_kit::test]
+    fn presupuesto_respeta_ancho_util_y_altura_de_tarjetas(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = DirectorioApp::desde_raiz(tmp.path().to_owned()).unwrap();
+        let config = Configuracion::cargar(&dir).unwrap();
+        let store = AppStore::abrir(dir, config, ":memory:").unwrap();
+        let store = cx.new(|_| store);
+        store.update(cx, |s, cx| {
+            s.crear_moneda("COP".into(), 0, cx).unwrap();
+            s.crear_moneda("USD".into(), 2, cx).unwrap();
+            let cat = s
+                .crear_categoria("Servicios".into(), DireccionFlujo::Salida, cx)
+                .unwrap();
+            s.definir_presupuesto(
+                SolicitudPresupuesto {
+                    periodo: periodo_actual(),
+                    categoria_id: cat.id,
+                    codigo_moneda: "COP".into(),
+                    monto: 25_000,
+                },
+                cx,
+            )
+            .unwrap();
+        });
+        cx.update(gpui_kit::init);
+        let (vista, cx) = cx.add_window_view(|_, cx| PresupuestoView::new(store, cx));
+
+        // Ancho de contenido con la barra lateral expandida, contraída y fuente grande.
+        for (ancho, rem) in [(885., 18.), (1116., 18.), (885., 24.), (540., 18.)] {
+            cx.simulate_resize(size(px(ancho), px(900.)));
+            cx.update(|window, cx| {
+                window.set_rem_size(px(rem));
+                window.refresh();
+                window.draw(cx).clear(cx);
+                window.simulate_next_frame(cx);
+                window.draw(cx).clear(cx);
+            });
+            let esperado = ColumnasPresupuesto::desde_ancho(px(ancho - rem), px(rem));
+            assert_eq!(vista.read_with(cx, |v, _| v.columnas), esperado);
+            let categoria = cx.debug_bounds("pres-categoria").unwrap();
+            let acciones = cx.debug_bounds("pres-acciones").unwrap();
+            assert!(categoria.size.width >= px(8. * rem), "{categoria:?}");
+            assert!(categoria.size.height < px(2. * rem));
+            assert!(acciones.right() <= px(ancho - rem));
+            let gastos = cx.debug_bounds("Gastos reales (COP)").unwrap();
+            let balance = cx.debug_bounds("Balance real (COP)").unwrap();
+            assert!(balance.right() <= px(ancho - rem));
+            if ancho / rem >= 45. {
+                assert_eq!(gastos.top(), balance.top());
+                assert_eq!(gastos.bottom(), balance.bottom());
+            }
+        }
     }
 }

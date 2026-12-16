@@ -14,6 +14,7 @@ use crate::components::badges::{tag_clasificacion, tag_estado};
 use crate::components::dialogs::ANCHO_DETALLE;
 use crate::components::escala::{ancho_en_rems, rem_seguro};
 use crate::components::form::desplegable;
+use crate::components::list::radio_interior_tabla;
 use crate::components::{EmptyState, PageHeader, RowActions};
 use crate::format::{etiqueta_clasificacion, etiqueta_estado, formatear_dinero};
 use crate::store::{AppStore, AppStoreEvent};
@@ -234,6 +235,7 @@ fn render_encabezado_tabla(cols: ColumnasVisibles, cx: &App) -> impl IntoElement
         .gap_3()
         .px_4()
         .py_2()
+        .rounded_t(radio_interior_tabla(cx))
         .bg(theme.secondary)
         .border_b_1()
         .border_color(theme.border)
@@ -242,12 +244,16 @@ fn render_encabezado_tabla(cols: ColumnasVisibles, cx: &App) -> impl IntoElement
         .text_color(theme.muted_foreground)
         .child(celda_fija(ANCHO_FECHA, "Fecha"))
         .child(celda_flexible("Descripción"))
-        .when(cols.cuenta, |el| el.child(celda_fija(ANCHO_CUENTA, "Cuenta")))
+        .when(cols.cuenta, |el| {
+            el.child(celda_fija(ANCHO_CUENTA, "Cuenta"))
+        })
         .when(cols.categoria, |el| {
             el.child(celda_fija(ANCHO_CATEGORIA, "Categoría"))
         })
         .child(celda_fija(ANCHO_TIPO, "Tipo"))
-        .when(cols.estado, |el| el.child(celda_fija(ANCHO_ESTADO, "Estado")))
+        .when(cols.estado, |el| {
+            el.child(celda_fija(ANCHO_ESTADO, "Estado"))
+        })
         .child(celda_fija(ANCHO_MONTO, "Monto").text_right())
         .child(celda_fija(ANCHO_ACCIONES, "").text_right())
 }

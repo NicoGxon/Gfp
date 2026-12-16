@@ -1,5 +1,8 @@
+mod indicadores;
 mod presupuesto;
 
+use chrono::Local;
+use gfp_dominio::entidades::PeriodoMensual;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::scroll::ScrollableElement;
@@ -8,8 +11,10 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use crate::components::badges::{tag_clasificacion, tag_estado};
-use crate::components::{EmptyState, PageHeader, StatCard};
-use crate::format::formatear_dinero;
+use crate::components::filtros::{selector_moneda, selector_periodo};
+use crate::components::form::error_banner;
+use crate::components::{EmptyState, PageHeader};
+use crate::format::{formatear_dinero, periodo_actual};
 use crate::store::{AppStore, AppStoreEvent};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -19,6 +24,8 @@ pub enum ResumenEvent {
 
 pub struct ResumenView {
     store: Entity<AppStore>,
+    periodo: PeriodoMensual,
+    moneda_codigo: Option<String>,
     _subscription: Subscription,
 }
 
@@ -26,11 +33,22 @@ impl EventEmitter<ResumenEvent> for ResumenView {}
 
 impl ResumenView {
     pub fn new(store: Entity<AppStore>, cx: &mut Context<Self>) -> Self {
-        let subscription = cx.subscribe(&store, |_this, _store, _event: &AppStoreEvent, cx| {
-            cx.notify();
-        });
+        let subscription =
+            cx.subscribe(&store, |this, store, event: &AppStoreEvent, cx| {
+                if *event == AppStoreEvent::BaseDatosCambiada {
+                    this.periodo = periodo_actual();
+                    this.moneda_codigo = None;
+                } else if this.moneda_codigo.as_deref().is_some_and(|codigo| {
+                    !store.read(cx).monedas().iter().any(|m| m.codigo == codigo)
+                }) {
+                    this.moneda_codigo = None;
+                }
+                cx.notify();
+            });
         Self {
             store,
+            periodo: periodo_actual(),
+            moneda_codigo: None,
             _subscription: subscription,
         }
     }
@@ -38,42 +56,18 @@ impl ResumenView {
 
 impl Render for ResumenView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme();
         let store = self.store.read(cx);
-        let totales = store.totales_por_moneda();
-        let num_cuentas = store.cuentas().len();
-        let num_movimientos = store.movimientos().len();
-        let num_categorias = store.categorias().len();
-        let num_monedas = store.monedas().len();
         let store_nuevo = self.store.clone();
-
-        let recientes: Vec<_> = store
-            .movimientos()
-            .iter()
-            .rev()
-            .take(5)
-            .map(|m| {
-                (
-                    m.fecha.format(store.formato_fecha().patron()).to_string(),
-                    m.descripcion.clone(),
-                    store.nombre_cuenta(m.cuenta_id),
-                    store.categoria_movimiento(m),
-                    m.transaccion.clone(),
-                    m.estado.clone(),
-                    formatear_dinero(m.monto.monto, &m.monto.moneda, store.formato_numero()),
-                )
-            })
-            .collect();
-
         let store_ref = self.store.clone();
 
-        v_flex()
+        let pagina = v_flex()
             .size_full()
             .gap_6()
+            .pr_4()
             .overflow_y_scrollbar()
             .child(
                 PageHeader::new("Resumen")
-                    .subtitle("Saldos actuales, presupuesto mensual y actividad reciente")
+                    .subtitle("Saldos actuales e ingresos y gastos del mes")
                     .action(
                         Button::new("resumen-recargar")
                             .outline()
@@ -83,7 +77,7 @@ impl Render for ResumenView {
                                 store_ref.update(cx, |s, cx| s.recargar(cx));
                             }),
                     )
-                    .when(num_cuentas > 0, |header| {
+                    .when(!store.cuentas().is_empty(), |header| {
                         header.action(
                             Button::new("resumen-nuevo")
                                 .primary()
@@ -99,143 +93,227 @@ impl Render for ResumenView {
                                 }),
                         )
                     }),
-            )
+            );
+
+        let Some(moneda) = store.moneda_activa(self.moneda_codigo.as_deref()) else {
+            return pagina.child(EmptyState::new(
+                "Crea una moneda en Catálogos y luego una cuenta para ver tu resumen.",
+            ));
+        };
+        let filtro_moneda = selector_moneda(
+            store.monedas(),
+            moneda,
+            |this, codigo| this.moneda_codigo = Some(codigo),
+            cx,
+        );
+        let situacion = v_flex().gap_3().child(
+            encabezado("Situación actual").when_some(filtro_moneda, |el, filtro| el.child(filtro)),
+        );
+        let actividad = v_flex()
+            .gap_3()
+            .child(encabezado("Actividad mensual").child(selector_periodo(
+                self.periodo,
+                |this, periodo| this.periodo = periodo,
+                cx,
+            )));
+        let hoy = Local::now().date_naive();
+        let resumen = match store.resumen_financiero(self.periodo, hoy, moneda) {
+            Ok(resumen) => resumen,
+            Err(error) => {
+                return pagina
+                    .child(situacion)
+                    .child(actividad.child(error_banner(error.to_string(), cx)));
+            }
+        };
+        let formato = store.formato_numero();
+        pagina
             .child(
+                situacion
+                    .when(store.cuentas().is_empty(), |el| {
+                        el.child(EmptyState::new(
+                            "Crea tu primera cuenta en Cuentas para registrar movimientos.",
+                        ))
+                    })
+                    .child(indicadores::situacion(&resumen, formato)),
+            )
+            .child(actividad.child(indicadores::actividad(&resumen, formato, cx)))
+            .child(presupuesto::render_seccion_presupuesto(
+                store,
+                self.periodo,
+                moneda,
+                cx,
+            ))
+            .child(recientes(store, cx))
+    }
+}
+
+fn encabezado(titulo: &'static str) -> Div {
+    h_flex()
+        .w_full()
+        .flex_wrap()
+        .items_center()
+        .justify_between()
+        .gap_2()
+        .child(div().text_base().font_semibold().child(titulo))
+}
+
+fn recientes(store: &AppStore, cx: &App) -> impl IntoElement {
+    let theme = cx.theme();
+    let recientes: Vec<_> = store
+        .movimientos()
+        .iter()
+        .rev()
+        .take(5)
+        .map(|m| {
+            (
+                m.fecha.format(store.formato_fecha().patron()).to_string(),
+                m.descripcion.clone(),
+                store.nombre_cuenta(m.cuenta_id),
+                store.categoria_movimiento(m),
+                m.transaccion.clone(),
+                m.estado.clone(),
+                formatear_dinero(m.monto.monto, &m.monto.moneda, store.formato_numero()),
+            )
+        })
+        .collect();
+
+    v_flex().child(
+        v_flex()
+            .gap_3()
+            .child(
+                div()
+                    .text_base()
+                    .font_semibold()
+                    .child("Últimos movimientos · Todas las fechas y monedas"),
+            )
+            .child(if recientes.is_empty() {
+                EmptyState::new("No hay movimientos registrados todavía.").into_any_element()
+            } else {
                 v_flex()
-                    .gap_3()
-                    .child(div().text_base().font_semibold().child("Saldos por moneda"))
-                    .child(if totales.is_empty() {
-                        EmptyState::new("Para ver tus saldos, crea tu primera cuenta en Cuentas.")
-                            .into_any_element()
-                    } else {
-                        h_flex()
-                            .flex_wrap()
-                            .gap_4()
-                            .children(totales.into_iter().map(|(moneda, total)| {
-                                StatCard::new(
-                                    format!("Total {}", moneda.codigo),
-                                    formatear_dinero(total, &moneda, store.formato_numero()),
-                                )
-                                .destacado()
-                                .icon(IconName::Wallet)
-                            }))
-                            .into_any_element()
-                    }),
-            )
-            .child(presupuesto::render_seccion_presupuesto(&self.store, cx))
-            .child(
-                h_flex()
-                    .flex_wrap()
-                    .gap_4()
-                    .child(
-                        StatCard::new("Cuentas", num_cuentas.to_string())
-                            .icon(IconName::Landmark)
-                            .hint("Registradas"),
-                    )
-                    .child(
-                        StatCard::new("Movimientos", num_movimientos.to_string())
-                            .icon(IconName::ArrowLeftRight)
-                            .hint("Histórico total"),
-                    )
-                    .child(
-                        StatCard::new("Categorías", num_categorias.to_string())
-                            .icon(IconName::Tags)
-                            .hint("Entradas y salidas"),
-                    )
-                    .child(
-                        StatCard::new("Monedas", num_monedas.to_string())
-                            .icon(IconName::Coins)
-                            .hint("Configuradas"),
-                    ),
-            )
-            .child(
-                v_flex()
-                    .gap_3()
-                    .child(
-                        div()
-                            .text_base()
-                            .font_semibold()
-                            .child("Últimos movimientos"),
-                    )
-                    .child(if recientes.is_empty() {
-                        EmptyState::new("No hay movimientos registrados todavía.")
-                            .into_any_element()
-                    } else {
-                        v_flex()
-                            .rounded(theme.radius_lg)
-                            .border_1()
-                            .border_color(theme.border)
-                            .overflow_hidden()
-                            .children(recientes.into_iter().enumerate().map(
-                                |(idx, (fecha, desc, cuenta, cat, clasif, estado, monto))| {
-                                    h_flex()
-                                        .w_full()
-                                        .items_center()
-                                        .justify_between()
-                                        .gap_4()
-                                        .px_4()
-                                        .py_3()
-                                        .when(idx > 0, |el| {
-                                            el.border_t_1().border_color(theme.border)
-                                        })
+                    .rounded(theme.radius_lg)
+                    .border_1()
+                    .border_color(theme.border)
+                    .overflow_hidden()
+                    .children(recientes.into_iter().enumerate().map(
+                        |(idx, (fecha, desc, cuenta, cat, clasif, estado, monto))| {
+                            h_flex()
+                                .w_full()
+                                .items_center()
+                                .justify_between()
+                                .gap_4()
+                                .px_4()
+                                .py_3()
+                                .when(idx > 0, |el| el.border_t_1().border_color(theme.border))
+                                .child(
+                                    v_flex()
+                                        .min_w_0()
+                                        .flex_1()
+                                        .overflow_hidden()
+                                        .gap_1()
                                         .child(
-                                            v_flex()
-                                                .min_w_0()
-                                                .flex_1()
+                                            div()
+                                                .text_sm()
+                                                .font_medium()
+                                                .text_color(theme.foreground)
                                                 .overflow_hidden()
-                                                .gap_1()
-                                                .child(
-                                                    div()
-                                                        .text_sm()
-                                                        .font_medium()
-                                                        .text_color(theme.foreground)
-                                                        .overflow_hidden()
-                                                        .whitespace_nowrap()
-                                                        .text_ellipsis()
-                                                        .child(if desc.is_empty() {
-                                                            "(Sin descripción)".to_string()
-                                                        } else {
-                                                            desc
-                                                        }),
-                                                )
-                                                .child(
-                                                    h_flex()
-                                                        .items_center()
-                                                        .gap_1()
-                                                        .text_xs()
-                                                        .text_color(theme.muted_foreground)
-                                                        .child(
-                                                            div()
-                                                                .font_family(
-                                                                    theme.mono_font_family.clone(),
-                                                                )
-                                                                .child(fecha),
-                                                        )
-                                                        .child(format!("· {} · {}", cuenta, cat)),
-                                                ),
+                                                .whitespace_nowrap()
+                                                .text_ellipsis()
+                                                .child(if desc.is_empty() {
+                                                    "(Sin descripción)".to_string()
+                                                } else {
+                                                    desc
+                                                }),
                                         )
                                         .child(
                                             h_flex()
                                                 .items_center()
-                                                .gap_2()
-                                                .flex_shrink_0()
-                                                .child(tag_clasificacion(&clasif))
-                                                .child(tag_estado(&estado))
+                                                .gap_1()
+                                                .text_xs()
+                                                .text_color(theme.muted_foreground)
                                                 .child(
                                                     div()
-                                                        .min_w(rems(10.5))
-                                                        .text_right()
-                                                        .text_sm()
-                                                        .font_semibold()
                                                         .font_family(theme.mono_font_family.clone())
-                                                        .text_color(theme.foreground)
-                                                        .child(monto),
-                                                ),
-                                        )
-                                },
-                            ))
-                            .into_any_element()
-                    }),
-            )
+                                                        .child(fecha),
+                                                )
+                                                .child(format!("· {} · {}", cuenta, cat)),
+                                        ),
+                                )
+                                .child(
+                                    h_flex()
+                                        .items_center()
+                                        .gap_2()
+                                        .flex_shrink_0()
+                                        .child(tag_clasificacion(&clasif))
+                                        .child(tag_estado(&estado))
+                                        .child(
+                                            div()
+                                                .min_w(rems(10.5))
+                                                .text_right()
+                                                .text_sm()
+                                                .font_semibold()
+                                                .font_family(theme.mono_font_family.clone())
+                                                .text_color(theme.foreground)
+                                                .child(monto),
+                                        ),
+                                )
+                        },
+                    ))
+                    .into_any_element()
+            }),
+    )
+}
+
+#[cfg(all(test, debug_assertions))]
+mod tests {
+    use super::ResumenView;
+    use crate::format::periodo_actual;
+    use crate::store::AppStore;
+    use gfp_config::{Configuracion, DirectorioApp};
+    use gpui_kit::{AppContext, Modifiers, TestAppContext, px, size};
+
+    #[gpui_kit::test]
+    fn resumen_muestra_tarjetas_y_navega_entre_meses(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = DirectorioApp::desde_raiz(tmp.path().to_owned()).unwrap();
+        let config = Configuracion::cargar(&dir).unwrap();
+        let store = AppStore::abrir(dir, config, ":memory:").unwrap();
+        let store = cx.new(|_| store);
+        store.update(cx, |s, cx| {
+            s.crear_moneda("COP".into(), 0, cx).unwrap();
+            s.crear_moneda("USD".into(), 2, cx).unwrap();
+        });
+        cx.update(gpui_kit::init);
+        let (vista, cx) = cx.add_window_view(|_, cx| ResumenView::new(store, cx));
+        cx.simulate_resize(size(px(1150.), px(980.)));
+        cx.update(|window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+        });
+        let disponible = cx.debug_bounds("Disponible").unwrap();
+        let patrimonio = cx.debug_bounds("Patrimonio neto").unwrap();
+        assert_eq!(disponible.top(), patrimonio.top());
+        assert!(disponible.right() <= patrimonio.left());
+        let anterior = cx.debug_bounds("mes-anterior").unwrap();
+        cx.simulate_click(anterior.center(), Modifiers::default());
+        assert_eq!(
+            vista.read_with(cx, |v, _| v.periodo),
+            periodo_actual().mes_anterior()
+        );
+        cx.update(|window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+        });
+        let hoy = cx.debug_bounds("mes-actual").unwrap();
+        cx.simulate_click(hoy.center(), Modifiers::default());
+        assert_eq!(vista.read_with(cx, |v, _| v.periodo), periodo_actual());
+        cx.simulate_resize(size(px(640.), px(980.)));
+        cx.update(|window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+        });
+        let disponible = cx.debug_bounds("Disponible").unwrap();
+        let patrimonio = cx.debug_bounds("Patrimonio neto").unwrap();
+        assert!(disponible.bottom() <= patrimonio.top());
+        assert!(patrimonio.right() <= px(640.));
     }
 }

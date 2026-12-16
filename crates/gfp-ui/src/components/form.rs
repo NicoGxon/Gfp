@@ -7,7 +7,7 @@ use gpui_kit::*;
 use crate::components::escala::{altura_maxima_menu, rem_seguro};
 
 /// La selección se identifica por su valor, no por el texto visible.
-pub fn desplegable<T: 'static, V: Copy + PartialEq + 'static>(
+pub fn desplegable<T: 'static, V: Clone + PartialEq + 'static>(
     id: &'static str,
     opciones: Vec<(V, String)>,
     seleccionado: V,
@@ -33,20 +33,16 @@ pub fn desplegable<T: 'static, V: Copy + PartialEq + 'static>(
             let min_w = rems(12.).to_pixels(rem).min(disponible);
             let max_w = rems(21.25).to_pixels(rem).min(disponible).max(min_w);
             let max_h = altura_maxima_menu(window, rems(14.));
-            menu = menu
-                .min_w(min_w)
-                .max_w(max_w)
-                .max_h(max_h)
-                .scrollable(true);
+            menu = menu.min_w(min_w).max_w(max_w).max_h(max_h).scrollable(true);
             for (valor, nombre) in &opciones {
-                let valor = *valor;
+                let valor = valor.clone();
                 let vista = vista.clone();
                 menu = menu.item(
                     PopupMenuItem::new(nombre.clone())
                         .checked(valor == seleccionado)
                         .on_click(move |_, _, cx| {
                             let _ = vista.update(cx, |this, cx| {
-                                elegir(this, valor);
+                                elegir(this, valor.clone());
                                 cx.notify();
                             });
                         }),

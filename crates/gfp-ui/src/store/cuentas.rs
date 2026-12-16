@@ -1,6 +1,4 @@
-use std::collections::BTreeMap;
-
-use gfp_dominio::entidades::{Cuenta, CuentaId, Moneda, NuevaCuenta, TipoCuenta};
+use gfp_dominio::entidades::{Cuenta, CuentaId, NuevaCuenta, TipoCuenta};
 use gfp_dominio::errores::ErrorFinanzas;
 use gfp_dominio::servicios::cuenta_servicio::ServicioCuentas;
 use gpui_kit::Context;
@@ -18,17 +16,6 @@ impl AppStore {
             .find(|c| c.id == id)
             .map(|c| c.nombre.clone())
             .unwrap_or_else(|| format!("Cuenta #{}", id))
-    }
-
-    pub fn totales_por_moneda(&self) -> Vec<(Moneda, i64)> {
-        let mut acumulados: BTreeMap<String, (Moneda, i64)> = BTreeMap::new();
-        for cuenta in &self.cuentas {
-            acumulados
-                .entry(cuenta.moneda.codigo.clone())
-                .and_modify(|(_, total)| *total = total.saturating_add(cuenta.saldo))
-                .or_insert_with(|| (cuenta.moneda.clone(), cuenta.saldo));
-        }
-        acumulados.into_values().collect()
     }
 
     pub fn crear_cuenta(

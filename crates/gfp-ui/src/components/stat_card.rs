@@ -10,6 +10,7 @@ pub struct StatCard {
     label: SharedString,
     value: SharedString,
     hint: Option<SharedString>,
+    hint_color: Option<Hsla>,
     icon: Option<IconName>,
 }
 
@@ -20,6 +21,7 @@ impl StatCard {
             label: label.into(),
             value: value.into(),
             hint: None,
+            hint_color: None,
             icon: None,
         }
     }
@@ -34,6 +36,11 @@ impl StatCard {
         self
     }
 
+    pub fn hint_color(mut self, color: Hsla) -> Self {
+        self.hint_color = Some(color);
+        self
+    }
+
     pub fn icon(mut self, icon: IconName) -> Self {
         self.icon = Some(icon);
         self
@@ -43,10 +50,13 @@ impl StatCard {
 impl RenderOnce for StatCard {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx.theme();
+        let largo = self.value.chars().count();
 
         v_flex()
-            .min_w(rems(13.25))
-            .flex_1()
+            .debug_selector(|| self.label.to_string())
+            .min_w_0()
+            .flex_grow(1.)
+            .flex_basis(rems(13.25))
             .gap_2()
             .p_4()
             .rounded(theme.radius_lg)
@@ -75,7 +85,9 @@ impl RenderOnce for StatCard {
             .child(
                 div()
                     .text_xl()
-                    .when(self.destacado, |el| el.text_2xl())
+                    .when(self.destacado && largo <= 12, |el| el.text_2xl())
+                    .when(largo > 14, |el| el.text_base())
+                    .when(largo > 18, |el| el.text_sm())
                     .font_semibold()
                     .font_family(theme.mono_font_family.clone())
                     .text_color(theme.foreground)
@@ -85,7 +97,7 @@ impl RenderOnce for StatCard {
                 el.child(
                     div()
                         .text_xs()
-                        .text_color(theme.muted_foreground)
+                        .text_color(self.hint_color.unwrap_or(theme.muted_foreground))
                         .child(hint),
                 )
             })

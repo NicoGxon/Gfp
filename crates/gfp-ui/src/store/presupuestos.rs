@@ -1,5 +1,3 @@
-use std::collections::BTreeMap;
-
 use gfp_dominio::entidades::{
     Moneda, PeriodoMensual, Presupuesto, PresupuestoId, ResumenPresupuestoMensual,
 };
@@ -24,20 +22,6 @@ impl AppStore {
         self.presupuestos
             .iter()
             .any(|p| p.periodo == periodo && p.monto.moneda.codigo == codigo_moneda)
-    }
-
-    /// Devuelve las monedas que tienen al menos una partida presupuestada en `periodo`,
-    /// ordenadas alfabéticamente por código.
-    pub fn monedas_con_presupuesto(&self, periodo: PeriodoMensual) -> Vec<Moneda> {
-        let mut por_codigo: BTreeMap<String, Moneda> = BTreeMap::new();
-        for p in &self.presupuestos {
-            if p.periodo == periodo {
-                por_codigo
-                    .entry(p.monto.moneda.codigo.clone())
-                    .or_insert_with(|| p.monto.moneda.clone());
-            }
-        }
-        por_codigo.into_values().collect()
     }
 
     pub fn resumen_presupuesto_mensual(

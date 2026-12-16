@@ -13,6 +13,7 @@ use crate::components::badges::{
     barra_progreso_presupuesto, color_diferencia_presupuesto, tag_estado_presupuesto, tag_flujo,
 };
 use crate::components::escala::ancho_en_rems;
+use crate::components::list::radio_interior_tabla;
 use crate::format::{formatear_diferencia_con_signo, formatear_dinero, formatear_porcentaje};
 use crate::store::AppStore;
 
@@ -24,18 +25,28 @@ const ANCHO_DIFERENCIA: Rems = rems(9.5);
 const ANCHO_PROGRESO: Rems = rems(12.5);
 const ANCHO_ACCIONES: Rems = rems(5.25);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+// El ancho disponible ya excluye el panel lateral y el espacio de la barra de scroll.
+// Se reservan 8 rem para categoría, los dos bordes, el padding y los huecos entre celdas.
+const HUECO: f32 = 0.75;
+const MIN_BASE: f32 =
+    8.0 + 2.25 + 3.0 * HUECO + ANCHO_ACCIONES.0 + ANCHO_PRESUPUESTADO.0 + ANCHO_REAL.0;
+const MIN_DIFERENCIA: f32 = MIN_BASE + HUECO + ANCHO_DIFERENCIA.0;
+const MIN_PROGRESO: f32 = MIN_DIFERENCIA + HUECO + ANCHO_PROGRESO.0;
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(super) struct ColumnasPresupuesto {
-    pub(super) diferencia: bool,
-    pub(super) progreso: bool,
+    importes: bool,
+    diferencia: bool,
+    progreso: bool,
 }
 
 impl ColumnasPresupuesto {
     pub(super) fn desde_ancho(ancho: Pixels, rem: Pixels) -> Self {
-        let rems_disponibles = ancho_en_rems(ancho, rem);
+        let disponible = ancho_en_rems(ancho, rem);
         Self {
-            diferencia: rems_disponibles >= 58.0,
-            progreso: rems_disponibles >= 68.0,
+            importes: disponible >= MIN_BASE,
+            diferencia: disponible >= MIN_DIFERENCIA,
+            progreso: disponible >= MIN_PROGRESO,
         }
     }
 }
@@ -78,25 +89,35 @@ pub(super) fn render_seccion_flujo(
         .gap_3()
         .px_4()
         .py_2()
+        .rounded_t(radio_interior_tabla(cx))
         .bg(theme.secondary)
         .text_xs()
         .font_semibold()
         .text_color(theme.muted_foreground)
-        .child(div().flex_1().min_w_0().child("Categoría"))
         .child(
             div()
-                .w(ANCHO_PRESUPUESTADO)
-                .flex_shrink_0()
-                .text_right()
-                .child("Presupuestado"),
+                .debug_selector(|| "pres-categoria".into())
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .child("Categoría"),
         )
-        .child(
-            div()
-                .w(ANCHO_REAL)
-                .flex_shrink_0()
-                .text_right()
-                .child("Real"),
-        )
+        .when(ctx.columnas.importes, |el| {
+            el.child(
+                div()
+                    .w(ANCHO_PRESUPUESTADO)
+                    .flex_shrink_0()
+                    .text_right()
+                    .child("Presupuestado"),
+            )
+            .child(
+                div()
+                    .w(ANCHO_REAL)
+                    .flex_shrink_0()
+                    .text_right()
+                    .child("Real"),
+            )
+        })
         .when(ctx.columnas.diferencia, |el| {
             el.child(
                 div()
@@ -110,15 +131,11 @@ pub(super) fn render_seccion_flujo(
             )
         })
         .when(ctx.columnas.progreso, |el| {
-            el.child(
-                div()
-                    .w(ANCHO_PROGRESO)
-                    .flex_shrink_0()
-                    .child("Ejecución"),
-            )
+            el.child(div().w(ANCHO_PROGRESO).flex_shrink_0().child("Ejecución"))
         })
         .child(
             div()
+                .debug_selector(|| "pres-acciones".into())
                 .w(ANCHO_ACCIONES)
                 .flex_shrink_0()
                 .text_right()
@@ -127,7 +144,8 @@ pub(super) fn render_seccion_flujo(
 
     let mut filas_elementos: Vec<AnyElement> = partidas
         .into_iter()
-        .map(|partida| render_fila_partida(ctx, partida, cx))
+        .enumerate()
+        .map(|(idx, partida)| render_fila_partida(ctx, partida, idx + 1 == num_filas, cx))
         .collect();
 
     if totales.sin_categoria > 0 {
@@ -140,10 +158,13 @@ pub(super) fn render_seccion_flujo(
     }
 
     v_flex()
+        .w_full()
+        .min_w_0()
         .gap_3()
         .child(
             h_flex()
                 .w_full()
+                .flex_wrap()
                 .items_center()
                 .justify_between()
                 .gap_3()
@@ -184,6 +205,7 @@ pub(super) fn render_seccion_flujo(
 fn render_fila_partida(
     ctx: &ContextoTablaPresupuesto<'_>,
     partida: EstadoPartidaPresupuesto,
+    ultima: bool,
     cx: &App,
 ) -> AnyElement {
     let theme = cx.theme();
@@ -279,6 +301,7 @@ fn render_fila_partida(
         .py_3()
         .border_t_1()
         .border_color(theme.border)
+        .when(ultima, |el| el.rounded_b(radio_interior_tabla(cx)))
         .hover(|el| el.bg(theme.secondary))
         .child(
             v_flex()
@@ -295,9 +318,24 @@ fn render_fila_partida(
                         .text_ellipsis()
                         .child(partida.categoria.nombre.clone()),
                 )
+                .when(!ctx.columnas.importes, |el| {
+                    el.child(
+                        div()
+                            .text_xs()
+                            .text_color(theme.muted_foreground)
+                            .child(format!("Presupuestado: {presupuestado_txt}")),
+                    )
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_semibold()
+                            .child(format!("Real: {real_txt}")),
+                    )
+                })
                 .when(!ctx.columnas.progreso, |el| {
                     el.child(
                         h_flex()
+                            .flex_wrap()
                             .items_center()
                             .gap_2()
                             .child(tag_estado_presupuesto(estado, &flujo))
@@ -313,31 +351,33 @@ fn render_fila_partida(
                     )
                 }),
         )
-        .child(
-            div()
-                .w(ANCHO_PRESUPUESTADO)
-                .flex_shrink_0()
-                .text_right()
-                .text_sm()
-                .font_family(theme.mono_font_family.clone())
-                .text_color(if partida.tiene_presupuesto() {
-                    theme.foreground
-                } else {
-                    theme.muted_foreground
-                })
-                .child(presupuestado_txt),
-        )
-        .child(
-            div()
-                .w(ANCHO_REAL)
-                .flex_shrink_0()
-                .text_right()
-                .text_sm()
-                .font_semibold()
-                .font_family(theme.mono_font_family.clone())
-                .text_color(theme.foreground)
-                .child(real_txt),
-        )
+        .when(ctx.columnas.importes, |el| {
+            el.child(
+                div()
+                    .w(ANCHO_PRESUPUESTADO)
+                    .flex_shrink_0()
+                    .text_right()
+                    .text_sm()
+                    .font_family(theme.mono_font_family.clone())
+                    .text_color(if partida.tiene_presupuesto() {
+                        theme.foreground
+                    } else {
+                        theme.muted_foreground
+                    })
+                    .child(presupuestado_txt),
+            )
+            .child(
+                div()
+                    .w(ANCHO_REAL)
+                    .flex_shrink_0()
+                    .text_right()
+                    .text_sm()
+                    .font_semibold()
+                    .font_family(theme.mono_font_family.clone())
+                    .text_color(theme.foreground)
+                    .child(real_txt),
+            )
+        })
         .when(ctx.columnas.diferencia, |el| {
             el.child(
                 div()
@@ -416,34 +456,40 @@ fn render_fila_sin_categoria(
                         .text_color(theme.muted_foreground)
                         .child("Sin categoría"),
                 )
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(theme.muted_foreground)
-                        .child("Movimientos completados sin categoría asignada"),
-                ),
+                .child(div().text_xs().text_color(theme.muted_foreground).child(
+                    if ctx.columnas.importes {
+                        "Movimientos completados sin categoría asignada".to_owned()
+                    } else {
+                        format!(
+                            "Real: {}",
+                            formatear_dinero(monto_real, ctx.moneda, ctx.formato)
+                        )
+                    },
+                )),
         )
-        .child(
-            div()
-                .w(ANCHO_PRESUPUESTADO)
-                .flex_shrink_0()
-                .text_right()
-                .text_sm()
-                .font_family(theme.mono_font_family.clone())
-                .text_color(theme.muted_foreground)
-                .child("—"),
-        )
-        .child(
-            div()
-                .w(ANCHO_REAL)
-                .flex_shrink_0()
-                .text_right()
-                .text_sm()
-                .font_semibold()
-                .font_family(theme.mono_font_family.clone())
-                .text_color(theme.foreground)
-                .child(formatear_dinero(monto_real, ctx.moneda, ctx.formato)),
-        )
+        .when(ctx.columnas.importes, |el| {
+            el.child(
+                div()
+                    .w(ANCHO_PRESUPUESTADO)
+                    .flex_shrink_0()
+                    .text_right()
+                    .text_sm()
+                    .font_family(theme.mono_font_family.clone())
+                    .text_color(theme.muted_foreground)
+                    .child("—"),
+            )
+            .child(
+                div()
+                    .w(ANCHO_REAL)
+                    .flex_shrink_0()
+                    .text_right()
+                    .text_sm()
+                    .font_semibold()
+                    .font_family(theme.mono_font_family.clone())
+                    .text_color(theme.foreground)
+                    .child(formatear_dinero(monto_real, ctx.moneda, ctx.formato)),
+            )
+        })
         .when(ctx.columnas.diferencia, |el| {
             el.child(
                 div()
@@ -476,19 +522,24 @@ mod tests {
 
     #[test]
     fn columnas_presupuesto_se_adaptan_al_ancho_disponible() {
-        let estrecha = ColumnasPresupuesto::desde_ancho(px(800.), px(16.));
+        let compacta = ColumnasPresupuesto::desde_ancho(px(510.), px(18.));
+        assert!(!compacta.importes);
+
+        let estrecha = ColumnasPresupuesto::desde_ancho(px(700.), px(18.));
+        assert!(estrecha.importes);
         assert!(!estrecha.diferencia);
         assert!(!estrecha.progreso);
 
-        let media = ColumnasPresupuesto::desde_ancho(px(960.), px(16.));
+        let media = ColumnasPresupuesto::desde_ancho(px(867.), px(18.));
         assert!(media.diferencia);
         assert!(!media.progreso);
 
-        let amplia = ColumnasPresupuesto::desde_ancho(px(1200.), px(16.));
+        let amplia = ColumnasPresupuesto::desde_ancho(px(1098.), px(18.));
         assert!(amplia.diferencia);
         assert!(amplia.progreso);
 
-        let fuente_grande = ColumnasPresupuesto::desde_ancho(px(1200.), px(24.));
+        let fuente_grande = ColumnasPresupuesto::desde_ancho(px(1098.), px(24.));
+        assert!(fuente_grande.importes);
         assert!(!fuente_grande.diferencia);
         assert!(!fuente_grande.progreso);
     }

@@ -4,6 +4,12 @@ use gpui_kit::component::{ActiveTheme, Sizable, h_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
+/// El recorte de GPUI es rectangular: el fondo de una celda de borde
+/// necesita su propio radio, descontando el borde exterior de un píxel.
+pub fn radio_interior_tabla(cx: &App) -> Pixels {
+    (cx.theme().radius_lg - px(1.)).max(px(0.))
+}
+
 type RowCallback = Box<dyn Fn(&mut Window, &mut App)>;
 
 /// Contenedor estándar para estados vacíos en listas o secciones.
