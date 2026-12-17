@@ -346,7 +346,7 @@ fn store_gestiona_presupuestos_copia_resumen_y_cambio_de_base(cx: &mut TestAppCo
         )
         .unwrap();
 
-        let resumen = s.resumen_presupuesto_mensual(dic, &usd);
+        let resumen = s.resumen_presupuesto_mensual(dic, &usd).unwrap();
         assert_eq!(resumen.ingresos.presupuestado, 300_000);
         assert_eq!(resumen.gastos.presupuestado, 60_000);
         assert_eq!(resumen.gastos.real, 45_000);

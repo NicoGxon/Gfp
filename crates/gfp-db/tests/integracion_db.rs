@@ -1188,7 +1188,8 @@ fn presupuestos_persistencia_copia_resumen_e_integridad_en_sqlite() {
             &ServicioCategorias::listar(&repo_cat).unwrap(),
             &ServicioPresupuestos::listar(&repo_pres).unwrap(),
             &ServicioMovimientos::listar(&repo_mov).unwrap(),
-        );
+        )
+        .unwrap();
 
         assert_eq!(resumen.ingresos.presupuestado, 300_000);
         assert_eq!(resumen.ingresos.real, 310_000);

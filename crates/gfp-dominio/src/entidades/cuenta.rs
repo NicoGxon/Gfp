@@ -1,5 +1,6 @@
 use std::fmt;
 
+use crate::aritmetica::{restar_importe, sumar_importe};
 use crate::errores::ErrorFinanzas;
 
 use super::{Dinero, DireccionFlujo, Moneda};
@@ -61,10 +62,7 @@ impl Cuenta {
 
         match tipo {
             DireccionFlujo::Entrada => {
-                self.saldo = self
-                    .saldo
-                    .checked_add(monto.monto)
-                    .ok_or(ErrorFinanzas::DesbordamientoMonto)?;
+                self.saldo = sumar_importe(self.saldo, monto.monto)?;
             }
             DireccionFlujo::Salida => {
                 if self.tipo != TipoCuenta::TarjetaCredito && self.saldo < monto.monto {
@@ -74,10 +72,7 @@ impl Cuenta {
                         monto_requerido: monto.monto,
                     });
                 }
-                self.saldo = self
-                    .saldo
-                    .checked_sub(monto.monto)
-                    .ok_or(ErrorFinanzas::DesbordamientoMonto)?;
+                self.saldo = restar_importe(self.saldo, monto.monto)?;
             }
         }
         Ok(())

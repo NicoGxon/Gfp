@@ -1,3 +1,5 @@
+use crate::aritmetica::diferencia_no_negativos;
+
 use super::{Categoria, Moneda, PeriodoMensual};
 
 /// Saldos de hoy, independientes del período seleccionado.
@@ -28,12 +30,15 @@ impl ActividadMensual {
     }
 
     pub fn balance(&self) -> i64 {
-        self.ingresos - self.gastos
+        diferencia_no_negativos(self.ingresos, self.gastos)
     }
 
     /// Porcentaje de ingresos no gastados. Puede ser negativo si hay déficit.
     pub fn tasa_ahorro(&self) -> Option<f64> {
-        (self.ingresos > 0).then(|| self.balance() as f64 / self.ingresos as f64 * 100.0)
+        (self.ingresos > 0).then(|| {
+            let balance = i128::from(self.ingresos) - i128::from(self.gastos);
+            balance as f64 / self.ingresos as f64 * 100.0
+        })
     }
 }
 

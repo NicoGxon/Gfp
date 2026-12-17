@@ -13,16 +13,27 @@ pub fn formatear_dinero(monto: i64, moneda: &Moneda, formato: FormatoNumero) -> 
     )
 }
 
+pub fn formatear_dinero_absoluto(monto: i64, moneda: &Moneda, formato: FormatoNumero) -> String {
+    format!(
+        "{} {}",
+        formatear_magnitud(monto.unsigned_abs(), moneda.decimales, formato),
+        moneda.codigo
+    )
+}
+
 pub fn formatear_monto_editable(monto: i64, decimales: u8, formato: FormatoNumero) -> String {
-    let (miles, decimal) = formato.separadores();
     let signo = if monto < 0 { "-" } else { "" };
-    let cifras = format!(
-        "{:0width$}",
-        monto.unsigned_abs(),
-        width = decimales as usize + 1
-    );
+    format!(
+        "{signo}{}",
+        formatear_magnitud(monto.unsigned_abs(), decimales, formato)
+    )
+}
+
+fn formatear_magnitud(magnitud: u64, decimales: u8, formato: FormatoNumero) -> String {
+    let (miles, decimal) = formato.separadores();
+    let cifras = format!("{:0width$}", magnitud, width = decimales as usize + 1);
     let (entero, fraccion) = cifras.split_at(cifras.len() - decimales as usize);
-    let mut salida = format!("{signo}{}", agrupar(entero, miles));
+    let mut salida = agrupar(entero, miles);
     if !fraccion.is_empty() {
         salida.push(decimal);
         salida.push_str(fraccion);
@@ -193,7 +204,7 @@ pub fn etiqueta_desviacion_flujo(
             } else {
                 format!(
                     "Excedido: {}",
-                    formatear_dinero(diferencia.saturating_abs(), moneda, formato)
+                    formatear_dinero_absoluto(diferencia, moneda, formato)
                 )
             }
         }
@@ -206,7 +217,7 @@ pub fn etiqueta_desviacion_flujo(
             } else {
                 format!(
                     "Faltante: {}",
-                    formatear_dinero(diferencia.saturating_abs(), moneda, formato)
+                    formatear_dinero_absoluto(diferencia, moneda, formato)
                 )
             }
         }
@@ -396,6 +407,23 @@ mod tests {
         assert_eq!(
             mensaje_pendientes_excluidos(2, false).as_deref(),
             Some("2 movimientos pendientes en este mes no se incluyen en el real hasta completarse.")
+        );
+
+        let cop = Moneda {
+            codigo: "COP".into(),
+            decimales: 0,
+        };
+        assert_eq!(
+            formatear_dinero_absoluto(i64::MIN, &cop, PuntoDecimal),
+            "9,223,372,036,854,775,808 COP"
+        );
+        assert_eq!(
+            etiqueta_desviacion_flujo(i64::MIN, &DireccionFlujo::Salida, &cop, PuntoDecimal),
+            "Excedido: 9,223,372,036,854,775,808 COP"
+        );
+        assert_eq!(
+            etiqueta_desviacion_flujo(i64::MIN, &DireccionFlujo::Entrada, &cop, ComaDecimal),
+            "Faltante: 9.223.372.036.854.775.808 COP"
         );
     }
 }

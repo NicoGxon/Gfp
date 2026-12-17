@@ -2,6 +2,7 @@ use std::fmt;
 
 use chrono::{Datelike, NaiveDate};
 
+use crate::aritmetica::{diferencia_no_negativos, importe_desde_i128};
 use crate::errores::ErrorFinanzas;
 
 use super::{Categoria, CategoriaId, Dinero, DireccionFlujo, Moneda};
@@ -108,8 +109,8 @@ pub enum EstadoEjecucionPresupuesto {
 
 fn calcular_diferencia(flujo: &DireccionFlujo, presupuestado: i64, real: i64) -> i64 {
     match flujo {
-        DireccionFlujo::Salida => presupuestado.saturating_sub(real),
-        DireccionFlujo::Entrada => real.saturating_sub(presupuestado),
+        DireccionFlujo::Salida => diferencia_no_negativos(presupuestado, real),
+        DireccionFlujo::Entrada => diferencia_no_negativos(real, presupuestado),
     }
 }
 
@@ -215,18 +216,18 @@ pub struct ResumenPresupuestoMensual {
 
 impl ResumenPresupuestoMensual {
     pub fn balance_presupuestado(&self) -> i64 {
-        self.ingresos
-            .presupuestado
-            .saturating_sub(self.gastos.presupuestado)
+        diferencia_no_negativos(self.ingresos.presupuestado, self.gastos.presupuestado)
     }
 
     pub fn balance_real(&self) -> i64 {
-        self.ingresos.real.saturating_sub(self.gastos.real)
+        diferencia_no_negativos(self.ingresos.real, self.gastos.real)
     }
 
-    pub fn diferencia_balance(&self) -> i64 {
-        self.balance_real()
-            .saturating_sub(self.balance_presupuestado())
+    pub fn diferencia_balance(&self) -> Result<i64, ErrorFinanzas> {
+        let real = i128::from(self.ingresos.real) - i128::from(self.gastos.real);
+        let presupuestado =
+            i128::from(self.ingresos.presupuestado) - i128::from(self.gastos.presupuestado);
+        importe_desde_i128(real - presupuestado)
     }
 
     pub fn tiene_presupuestos(&self) -> bool {

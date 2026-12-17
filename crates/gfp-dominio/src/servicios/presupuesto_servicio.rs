@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 
+use crate::aritmetica::acumular_positivo;
 use crate::entidades::{
     Categoria, CategoriaId, ClasificacionTransaccion, Dinero, DireccionFlujo,
     EstadoPartidaPresupuesto, EstadoTransaccion, Moneda, Movimiento, NuevoPresupuesto,
@@ -199,13 +200,16 @@ impl ServicioPresupuestos {
         categorias: &[Categoria],
         presupuestos: &[Presupuesto],
         movimientos: &[Movimiento],
-    ) -> ResumenPresupuestoMensual {
+    ) -> Result<ResumenPresupuestoMensual, ErrorFinanzas> {
         let categorias_por_id: HashMap<CategoriaId, &Categoria> =
             categorias.iter().map(|c| (c.id, c)).collect();
 
         let mut presupuestos_por_cat: HashMap<CategoriaId, &Presupuesto> = HashMap::new();
         for presupuesto in presupuestos {
             if presupuesto.periodo == periodo && presupuesto.monto.moneda.codigo == moneda.codigo {
+                if presupuesto.monto.monto <= 0 {
+                    return Err(ErrorFinanzas::MontoInvalido(presupuesto.monto.monto));
+                }
                 presupuestos_por_cat.insert(presupuesto.categoria_id, presupuesto);
             }
         }
@@ -228,6 +232,10 @@ impl ServicioPresupuestos {
                 ClasificacionTransaccion::Transferencia => continue,
             };
 
+            if movimiento.monto.monto <= 0 {
+                return Err(ErrorFinanzas::MontoInvalido(movimiento.monto.monto));
+            }
+
             if movimiento.estado != EstadoTransaccion::Completado {
                 movimientos_pendientes_excluidos += 1;
                 continue;
@@ -238,7 +246,7 @@ impl ServicioPresupuestos {
                 DireccionFlujo::Salida => &mut gastos,
             };
 
-            totales.real = totales.real.saturating_add(movimiento.monto.monto);
+            acumular_positivo(&mut totales.real, movimiento.monto.monto)?;
 
             match movimiento.categoria_id {
                 Some(cat_id)
@@ -247,11 +255,10 @@ impl ServicioPresupuestos {
                         .is_some_and(|c| c.tipo == flujo) =>
                 {
                     let acumulado = reales_por_cat.entry(cat_id).or_insert(0);
-                    *acumulado = acumulado.saturating_add(movimiento.monto.monto);
+                    acumular_positivo(acumulado, movimiento.monto.monto)?;
                 }
                 _ => {
-                    totales.sin_categoria =
-                        totales.sin_categoria.saturating_add(movimiento.monto.monto);
+                    acumular_positivo(&mut totales.sin_categoria, movimiento.monto.monto)?;
                 }
             }
         }
@@ -265,15 +272,19 @@ impl ServicioPresupuestos {
                 continue;
             }
 
-            let presupuestado = presupuesto.map(|p| p.monto.monto).unwrap_or(0);
-            match categoria.tipo {
-                DireccionFlujo::Entrada => {
-                    ingresos.presupuestado = ingresos.presupuestado.saturating_add(presupuestado);
+            let presupuestado = if let Some(partida) = presupuesto {
+                match categoria.tipo {
+                    DireccionFlujo::Entrada => {
+                        acumular_positivo(&mut ingresos.presupuestado, partida.monto.monto)?;
+                    }
+                    DireccionFlujo::Salida => {
+                        acumular_positivo(&mut gastos.presupuestado, partida.monto.monto)?;
+                    }
                 }
-                DireccionFlujo::Salida => {
-                    gastos.presupuestado = gastos.presupuestado.saturating_add(presupuestado);
-                }
-            }
+                partida.monto.monto
+            } else {
+                0
+            };
 
             partidas.push(EstadoPartidaPresupuesto {
                 presupuesto_id: presupuesto.map(|p| p.id),
@@ -291,14 +302,14 @@ impl ServicioPresupuestos {
             ))
         });
 
-        ResumenPresupuestoMensual {
+        Ok(ResumenPresupuestoMensual {
             periodo,
             moneda,
             ingresos,
             gastos,
             partidas,
             movimientos_pendientes_excluidos,
-        }
+        })
     }
 }
 

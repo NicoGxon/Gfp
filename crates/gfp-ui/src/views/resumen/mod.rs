@@ -240,4 +240,65 @@ mod tests {
         assert!(disponible.bottom() <= patrimonio.top());
         assert!(patrimonio.right() <= px(640.));
     }
+
+    #[gpui_kit::test]
+    fn resumen_muestra_error_de_presupuesto_sin_perder_filtros(cx: &mut TestAppContext) {
+        use gfp_dominio::entidades::DireccionFlujo;
+        use gfp_dominio::servicios::presupuesto_servicio::SolicitudPresupuesto;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = DirectorioApp::desde_raiz(tmp.path().to_owned()).unwrap();
+        let config = Configuracion::cargar(&dir).unwrap();
+        let store = AppStore::abrir(dir, config, ":memory:").unwrap();
+        let store = cx.new(|_| store);
+        let periodo = periodo_actual();
+        store.update(cx, |s, cx| {
+            s.crear_moneda("COP".into(), 0, cx).unwrap();
+            s.crear_moneda("USD".into(), 2, cx).unwrap();
+            let cat_a = s
+                .crear_categoria("Vivienda".into(), DireccionFlujo::Salida, cx)
+                .unwrap();
+            let cat_b = s
+                .crear_categoria("Comida".into(), DireccionFlujo::Salida, cx)
+                .unwrap();
+            s.definir_presupuesto(
+                SolicitudPresupuesto {
+                    periodo,
+                    categoria_id: cat_a.id,
+                    codigo_moneda: "USD".into(),
+                    monto: i64::MAX,
+                },
+                cx,
+            )
+            .unwrap();
+            s.definir_presupuesto(
+                SolicitudPresupuesto {
+                    periodo,
+                    categoria_id: cat_b.id,
+                    codigo_moneda: "USD".into(),
+                    monto: 1,
+                },
+                cx,
+            )
+            .unwrap();
+        });
+        cx.update(gpui_kit::init);
+        let (vista, cx) = cx.add_window_view(|_, cx| {
+            let mut v = ResumenView::new(store, cx);
+            v.moneda_codigo = Some("USD".into());
+            v
+        });
+        cx.simulate_resize(size(px(1150.), px(980.)));
+        cx.update(|window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+        });
+        assert!(cx.debug_bounds("Disponible").is_some());
+        assert!(cx.debug_bounds("Presupuesto de gastos").is_some());
+        assert!(cx.debug_bounds("error-banner").is_some());
+        vista.read_with(cx, |v, _| {
+            assert_eq!(v.periodo, periodo);
+            assert_eq!(v.moneda_codigo.as_deref(), Some("USD"));
+        });
+    }
 }

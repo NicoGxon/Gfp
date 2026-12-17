@@ -95,6 +95,7 @@ pub fn form_field(
 pub fn error_banner(mensaje: impl Into<SharedString>, cx: &App) -> impl IntoElement {
     let theme = cx.theme();
     div()
+        .debug_selector(|| "error-banner".into())
         .bg(theme.danger.opacity(0.08))
         .px_3()
         .py_2()

@@ -2082,7 +2082,8 @@ fn calcular_resumen_mensual_cruza_ingresos_y_gastos_solo_completados() {
         &categorias,
         &presupuestos,
         &movimientos,
-    );
+    )
+    .unwrap();
 
     // Totales de ingresos
     assert_eq!(resumen.ingresos.presupuestado, 300_000);
@@ -2107,7 +2108,7 @@ fn calcular_resumen_mensual_cruza_ingresos_y_gastos_solo_completados() {
     // Balance: presupuestado = 300k - 70k = 230k; real = 320k - 86k = 234k (+4k favorable)
     assert_eq!(resumen.balance_presupuestado(), 230_000);
     assert_eq!(resumen.balance_real(), 234_000);
-    assert_eq!(resumen.diferencia_balance(), 4_000);
+    assert_eq!(resumen.diferencia_balance(), Ok(4_000));
     assert_eq!(resumen.movimientos_pendientes_excluidos, 1);
     assert!(resumen.tiene_presupuestos());
 

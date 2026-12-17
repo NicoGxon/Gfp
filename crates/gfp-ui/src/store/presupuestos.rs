@@ -28,7 +28,7 @@ impl AppStore {
         &self,
         periodo: PeriodoMensual,
         moneda: &Moneda,
-    ) -> ResumenPresupuestoMensual {
+    ) -> Result<ResumenPresupuestoMensual, ErrorFinanzas> {
         ServicioPresupuestos::calcular_resumen_mensual(
             periodo,
             moneda.clone(),

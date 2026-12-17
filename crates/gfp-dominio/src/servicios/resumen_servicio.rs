@@ -3,6 +3,7 @@ use std::collections::HashMap;
 
 use chrono::Datelike;
 
+use crate::aritmetica::{acumular_positivo, importe_desde_i128};
 use crate::entidades::{
     ActividadMensual, Categoria, ClasificacionTransaccion, ComparacionMensual, Cuenta,
     DireccionFlujo, EstadoTransaccion, GastoPorCategoria, Moneda, Movimiento, NaiveDate,
@@ -56,8 +57,8 @@ impl ServicioResumen {
             if mov.estado == EstadoTransaccion::Pendiente {
                 if mes == periodo {
                     match flujo {
-                        DireccionFlujo::Entrada => acumular(&mut por_cobrar, monto)?,
-                        DireccionFlujo::Salida => acumular(&mut por_pagar, monto)?,
+                        DireccionFlujo::Entrada => acumular_positivo(&mut por_cobrar, monto)?,
+                        DireccionFlujo::Salida => acumular_positivo(&mut por_pagar, monto)?,
                     }
                 }
                 continue;
@@ -71,7 +72,7 @@ impl ServicioResumen {
                 let id = mov
                     .categoria_id
                     .filter(|id| categorias_salida.contains_key(id));
-                acumular(gastos.entry(id).or_default(), monto)?;
+                acumular_positivo(gastos.entry(id).or_default(), monto)?;
             }
             if comparacion
                 .hasta_dia
@@ -95,9 +96,11 @@ impl ServicioResumen {
         gastos_por_categoria
             .sort_by_key(|g| (Reverse(g.monto), g.categoria.as_ref().map(|c| c.id)));
 
-        let balance = historico[historico.len() - 1].balance();
-        let balance_proyectado =
-            importe(i128::from(balance) + i128::from(por_cobrar) - i128::from(por_pagar))?;
+        let actual = historico[historico.len() - 1];
+        let balance_proyectado = importe_desde_i128(
+            i128::from(actual.ingresos) - i128::from(actual.gastos) + i128::from(por_cobrar)
+                - i128::from(por_pagar),
+        )?;
         Ok(ResumenFinanciero {
             moneda,
             situacion,
@@ -124,17 +127,11 @@ fn situacion_actual(cuentas: &[Cuenta], moneda: &Moneda) -> Result<SituacionActu
         }
     }
     Ok(SituacionActual {
-        disponible: importe(disponible)?,
-        inversiones: importe(inversiones)?,
-        deudas: importe(deudas)?,
-        patrimonio: importe(patrimonio)?,
+        disponible: importe_desde_i128(disponible)?,
+        inversiones: importe_desde_i128(inversiones)?,
+        deudas: importe_desde_i128(deudas)?,
+        patrimonio: importe_desde_i128(patrimonio)?,
     })
-}
-
-fn importe(valor: i128) -> Result<i64, ErrorFinanzas> {
-    valor
-        .try_into()
-        .map_err(|_| ErrorFinanzas::DesbordamientoMonto)
 }
 
 fn sumar_actividad(
@@ -143,17 +140,7 @@ fn sumar_actividad(
     monto: i64,
 ) -> Result<(), ErrorFinanzas> {
     match flujo {
-        DireccionFlujo::Entrada => acumular(&mut actividad.ingresos, monto),
-        DireccionFlujo::Salida => acumular(&mut actividad.gastos, monto),
+        DireccionFlujo::Entrada => acumular_positivo(&mut actividad.ingresos, monto),
+        DireccionFlujo::Salida => acumular_positivo(&mut actividad.gastos, monto),
     }
-}
-
-fn acumular(total: &mut i64, monto: i64) -> Result<(), ErrorFinanzas> {
-    if monto <= 0 {
-        return Err(ErrorFinanzas::MontoInvalido(monto));
-    }
-    *total = total
-        .checked_add(monto)
-        .ok_or(ErrorFinanzas::DesbordamientoMonto)?;
-    Ok(())
 }
