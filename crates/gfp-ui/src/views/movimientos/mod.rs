@@ -70,7 +70,7 @@ impl MovimientosView {
         cx.notify();
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, debug_assertions))]
     pub(crate) fn establecer_filtro_cuenta_prueba(
         &mut self,
         cuenta_id: Option<CuentaId>,
@@ -80,12 +80,12 @@ impl MovimientosView {
         cx.notify();
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, debug_assertions))]
     pub(crate) fn filtro_cuenta_prueba(&self) -> Option<CuentaId> {
         self.filtro_cuenta
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, debug_assertions))]
     pub(crate) fn filtro_mes_prueba(&self) -> Option<&FiltroMovimientos> {
         self.filtro_mes.as_ref()
     }

@@ -799,3 +799,59 @@ fn resumen_y_presupuesto_coinciden_en_escenarios_complejos() {
     assert_eq!(r_vacio.movimientos_pendientes, 0);
     assert_eq!(p_vacio.movimientos_pendientes_excluidos, 0);
 }
+
+#[test]
+fn presupuesto_excedido_excluye_pendientes_del_real_y_conserva_ejecucion_exacta() {
+    use gfp_dominio::entidades::EstadoEjecucionPresupuesto;
+
+    let hoy = fecha(2026, 3, 15);
+    let periodo = PeriodoMensual::desde_fecha(hoy);
+    let categorias = [Categoria {
+        id: CategoriaId(1),
+        nombre: "Servicios".into(),
+        tipo: DireccionFlujo::Salida,
+    }];
+    let presupuestos = [Presupuesto {
+        id: PresupuestoId(1),
+        periodo,
+        categoria_id: CategoriaId(1),
+        monto: Dinero {
+            monto: 25_000,
+            moneda: cop(),
+        },
+    }];
+    let movimientos = [
+        gasto(hoy, 45_000, Some(1)),
+        Movimiento {
+            estado: EstadoTransaccion::Pendiente,
+            ..gasto(hoy, 5_000, Some(1))
+        },
+    ];
+
+    let combinado = ServicioResumen::calcular_con_presupuesto(
+        periodo,
+        hoy,
+        cop(),
+        &[],
+        &categorias,
+        &presupuestos,
+        &movimientos,
+    )
+    .unwrap();
+    let pres = combinado.presupuesto.unwrap();
+
+    assert_eq!(combinado.financiero.actividad().gastos, 45_000);
+    assert_eq!(combinado.financiero.por_pagar, 5_000);
+    assert_eq!(combinado.financiero.movimientos_pendientes, 1);
+    assert_eq!(combinado.financiero.balance_proyectado, -50_000);
+
+    assert_eq!(pres.gastos.presupuestado, 25_000);
+    assert_eq!(pres.gastos.real, 45_000);
+    assert_eq!(pres.gastos.porcentaje_ejecucion(), Some(180.0));
+    assert_eq!(pres.gastos.diferencia(&DireccionFlujo::Salida), -20_000);
+    assert_eq!(
+        pres.gastos.estado(&DireccionFlujo::Salida),
+        EstadoEjecucionPresupuesto::Excedido
+    );
+    assert_eq!(pres.movimientos_pendientes_excluidos, 1);
+}

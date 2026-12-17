@@ -65,7 +65,7 @@ impl PresupuestoView {
         cx.notify();
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, debug_assertions))]
     pub(crate) fn seleccion_prueba(&self) -> (PeriodoMensual, Option<&str>) {
         (
             self.seleccion.periodo,

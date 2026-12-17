@@ -48,7 +48,7 @@ impl ResumenView {
         }
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, debug_assertions))]
     pub(crate) fn establecer_seleccion_prueba(
         &mut self,
         periodo: PeriodoMensual,
@@ -60,7 +60,7 @@ impl ResumenView {
         cx.notify();
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, debug_assertions))]
     pub(crate) fn seleccion_prueba(&self) -> (PeriodoMensual, Option<&str>) {
         (
             self.seleccion.periodo,
