@@ -11,21 +11,22 @@ use crate::components::badges::{tag_clasificacion, tag_estado};
 use crate::format::formatear_dinero;
 use crate::store::AppStore;
 
-const LIMITE: usize = 5;
+pub(super) const LIMITE: usize = 5;
 
-pub(super) fn render(store: &AppStore, mes: FiltroMensual, cx: &Context<ResumenView>) -> Div {
+pub(super) fn render(
+    store: &AppStore,
+    recientes: &[Movimiento],
+    mes: FiltroMensual,
+    cx: &Context<ResumenView>,
+) -> Div {
     let tema = cx.theme();
     let subtitulo = mes.etiqueta();
     let filtro = FiltroMovimientos {
         mes,
         solo_pendientes: false,
     };
-    let filas: Vec<_> = store
-        .movimientos()
+    let filas: Vec<_> = recientes
         .iter()
-        .rev()
-        .filter(|m| filtro.contiene(m))
-        .take(LIMITE)
         .enumerate()
         .map(|(i, m)| fila(store, m, i, cx))
         .collect();

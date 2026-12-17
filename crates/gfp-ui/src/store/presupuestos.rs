@@ -34,7 +34,7 @@ impl AppStore {
             moneda.clone(),
             &self.categorias,
             &self.presupuestos,
-            &self.movimientos,
+            self.movimientos_del_periodo(periodo),
         )
     }
 

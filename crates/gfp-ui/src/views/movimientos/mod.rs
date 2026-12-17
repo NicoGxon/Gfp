@@ -161,8 +161,13 @@ impl Render for MovimientosView {
             ColumnasVisibles::desde_ancho(window.viewport_size().width, window.rem_size());
         let store = self.store.read(cx);
 
-        let filas: Vec<FilaMovimiento> = store
-            .movimientos()
+        let origen = self
+            .filtro_mes
+            .as_ref()
+            .map(|f| store.movimientos_del_periodo(f.mes.periodo))
+            .unwrap_or_else(|| store.movimientos());
+
+        let filas: Vec<FilaMovimiento> = origen
             .iter()
             .rev()
             .filter(|m| self.coincide(m))

@@ -353,18 +353,18 @@ fn store_gestiona_presupuestos_copia_resumen_y_cambio_de_base(cx: &mut TestAppCo
         assert_eq!(resumen.movimientos_pendientes_excluidos, 1);
 
         let hoy = NaiveDate::from_ymd_opt(2026, 12, 10).unwrap();
-        let combinado = s.resumen_con_presupuesto(dic, hoy, &usd).unwrap();
-        let actual = &combinado.financiero;
-        assert_eq!(combinado.presupuesto, Ok(resumen.clone()));
+        let datos = s.datos_resumen(dic, hoy, &usd, 5).unwrap();
+        let actual = &datos.financiero;
+        assert_eq!(datos.presupuesto, Ok(resumen.clone()));
         assert_eq!(actual.movimientos_pendientes, 1);
-        let previo = s.resumen_con_presupuesto(nov, hoy, &usd).unwrap().financiero;
+        let previo = s.datos_resumen(nov, hoy, &usd, 5).unwrap().financiero;
         assert_eq!(actual.situacion.disponible, 55_000);
         assert_eq!(previo.situacion, actual.situacion);
         assert_eq!(actual.actividad().gastos, resumen.gastos.real);
         assert_eq!(actual.por_pagar, 20_000);
         assert_eq!(previo.actividad().gastos, 0);
         assert_eq!(
-            s.resumen_con_presupuesto(dic, hoy, &eur)
+            s.datos_resumen(dic, hoy, &eur, 5)
                 .unwrap()
                 .financiero
                 .actividad()
@@ -380,4 +380,434 @@ fn store_gestiona_presupuestos_copia_resumen_y_cambio_de_base(cx: &mut TestAppCo
         s.crear_base_datos("otra", cx).unwrap();
         assert!(s.presupuestos().is_empty());
     });
+}
+
+#[gpui_kit::test]
+fn store_mantiene_indices_y_fronteras_coherentes_tras_mutaciones_y_cambio_de_base(
+    cx: &mut TestAppContext,
+) {
+    use gfp_dominio::entidades::{
+        ClasificacionTransaccion, Dinero, DireccionFlujo, EstadoTransaccion, Moneda, NaiveDate,
+        NuevaCuenta, PeriodoMensual, TipoCuenta,
+    };
+    use gfp_dominio::servicios::movimiento_servicio::SolicitudMovimiento;
+    use gfp_dominio::servicios::transferencia_servicio::SolicitudTransferencia;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = DirectorioApp::desde_raiz(tmp.path().to_owned()).unwrap();
+    let ruta = dir.ruta_database("coherencia.db");
+    let config = Configuracion::cargar(&dir).unwrap();
+    let store = AppStore::abrir(dir, config, ruta.to_string_lossy().to_string()).unwrap();
+    let store = cx.new(|_| store);
+
+    let cop = Moneda {
+        codigo: "COP".into(),
+        decimales: 0,
+    };
+    let usd = Moneda {
+        codigo: "USD".into(),
+        decimales: 2,
+    };
+    let f = |y, m, d| NaiveDate::from_ymd_opt(y, m, d).unwrap();
+
+    store.update(cx, |s, cx| {
+        s.crear_moneda("COP".into(), 0, cx).unwrap();
+        s.crear_moneda("USD".into(), 2, cx).unwrap();
+
+        let cta1 = s
+            .crear_cuenta(
+                NuevaCuenta {
+                    nombre: "Banco A".into(),
+                    tipo: TipoCuenta::Banco,
+                    moneda: cop.clone(),
+                    saldo: 1_000_000,
+                },
+                cx,
+            )
+            .unwrap();
+        let cta2 = s
+            .crear_cuenta(
+                NuevaCuenta {
+                    nombre: "Efectivo B".into(),
+                    tipo: TipoCuenta::Efectivo,
+                    moneda: cop.clone(),
+                    saldo: 200_000,
+                },
+                cx,
+            )
+            .unwrap();
+        let cta_usd = s
+            .crear_cuenta(
+                NuevaCuenta {
+                    nombre: "Cuenta USD".into(),
+                    tipo: TipoCuenta::Banco,
+                    moneda: usd.clone(),
+                    saldo: 50_000,
+                },
+                cx,
+            )
+            .unwrap();
+        let cat = s
+            .crear_categoria("Alimentación".into(), DireccionFlujo::Salida, cx)
+            .unwrap();
+
+        let mut registrar = |s: &mut AppStore, fecha, monto, moneda: &Moneda, cta, cat_id, desc: &str| {
+            s.registrar_movimiento(
+                SolicitudMovimiento {
+                    cuenta_id: cta,
+                    categoria_id: cat_id,
+                    fecha,
+                    monto: Dinero {
+                        monto,
+                        moneda: moneda.clone(),
+                    },
+                    transaccion: ClasificacionTransaccion::Gasto,
+                    tipo: DireccionFlujo::Salida,
+                    descripcion: desc.into(),
+                    estado: EstadoTransaccion::Completado,
+                },
+                cx,
+            )
+            .unwrap()
+        };
+
+        // Fronteras de año, febrero bisiesto y múltiples movimientos en el mismo día
+        registrar(s, f(2023, 12, 31), 100, &cop, cta1.id, Some(cat.id), "Dic 31");
+        registrar(s, f(2024, 1, 1), 200, &cop, cta1.id, Some(cat.id), "Ene 1");
+        registrar(s, f(2024, 1, 31), 300, &cop, cta1.id, Some(cat.id), "Ene 31");
+        registrar(s, f(2024, 2, 1), 400, &cop, cta1.id, Some(cat.id), "Feb 1");
+        registrar(s, f(2024, 2, 29), 500, &cop, cta1.id, Some(cat.id), "Feb 29");
+        let m1 = registrar(s, f(2024, 3, 1), 10, &cop, cta1.id, Some(cat.id), "Mar 1");
+        let m2 = registrar(s, f(2024, 3, 15), 20, &cop, cta1.id, Some(cat.id), "Mar 15 a");
+        let m3 = registrar(s, f(2024, 3, 15), 30, &cop, cta1.id, Some(cat.id), "Mar 15 b");
+        let m4 = registrar(s, f(2024, 3, 20), 40, &cop, cta1.id, Some(cat.id), "Mar 20");
+        let m5 = registrar(s, f(2024, 3, 25), 50, &cop, cta1.id, Some(cat.id), "Mar 25");
+        let m6 = registrar(s, f(2024, 3, 31), 60, &cop, cta1.id, Some(cat.id), "Mar 31");
+        registrar(s, f(2024, 3, 31), 999, &usd, cta_usd.id, Some(cat.id), "Mar 31 USD");
+        registrar(s, f(2024, 4, 1), 700, &cop, cta1.id, Some(cat.id), "Abr 1");
+
+        // Febrero bisiesto: solo 2024-02-01 y 2024-02-29
+        let feb = PeriodoMensual::nuevo(2024, 2).unwrap();
+        assert_eq!(s.movimientos_del_periodo(feb).len(), 2);
+        let pres_feb = s.resumen_presupuesto_mensual(feb, &cop).unwrap();
+        assert_eq!(pres_feb.gastos.real, 900);
+
+        // Marzo: gasto 210 COP, histórico de 6 meses incluye dic 2023 y feb 2024, excluye abr 2024
+        let mar = PeriodoMensual::nuevo(2024, 3).unwrap();
+        let res_mar = s.datos_resumen(mar, f(2024, 4, 10), &cop, 5).unwrap();
+        assert_eq!(res_mar.financiero.actividad().gastos, 210);
+        assert_eq!(res_mar.financiero.historico[2].gastos, 100); // dic 2023
+        assert_eq!(res_mar.financiero.historico[3].gastos, 500); // ene 2024
+        assert_eq!(res_mar.financiero.historico[4].gastos, 900); // feb 2024
+        // Recientes de marzo COP: 5 más recientes ordenados descendentemente por (fecha, id), sin USD
+        let recientes_ids: Vec<_> = res_mar.recientes.iter().map(|m| m.id).collect();
+        assert_eq!(recientes_ids, vec![m6.id, m5.id, m4.id, m3.id, m2.id]);
+
+        // Nombres tras renombrar cuenta y categoría
+        assert_eq!(s.nombre_cuenta(cta1.id), "Banco A");
+        assert_eq!(s.categoria_movimiento(&m1), "Alimentación");
+        s.actualizar_cuenta(cta1.id, "Banco Renombrado".into(), TipoCuenta::Banco, cx)
+            .unwrap();
+        s.actualizar_categoria(cat.id, "Comida".into(), DireccionFlujo::Salida, cx)
+            .unwrap();
+        assert_eq!(s.nombre_cuenta(cta1.id), "Banco Renombrado");
+        assert_eq!(s.categoria_movimiento(&m1), "Comida");
+
+        // Transferencia, edición, eliminación y recarga mantienen índices y totales al día
+        s.transferir(
+            SolicitudTransferencia {
+                origen_id: cta1.id,
+                destino_id: cta2.id,
+                fecha: f(2024, 3, 28),
+                monto: 1_000,
+                descripcion: "Ahorro".into(),
+            },
+            cx,
+        )
+        .unwrap();
+        s.actualizar_movimiento(
+            m6.id,
+            SolicitudMovimiento {
+                cuenta_id: cta1.id,
+                categoria_id: Some(cat.id),
+                fecha: f(2024, 3, 31),
+                monto: Dinero {
+                    monto: 80,
+                    moneda: cop.clone(),
+                },
+                transaccion: ClasificacionTransaccion::Gasto,
+                tipo: DireccionFlujo::Salida,
+                descripcion: "Mar 31 editado".into(),
+                estado: EstadoTransaccion::Completado,
+            },
+            cx,
+        )
+        .unwrap();
+        s.eliminar_movimiento(m1.id, cx).unwrap();
+        s.recargar(cx);
+
+        let res_mar_post = s.datos_resumen(mar, f(2024, 4, 10), &cop, 5).unwrap();
+        // 210 - 10 (m1 eliminado) + 20 (m6 60->80) = 220 (transferencia no cuenta como gasto)
+        assert_eq!(res_mar_post.financiero.actividad().gastos, 220);
+
+        // Cambiar de base con IDs coincidentes no arrastra nombres ni movimientos previos
+        s.crear_base_datos("segunda", cx).unwrap();
+        s.crear_moneda("COP".into(), 0, cx).unwrap();
+        let cta_otra = s
+            .crear_cuenta(
+                NuevaCuenta {
+                    nombre: "Caja Nueva".into(),
+                    tipo: TipoCuenta::Efectivo,
+                    moneda: cop.clone(),
+                    saldo: 50,
+                },
+                cx,
+            )
+            .unwrap();
+        assert_eq!(cta_otra.id, cta1.id);
+        assert_eq!(s.nombre_cuenta(cta_otra.id), "Caja Nueva");
+        assert!(s.movimientos().is_empty());
+    });
+}
+
+/// Medición reproducible de rendimiento del store (SQLite, cálculo y búsquedas) con datos sintéticos.
+/// Ejecutar con: `cargo test --release --locked -p gfp-ui store::tests::medir_rendimiento_store -- --ignored --nocapture`
+#[gpui_kit::test]
+#[ignore]
+fn medir_rendimiento_store(cx: &mut TestAppContext) {
+    use std::time::Instant;
+
+    use gfp_db::BaseDatosSqlite;
+    use gfp_dominio::entidades::{
+        CategoriaId, ClasificacionTransaccion, CuentaId, Dinero, DireccionFlujo, EstadoTransaccion,
+        Moneda, NaiveDate, NuevaCategoria, NuevaCuenta, NuevoMovimiento, NuevoPresupuesto,
+        PeriodoMensual, TipoCuenta,
+    };
+    use gfp_dominio::repositorios::{
+        RepositorioCategorias, RepositorioCuentas, RepositorioMonedas, RepositorioMovimientos,
+        RepositorioPresupuestos,
+    };
+    use gfp_dominio::servicios::movimiento_servicio::SolicitudMovimiento;
+
+    let cop = Moneda {
+        codigo: "COP".into(),
+        decimales: 0,
+    };
+    let usd = Moneda {
+        codigo: "USD".into(),
+        decimales: 2,
+    };
+    let hoy = NaiveDate::from_ymd_opt(2026, 12, 15).unwrap();
+    let mes_reciente = PeriodoMensual::nuevo(2026, 12).unwrap();
+    let mes_antiguo = PeriodoMensual::nuevo(2023, 6).unwrap();
+
+    for volumen in [1_000usize, 10_000, 100_000] {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = DirectorioApp::desde_raiz(tmp.path().to_owned()).unwrap();
+        let ruta_db = dir.ruta_database("bench.db");
+        let ruta_str = ruta_db.to_string_lossy().to_string();
+
+        // Poblar SQLite sintético en una transacción: 2 monedas, 12 cuentas, 30 categorías, 60 meses.
+        let mut cuenta_ids_cop = Vec::new();
+        let mut cat_gasto_ids = Vec::new();
+        let mut cat_ingreso_ids = Vec::new();
+        {
+            let db = BaseDatosSqlite::abrir(&ruta_str).unwrap();
+            db.ejecutar_en_transaccion(|| {
+                let mut repo_mon = db.monedas();
+                let mut repo_cta = db.cuentas();
+                let mut repo_cat = db.categorias();
+                let mut repo_pres = db.presupuestos();
+                let mut repo_mov = db.movimientos();
+
+                repo_mon.guardar(cop.clone())?;
+                repo_mon.guardar(usd.clone())?;
+
+                for i in 0..12 {
+                    let moneda = if i < 8 { cop.clone() } else { usd.clone() };
+                    let tipo = match i % 4 {
+                        0 => TipoCuenta::Efectivo,
+                        1 => TipoCuenta::Banco,
+                        2 => TipoCuenta::Inversion,
+                        _ => TipoCuenta::TarjetaCredito,
+                    };
+                    let c = repo_cta.guardar(NuevaCuenta {
+                        nombre: format!("Cuenta {i:02}"),
+                        tipo,
+                        moneda,
+                        saldo: if i % 4 == 3 { -50_000 } else { 500_000 },
+                    })?;
+                    if i < 8 {
+                        cuenta_ids_cop.push(c.id);
+                    }
+                }
+
+                for i in 0..30 {
+                    let tipo = if i < 22 {
+                        DireccionFlujo::Salida
+                    } else {
+                        DireccionFlujo::Entrada
+                    };
+                    let cat = repo_cat.guardar(NuevaCategoria {
+                        nombre: format!("Categoría {i:02}"),
+                        tipo: tipo.clone(),
+                    })?;
+                    if tipo == DireccionFlujo::Salida {
+                        cat_gasto_ids.push(cat.id);
+                    } else {
+                        cat_ingreso_ids.push(cat.id);
+                    }
+                }
+
+                for periodo in [mes_reciente, mes_antiguo] {
+                    for &cat_id in cat_gasto_ids.iter().take(12) {
+                        repo_pres.guardar(NuevoPresupuesto {
+                            periodo,
+                            categoria_id: cat_id,
+                            monto: Dinero {
+                                monto: 200_000,
+                                moneda: cop.clone(),
+                            },
+                        })?;
+                    }
+                }
+
+                // Distribuir movimientos deterministamente en 60 meses (2022-01..=2026-12)
+                for idx in 0..volumen {
+                    let mes_offset = (idx % 60) as i32;
+                    let anio = 2022 + mes_offset / 12;
+                    let mes = (mes_offset % 12) as u32 + 1;
+                    let dia = (idx % 28) as u32 + 1;
+                    let fecha = NaiveDate::from_ymd_opt(anio, mes, dia).unwrap();
+                    let es_usd = idx % 5 == 0;
+                    let moneda = if es_usd { usd.clone() } else { cop.clone() };
+                    let cuenta_id = if es_usd {
+                        CuentaId(9 + (idx % 4) as i64)
+                    } else {
+                        cuenta_ids_cop[idx % cuenta_ids_cop.len()]
+                    };
+                    let (transaccion, tipo, categoria_id) = match idx % 10 {
+                        0 => (
+                            ClasificacionTransaccion::Transferencia,
+                            DireccionFlujo::Salida,
+                            None,
+                        ),
+                        1 | 2 => (
+                            ClasificacionTransaccion::Ingreso,
+                            DireccionFlujo::Entrada,
+                            Some(cat_ingreso_ids[idx % cat_ingreso_ids.len()]),
+                        ),
+                        9 => (
+                            ClasificacionTransaccion::Gasto,
+                            DireccionFlujo::Salida,
+                            None,
+                        ),
+                        _ => (
+                            ClasificacionTransaccion::Gasto,
+                            DireccionFlujo::Salida,
+                            Some(cat_gasto_ids[idx % cat_gasto_ids.len()]),
+                        ),
+                    };
+                    let estado = if idx % 17 == 0 {
+                        EstadoTransaccion::Pendiente
+                    } else {
+                        EstadoTransaccion::Completado
+                    };
+                    repo_mov.guardar(NuevoMovimiento {
+                        fecha,
+                        monto: Dinero {
+                            monto: 1_000 + (idx % 9_000) as i64,
+                            moneda,
+                        },
+                        cuenta_id,
+                        categoria_id,
+                        transaccion,
+                        tipo,
+                        descripcion: format!("Mov {idx}"),
+                        estado,
+                        movimiento_asociado_id: None,
+                    })?;
+                }
+                Ok(())
+            })
+            .unwrap();
+        }
+
+        let t_carga = Instant::now();
+        let config = Configuracion::cargar(&dir).unwrap();
+        let store = AppStore::abrir(dir, config, &ruta_str).unwrap();
+        let ms_carga = t_carga.elapsed().as_secs_f64() * 1000.0;
+
+        let store = cx.new(|_| store);
+
+        let iters = 20u32;
+        let (ms_res_reciente, ms_res_antiguo, ms_presupuesto, ms_nombres) =
+            store.read_with(cx, |s, _| {
+                let t = Instant::now();
+                let mut acc = 0i64;
+                for _ in 0..iters {
+                    let r = s.datos_resumen(mes_reciente, hoy, &cop, 5).unwrap();
+                    acc = acc.wrapping_add(
+                        r.financiero.actividad().gastos + r.recientes.len() as i64,
+                    );
+                }
+                let ms_res_reciente = t.elapsed().as_secs_f64() * 1000.0 / f64::from(iters);
+
+                let t = Instant::now();
+                for _ in 0..iters {
+                    let r = s.datos_resumen(mes_antiguo, hoy, &cop, 5).unwrap();
+                    acc = acc.wrapping_add(
+                        r.financiero.actividad().gastos + r.recientes.len() as i64,
+                    );
+                }
+                let ms_res_antiguo = t.elapsed().as_secs_f64() * 1000.0 / f64::from(iters);
+
+                let t = Instant::now();
+                for _ in 0..iters {
+                    let p = s.resumen_presupuesto_mensual(mes_reciente, &cop).unwrap();
+                    acc = acc.wrapping_add(p.gastos.real);
+                }
+                let ms_presupuesto = t.elapsed().as_secs_f64() * 1000.0 / f64::from(iters);
+
+                // Resolución de nombres sobre las filas del mes reciente
+                let filas_mes = s.movimientos_del_periodo(mes_reciente);
+                let t = Instant::now();
+                let mut bytes = 0usize;
+                for _ in 0..iters {
+                    for m in filas_mes {
+                        bytes += s.nombre_cuenta(m.cuenta_id).len();
+                        bytes += s.categoria_movimiento(m).len();
+                    }
+                }
+                let ms_nombres = t.elapsed().as_secs_f64() * 1000.0 / f64::from(iters);
+                std::hint::black_box((acc, bytes));
+                (ms_res_reciente, ms_res_antiguo, ms_presupuesto, ms_nombres)
+            });
+
+        let t_mut = Instant::now();
+        store.update(cx, |s, cx| {
+            s.registrar_movimiento(
+                SolicitudMovimiento {
+                    cuenta_id: cuenta_ids_cop[0],
+                    categoria_id: Some(CategoriaId(cat_gasto_ids[0].0)),
+                    fecha: hoy,
+                    monto: Dinero {
+                        monto: 5_000,
+                        moneda: cop.clone(),
+                    },
+                    transaccion: ClasificacionTransaccion::Gasto,
+                    tipo: DireccionFlujo::Salida,
+                    descripcion: "Mutación bench".into(),
+                    estado: EstadoTransaccion::Completado,
+                },
+                cx,
+            )
+            .unwrap();
+        });
+        let ms_mut = t_mut.elapsed().as_secs_f64() * 1000.0;
+
+        println!(
+            "BENCH n={volumen:>7} | carga={ms_carga:7.2}ms | res_reciente={ms_res_reciente:6.3}ms | res_antiguo={ms_res_antiguo:6.3}ms | presupuesto={ms_presupuesto:6.3}ms | nombres_mes={ms_nombres:6.3}ms | mutacion={ms_mut:7.2}ms"
+        );
+    }
 }

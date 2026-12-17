@@ -23,9 +23,9 @@ impl AppStore {
         match movimiento.categoria_id {
             None => "Sin categoría".to_string(),
             Some(cat_id) => self
-                .categorias
-                .iter()
-                .find(|c| c.id == cat_id)
+                .categorias_por_id
+                .get(&cat_id)
+                .and_then(|&idx| self.categorias.get(idx))
                 .map(|c| c.nombre.clone())
                 .unwrap_or_else(|| format!("Categoría #{}", cat_id)),
         }

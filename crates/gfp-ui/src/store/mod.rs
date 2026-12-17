@@ -8,11 +8,13 @@ mod presupuestos;
 #[cfg(test)]
 mod tests;
 
+use std::collections::HashMap;
+
 use gfp_config::{AparienciaConfig, Configuracion, DirectorioApp};
 use gfp_db::BaseDatosSqlite;
 use gfp_dominio::entidades::{
-    Categoria, Cuenta, Moneda, Movimiento, NaiveDate, PeriodoMensual, Presupuesto,
-    ResumenConPresupuesto,
+    Categoria, CategoriaId, Cuenta, CuentaId, Moneda, Movimiento, NaiveDate, PeriodoMensual,
+    Presupuesto, ResumenFinanciero, ResumenPresupuestoMensual,
 };
 use gfp_dominio::errores::ErrorFinanzas;
 use gfp_dominio::servicios::categoria_servicio::ServicioCategorias;
@@ -29,10 +31,18 @@ pub enum AppStoreEvent {
     BaseDatosCambiada,
 }
 
+pub struct DatosResumen {
+    pub financiero: ResumenFinanciero,
+    pub presupuesto: Result<ResumenPresupuestoMensual, ErrorFinanzas>,
+    pub recientes: Vec<Movimiento>,
+}
+
 pub(super) struct DatosCargados {
     monedas: Vec<Moneda>,
     categorias: Vec<Categoria>,
+    categorias_por_id: HashMap<CategoriaId, usize>,
     cuentas: Vec<Cuenta>,
+    cuentas_por_id: HashMap<CuentaId, usize>,
     movimientos: Vec<Movimiento>,
     presupuestos: Vec<Presupuesto>,
 }
@@ -44,7 +54,9 @@ pub struct AppStore {
     ruta_db: String,
     monedas: Vec<Moneda>,
     categorias: Vec<Categoria>,
+    categorias_por_id: HashMap<CategoriaId, usize>,
     cuentas: Vec<Cuenta>,
+    cuentas_por_id: HashMap<CuentaId, usize>,
     movimientos: Vec<Movimiento>,
     presupuestos: Vec<Presupuesto>,
     ultimo_error: Option<String>,
@@ -67,7 +79,9 @@ impl AppStore {
             ruta_db,
             monedas: Vec::new(),
             categorias: Vec::new(),
+            categorias_por_id: HashMap::new(),
             cuentas: Vec::new(),
+            cuentas_por_id: HashMap::new(),
             movimientos: Vec::new(),
             presupuestos: Vec::new(),
             ultimo_error: None,
@@ -84,21 +98,69 @@ impl AppStore {
         cx.notify();
     }
 
-    pub fn resumen_con_presupuesto(
+    /// Devuelve el subslice de movimientos dentro de `[desde, hasta]` (inclusive),
+    /// aprovechando el orden `(fecha, id)` establecido en `cargar_desde`.
+    pub fn movimientos_entre(&self, desde: PeriodoMensual, hasta: PeriodoMensual) -> &[Movimiento] {
+        if desde > hasta || self.movimientos.is_empty() {
+            return &[];
+        }
+        let Some(fecha_inicio) = NaiveDate::from_ymd_opt(desde.anio(), u32::from(desde.mes()), 1)
+        else {
+            return &[];
+        };
+        let inicio = self.movimientos.partition_point(|m| m.fecha < fecha_inicio);
+        let siguiente = hasta.mes_siguiente();
+        let fin = match NaiveDate::from_ymd_opt(siguiente.anio(), u32::from(siguiente.mes()), 1) {
+            Some(fecha_fin_exclusiva) => {
+                inicio
+                    + self.movimientos[inicio..]
+                        .partition_point(|m| m.fecha < fecha_fin_exclusiva)
+            }
+            None => self.movimientos.len(),
+        };
+        &self.movimientos[inicio..fin]
+    }
+
+    pub fn movimientos_del_periodo(&self, periodo: PeriodoMensual) -> &[Movimiento] {
+        self.movimientos_entre(periodo, periodo)
+    }
+
+    /// Entrega en una sola consulta las cifras financieras, la comparativa presupuestaria
+    /// y los movimientos recientes del mes y moneda elegidos.
+    pub fn datos_resumen(
         &self,
         periodo: PeriodoMensual,
         hoy: NaiveDate,
         moneda: &Moneda,
-    ) -> Result<ResumenConPresupuesto, ErrorFinanzas> {
-        ServicioResumen::calcular_con_presupuesto(
+        limite_recientes: usize,
+    ) -> Result<DatosResumen, ErrorFinanzas> {
+        let mut inicio_ventana = periodo;
+        for _ in 0..5 {
+            inicio_ventana = inicio_ventana.mes_anterior();
+        }
+        let movimientos_ventana = self.movimientos_entre(inicio_ventana, periodo);
+        let combinado = ServicioResumen::calcular_con_presupuesto(
             periodo,
             hoy,
             moneda.clone(),
             &self.cuentas,
             &self.categorias,
             &self.presupuestos,
-            &self.movimientos,
-        )
+            movimientos_ventana,
+        )?;
+        let recientes = self
+            .movimientos_del_periodo(periodo)
+            .iter()
+            .rev()
+            .filter(|m| m.monto.moneda.codigo == moneda.codigo)
+            .take(limite_recientes)
+            .cloned()
+            .collect();
+        Ok(DatosResumen {
+            financiero: combinado.financiero,
+            presupuesto: combinado.presupuesto,
+            recientes,
+        })
     }
 
     pub fn directorio(&self) -> &DirectorioApp {
@@ -153,10 +215,24 @@ impl AppStore {
         // Ordenar al cargar, no en cada render. El id desempata los movimientos del mismo día.
         let mut movimientos = ServicioMovimientos::listar(&repo_movimientos)?;
         movimientos.sort_unstable_by_key(|m| (m.fecha, m.id));
+        let categorias = ServicioCategorias::listar(&repo_categorias)?;
+        let categorias_por_id = categorias
+            .iter()
+            .enumerate()
+            .map(|(idx, c)| (c.id, idx))
+            .collect();
+        let cuentas = ServicioCuentas::listar(&repo_cuentas)?;
+        let cuentas_por_id = cuentas
+            .iter()
+            .enumerate()
+            .map(|(idx, c)| (c.id, idx))
+            .collect();
         Ok(DatosCargados {
             monedas: ServicioMonedas::listar(&repo_monedas)?,
-            categorias: ServicioCategorias::listar(&repo_categorias)?,
-            cuentas: ServicioCuentas::listar(&repo_cuentas)?,
+            categorias,
+            categorias_por_id,
+            cuentas,
+            cuentas_por_id,
             movimientos,
             presupuestos: ServicioPresupuestos::listar(&repo_presupuestos)?,
         })
@@ -165,7 +241,9 @@ impl AppStore {
     pub(super) fn aplicar_datos(&mut self, datos: DatosCargados) {
         self.monedas = datos.monedas;
         self.categorias = datos.categorias;
+        self.categorias_por_id = datos.categorias_por_id;
         self.cuentas = datos.cuentas;
+        self.cuentas_por_id = datos.cuentas_por_id;
         self.movimientos = datos.movimientos;
         self.presupuestos = datos.presupuestos;
         self.ultimo_error = None;

@@ -121,15 +121,15 @@ impl Render for ResumenView {
                 cx,
             )));
         let hoy = Local::now().date_naive();
-        let combinado = match store.resumen_con_presupuesto(self.periodo, hoy, moneda) {
-            Ok(combinado) => combinado,
+        let datos = match store.datos_resumen(self.periodo, hoy, moneda, recientes::LIMITE) {
+            Ok(datos) => datos,
             Err(error) => {
                 return pagina
                     .child(situacion)
                     .child(actividad.child(error_banner(error.to_string(), cx)));
             }
         };
-        let resumen = &combinado.financiero;
+        let resumen = &datos.financiero;
         let formato = store.formato_numero();
         let filtro = FiltroMensual {
             periodo: self.periodo,
@@ -149,12 +149,12 @@ impl Render for ResumenView {
             .child(graficos::render(resumen, formato, cx))
             .child(presupuesto::render(
                 resumen,
-                &combinado.presupuesto,
+                &datos.presupuesto,
                 &filtro,
                 formato,
                 cx,
             ))
-            .child(recientes::render(store, filtro, cx))
+            .child(recientes::render(store, &datos.recientes, filtro, cx))
     }
 }
 

@@ -11,9 +11,9 @@ impl AppStore {
     }
 
     pub fn nombre_cuenta(&self, id: CuentaId) -> String {
-        self.cuentas
-            .iter()
-            .find(|c| c.id == id)
+        self.cuentas_por_id
+            .get(&id)
+            .and_then(|&idx| self.cuentas.get(idx))
             .map(|c| c.nombre.clone())
             .unwrap_or_else(|| format!("Cuenta #{}", id))
     }
