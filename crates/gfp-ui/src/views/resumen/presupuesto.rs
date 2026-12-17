@@ -1,39 +1,30 @@
 use gfp_config::FormatoNumero;
 use gfp_dominio::entidades::{
-    DireccionFlujo, EstadoPartidaPresupuesto, ResumenFinanciero, ResumenPresupuestoMensual,
+    DireccionFlujo, EstadoPartidaPresupuesto, ResumenPresupuestoMensual,
 };
 use gfp_dominio::errores::ErrorFinanzas;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{ActiveTheme, Disableable, Sizable, StyledExt, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, Sizable, StyledExt, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
-use super::{FiltroMensual, FiltroMovimientos, ResumenEvent, ResumenView, panel};
+use super::{FiltroMensual, ResumenEvent, ResumenView, fila_metrica, panel};
 use crate::components::badges::{barra_progreso_presupuesto, color_diferencia_presupuesto};
 use crate::components::form::error_banner;
-use crate::format::{formatear_diferencia_con_signo, formatear_dinero, formatear_dinero_absoluto};
+use crate::format::{
+    formatear_dinero, formatear_dinero_absoluto, formatear_porcentaje_decimal,
+};
 
 pub(super) fn render(
-    resumen: &ResumenFinanciero,
     presupuesto: &Result<ResumenPresupuestoMensual, ErrorFinanzas>,
     filtro: &FiltroMensual,
     formato: FormatoNumero,
     cx: &Context<ResumenView>,
 ) -> Div {
     let mes = filtro.etiqueta();
-    let cantidad_pendientes = resumen.movimientos_pendientes;
-    let subtitulo = match cantidad_pendientes {
-        0 => format!("{mes} · Sin pendientes"),
-        1 => format!("{mes} · 1 movimiento"),
-        n => format!("{mes} · {n} movimientos"),
-    };
     let ir_presupuesto = ResumenEvent::IrAPresupuesto(filtro.clone());
-    let ir_pendientes = ResumenEvent::IrAMovimientos(FiltroMovimientos {
-        mes: filtro.clone(),
-        solo_pendientes: true,
-    });
     let etiqueta_presupuesto = match presupuesto {
         Ok(p) if p.gastos.presupuestado > 0 => "Ver presupuesto",
         Ok(_) => "Configurar presupuesto",
@@ -46,54 +37,16 @@ pub(super) fn render(
         .icon(IconName::ChartPie)
         .label(etiqueta_presupuesto)
         .on_click(cx.listener(move |_, _, _, cx| cx.emit(ir_presupuesto.clone())));
-    let boton_pendientes = Button::new("resumen-ir-pendientes")
-        .debug_selector(|| "resumen-ir-pendientes".into())
-        .outline()
-        .small()
-        .icon(IconName::ArrowLeftRight)
-        .label("Ver pendientes")
-        .disabled(cantidad_pendientes == 0)
-        .on_click(cx.listener(move |_, _, _, cx| cx.emit(ir_pendientes.clone())));
-    let cuerpo_presupuesto = match presupuesto {
+    let cuerpo = match presupuesto {
         Ok(p) => ejecucion(p, formato, cx),
         Err(error) => v_flex()
             .flex_grow(1.)
             .child(error_banner(error.to_string(), cx)),
     };
 
-    h_flex()
-        .w_full()
-        .flex_wrap()
-        .items_stretch()
-        .gap_4()
-        .child(
-            panel("Presupuesto de gastos", mes, rems(20.), cx)
-                .child(cuerpo_presupuesto)
-                .child(h_flex().justify_end().child(boton_presupuesto)),
-        )
-        .child(
-            panel("Pendientes del mes", subtitulo, rems(26.), cx)
-                .child(pendientes(resumen, formato, cx))
-                .child(h_flex().justify_end().child(boton_pendientes)),
-        )
-}
-
-fn fila(etiqueta: &'static str, importe: String, color: Hsla, cx: &App) -> Div {
-    let tema = cx.theme();
-    h_flex()
-        .w_full()
-        .flex_wrap()
-        .justify_between()
-        .gap_2()
-        .text_sm()
-        .child(div().text_color(tema.muted_foreground).child(etiqueta))
-        .child(
-            div()
-                .font_medium()
-                .font_family(tema.mono_font_family.clone())
-                .text_color(color)
-                .child(importe),
-        )
+    panel("Presupuesto de gastos", mes, rems(20.), cx)
+        .child(cuerpo)
+        .child(h_flex().justify_end().child(boton_presupuesto))
 }
 
 fn excedidas(partidas: &[EstadoPartidaPresupuesto]) -> Option<String> {
@@ -113,7 +66,7 @@ fn ejecucion(presupuesto: &ResumenPresupuestoMensual, formato: FormatoNumero, cx
     let tema = cx.theme();
     let gastos = &presupuesto.gastos;
     let dinero = |monto| formatear_dinero(monto, &presupuesto.moneda, formato);
-    let cuerpo = v_flex().flex_grow(1.).gap_2().child(fila(
+    let cuerpo = v_flex().flex_grow(1.).gap_2().child(fila_metrica(
         "Gastado",
         dinero(gastos.real),
         tema.foreground,
@@ -132,7 +85,7 @@ fn ejecucion(presupuesto: &ResumenPresupuestoMensual, formato: FormatoNumero, cx
     let etiqueta = if diferencia < 0 { "Exceso" } else { "Restante" };
     let color = color_diferencia_presupuesto(diferencia, tema.foreground, cx);
     cuerpo
-        .child(fila(
+        .child(fila_metrica(
             "Presupuestado",
             dinero(gastos.presupuestado),
             tema.foreground,
@@ -151,10 +104,10 @@ fn ejecucion(presupuesto: &ResumenPresupuestoMensual, formato: FormatoNumero, cx
                     div()
                         .text_xs()
                         .font_semibold()
-                        .child(super::indicadores::porcentaje(pct, formato, false)),
+                        .child(formatear_porcentaje_decimal(pct, formato, false)),
                 ),
         )
-        .child(fila(
+        .child(fila_metrica(
             etiqueta,
             formatear_dinero_absoluto(diferencia, &presupuesto.moneda, formato),
             color,
@@ -172,45 +125,6 @@ fn ejecucion(presupuesto: &ResumenPresupuestoMensual, formato: FormatoNumero, cx
                     .tooltip(move |window, cx| Tooltip::new(aviso.clone()).build(window, cx)),
             )
         })
-}
-
-fn pendientes(resumen: &ResumenFinanciero, formato: FormatoNumero, cx: &App) -> Div {
-    let tema = cx.theme();
-    let importe = |monto| formatear_diferencia_con_signo(monto, &resumen.moneda, formato);
-    let color = |monto| color_diferencia_presupuesto(monto, tema.foreground, cx);
-    let proyectado = resumen.balance_proyectado;
-    v_flex()
-        .flex_grow(1.)
-        .gap_2()
-        .child(fila(
-            "Balance real",
-            importe(resumen.actividad().balance()),
-            tema.foreground,
-            cx,
-        ))
-        .child(fila(
-            "Por cobrar",
-            importe(resumen.por_cobrar),
-            color(resumen.por_cobrar),
-            cx,
-        ))
-        .child(fila(
-            "Por pagar",
-            importe(-resumen.por_pagar),
-            color(-resumen.por_pagar),
-            cx,
-        ))
-        .child(
-            fila(
-                "Balance proyectado",
-                importe(proyectado),
-                color(proyectado),
-                cx,
-            )
-            .border_t_1()
-            .border_color(tema.border)
-            .pt_2(),
-        )
 }
 
 #[cfg(test)]

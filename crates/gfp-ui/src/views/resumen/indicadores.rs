@@ -5,7 +5,10 @@ use gpui_kit::component::{ActiveTheme, h_flex, v_flex};
 use gpui_kit::*;
 
 use crate::components::StatCard;
-use crate::format::{formatear_diferencia_con_signo, formatear_dinero, formatear_periodo};
+use crate::format::{
+    formatear_diferencia_con_signo, formatear_dinero, formatear_periodo,
+    formatear_porcentaje_decimal,
+};
 
 pub(super) fn situacion(resumen: &ResumenFinanciero, formato: FormatoNumero) -> impl IntoElement {
     let saldos = resumen.situacion;
@@ -47,28 +50,6 @@ pub(super) fn situacion(resumen: &ResumenFinanciero, formato: FormatoNumero) -> 
         )
 }
 
-/// A diferencia de la ejecución de un presupuesto, el ahorro y las variaciones admiten negativos.
-pub(super) fn porcentaje(valor: f64, formato: FormatoNumero, con_signo: bool) -> String {
-    let (_, decimal) = formato.separadores();
-    let cifra = format!("{:.1}", valor.abs());
-    let cifra = cifra.strip_suffix(".0").unwrap_or(&cifra);
-    let signo = if valor < 0.0 {
-        "-"
-    } else if con_signo && valor > 0.0 {
-        "+"
-    } else {
-        ""
-    };
-    if cifra == "0" && valor != 0.0 {
-        return if valor < 0.0 {
-            format!("> -0{decimal}1 %")
-        } else {
-            format!("< 0{decimal}1 %")
-        };
-    }
-    format!("{signo}{} %", cifra.replace('.', &decimal.to_string()))
-}
-
 fn con_variacion(
     tarjeta: StatCard,
     variacion: Option<f64>,
@@ -87,7 +68,7 @@ fn con_variacion(
                 cx.theme().danger
             };
             tarjeta
-                .hint(porcentaje(valor, formato, true))
+                .hint(formatear_porcentaje_decimal(valor, formato, true))
                 .hint_color(color)
         }
     }
@@ -119,7 +100,10 @@ pub(super) fn actividad(
     )
     .icon(IconName::ArrowUpRight);
     let ahorro = match actividad.tasa_ahorro() {
-        Some(tasa) => format!("Tasa de ahorro: {}", porcentaje(tasa, formato, false)),
+        Some(tasa) => format!(
+            "Tasa de ahorro: {}",
+            formatear_porcentaje_decimal(tasa, formato, false)
+        ),
         None => "Tasa de ahorro: sin ingresos".to_string(),
     };
     let balance = StatCard::new(
@@ -164,14 +148,18 @@ pub(super) fn actividad(
 
 #[cfg(test)]
 mod tests {
-    use super::{FormatoNumero, porcentaje};
+    use super::FormatoNumero;
+    use crate::format::formatear_porcentaje_decimal;
 
     #[test]
     fn porcentajes_respetan_signo_y_formato_incluso_con_deficit() {
         let coma = FormatoNumero::ComaDecimal;
-        assert_eq!(porcentaje(-12.5, coma, false), "-12,5 %");
-        assert_eq!(porcentaje(30.0, coma, false), "30 %");
-        assert_eq!(porcentaje(0.0, coma, true), "0 %");
-        assert_eq!(porcentaje(8.5, FormatoNumero::PuntoDecimal, true), "+8.5 %");
+        assert_eq!(formatear_porcentaje_decimal(-12.5, coma, false), "-12,5 %");
+        assert_eq!(formatear_porcentaje_decimal(30.0, coma, false), "30 %");
+        assert_eq!(formatear_porcentaje_decimal(0.0, coma, true), "0 %");
+        assert_eq!(
+            formatear_porcentaje_decimal(8.5, FormatoNumero::PuntoDecimal, true),
+            "+8.5 %"
+        );
     }
 }

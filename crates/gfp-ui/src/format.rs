@@ -162,6 +162,51 @@ pub fn formatear_porcentaje(porcentaje: f64) -> String {
     format!("{:.0} %", porcentaje.max(0.0))
 }
 
+/// Formatea porcentajes con hasta un decimal preservando signo y separador regional.
+/// A diferencia de `formatear_porcentaje`, admite negativos (tasa de ahorro y variaciones)
+/// y evita redondear una variación pequeña a cero o invertir su signo.
+pub fn formatear_porcentaje_decimal(
+    valor: f64,
+    formato: FormatoNumero,
+    con_signo: bool,
+) -> String {
+    let (_, decimal) = formato.separadores();
+    let cifra = format!("{:.1}", valor.abs());
+    let cifra = cifra.strip_suffix(".0").unwrap_or(&cifra);
+    let signo = if valor < 0.0 {
+        "-"
+    } else if con_signo && valor > 0.0 {
+        "+"
+    } else {
+        ""
+    };
+    if cifra == "0" && valor != 0.0 {
+        return if valor < 0.0 {
+            format!("> -0{decimal}1 %")
+        } else {
+            format!("< 0{decimal}1 %")
+        };
+    }
+    format!("{signo}{} %", cifra.replace('.', &decimal.to_string()))
+}
+
+/// Abrevia solo escalas gráficas de importes no negativos. El detalle y las leyendas
+/// deben seguir usando `formatear_dinero` con el importe exacto.
+pub fn formatear_escala_monetaria(monto: i64, decimales: u8, formato: FormatoNumero) -> String {
+    let valor = monto as f64 / 10_f64.powi(i32::from(decimales));
+    for (unidad, sufijo) in [(1e12, "B"), (1e9, "mil M"), (1e6, "M"), (1e3, "mil")] {
+        if valor >= unidad {
+            let texto = format!("{:.1}", valor / unidad);
+            let cifra = texto.strip_suffix(".0").unwrap_or(&texto);
+            return format!(
+                "{} {sufijo}",
+                cifra.replace('.', &formato.separadores().1.to_string())
+            );
+        }
+    }
+    formatear_monto_editable(monto, decimales, formato)
+}
+
 pub fn etiqueta_estado_presupuesto(
     estado: EstadoEjecucionPresupuesto,
     flujo: &DireccionFlujo,
@@ -429,5 +474,33 @@ mod tests {
             etiqueta_desviacion_flujo(i64::MIN, &DireccionFlujo::Entrada, &cop, ComaDecimal),
             "Faltante: 9.223.372.036.854.775.808 COP"
         );
+    }
+
+    #[test]
+    fn formatea_porcentaje_decimal_y_escala_monetaria_sin_invertir_signo() {
+        assert_eq!(
+            formatear_porcentaje_decimal(0.04, ComaDecimal, true),
+            "< 0,1 %"
+        );
+        assert_eq!(
+            formatear_porcentaje_decimal(-0.04, ComaDecimal, true),
+            "> -0,1 %"
+        );
+        assert_eq!(
+            formatear_porcentaje_decimal(-0.0, ComaDecimal, true),
+            "0 %"
+        );
+        assert_eq!(
+            formatear_porcentaje_decimal(-12.5, ComaDecimal, false),
+            "-12,5 %"
+        );
+        assert_eq!(
+            formatear_porcentaje_decimal(8.5, PuntoDecimal, true),
+            "+8.5 %"
+        );
+
+        assert_eq!(formatear_escala_monetaria(1_200_000, 0, ComaDecimal), "1,2 M");
+        assert_eq!(formatear_escala_monetaria(1_200_000, 2, ComaDecimal), "12 mil");
+        assert_eq!(formatear_escala_monetaria(1, 2, PuntoDecimal), "0.01");
     }
 }

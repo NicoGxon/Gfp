@@ -1,5 +1,5 @@
 use gfp_config::TamanoFuente;
-use gpui_kit::{Pixels, Rems, Window, px};
+use gpui_kit::{App, Bounds, Pixels, Rems, WeakEntity, Window, px};
 
 /// Garantiza un tamaño `rem` finito y positivo para cálculos de geometría.
 pub fn rem_seguro(rem: Pixels) -> Pixels {
@@ -52,6 +52,28 @@ pub fn ancho_en_rems(ancho: Pixels, rem: Pixels) -> f32 {
         ancho / rem
     } else {
         0.0
+    }
+}
+
+/// Observa el ancho útil de un contenedor en `on_prepaint` y actualiza la distribución
+/// de la vista solo cuando cambia, evitando bucles de renderizado.
+pub fn sincronizar_por_ancho_util<V: 'static, D: Copy + Eq + 'static>(
+    vista: WeakEntity<V>,
+    actual: D,
+    calcular: fn(Pixels, Pixels) -> D,
+    aplicar: fn(&mut V, D),
+) -> impl Fn(Bounds<Pixels>, &mut Window, &mut App) + 'static {
+    move |bounds, window, _| {
+        let nueva = calcular(bounds.size.width, window.rem_size());
+        if nueva != actual {
+            let vista = vista.clone();
+            window.on_next_frame(move |_, cx| {
+                let _ = vista.update(cx, |this, cx| {
+                    aplicar(this, nueva);
+                    cx.notify();
+                });
+            });
+        }
     }
 }
 

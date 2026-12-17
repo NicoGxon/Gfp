@@ -1,5 +1,6 @@
 mod graficos;
 mod indicadores;
+mod pendientes;
 mod presupuesto;
 mod recientes;
 
@@ -156,13 +157,15 @@ impl Render for ResumenView {
             )
             .child(actividad.child(indicadores::actividad(resumen, formato, cx)))
             .child(graficos::render(resumen, formato, cx))
-            .child(presupuesto::render(
-                resumen,
-                &datos.presupuesto,
-                &filtro,
-                formato,
-                cx,
-            ))
+            .child(
+                h_flex()
+                    .w_full()
+                    .flex_wrap()
+                    .items_stretch()
+                    .gap_4()
+                    .child(presupuesto::render(&datos.presupuesto, &filtro, formato, cx))
+                    .child(pendientes::render(resumen, &filtro, formato, cx)),
+            )
             .child(recientes::render(store, &datos.recientes, filtro, cx))
     }
 }
@@ -190,6 +193,24 @@ fn panel(titulo: &'static str, subtitulo: String, base: Rems, cx: &App) -> Div {
                         .text_color(theme.muted_foreground)
                         .child(subtitulo),
                 ),
+        )
+}
+
+fn fila_metrica(etiqueta: &'static str, importe: String, color: Hsla, cx: &App) -> Div {
+    let tema = cx.theme();
+    h_flex()
+        .w_full()
+        .flex_wrap()
+        .justify_between()
+        .gap_2()
+        .text_sm()
+        .child(div().text_color(tema.muted_foreground).child(etiqueta))
+        .child(
+            div()
+                .font_medium()
+                .font_family(tema.mono_font_family.clone())
+                .text_color(color)
+                .child(importe),
         )
 }
 

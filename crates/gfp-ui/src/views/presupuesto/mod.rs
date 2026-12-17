@@ -10,6 +10,7 @@ use gpui_kit::component::{ActiveTheme, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
+use crate::components::escala::sincronizar_por_ancho_util;
 use crate::components::filtros::{selector_moneda, selector_periodo};
 use crate::components::form::{error_banner, segmentos, toggle_button};
 use crate::components::{EmptyState, PageHeader, StatCard};
@@ -343,20 +344,12 @@ impl Render for PresupuestoView {
                             .min_w_0()
                             .gap_6()
                             // Medir el área de contenido, no la ventana con su barra lateral.
-                            .on_prepaint(move |bounds, window, _| {
-                                let nuevas = ColumnasPresupuesto::desde_ancho(
-                                    bounds.size.width,
-                                    window.rem_size(),
-                                );
-                                if nuevas != columnas {
-                                    window.on_next_frame(move |_, cx| {
-                                        let _ = vista.update(cx, |this, cx| {
-                                            this.columnas = nuevas;
-                                            cx.notify();
-                                        });
-                                    });
-                                }
-                            })
+                            .on_prepaint(sincronizar_por_ancho_util(
+                                vista,
+                                columnas,
+                                ColumnasPresupuesto::desde_ancho,
+                                |this, nuevas| this.columnas = nuevas,
+                            ))
                             .when_some(error_balance, |el, msg| {
                                 el.child(error_banner(msg, cx))
                             })
