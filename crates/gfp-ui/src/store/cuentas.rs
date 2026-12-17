@@ -10,6 +10,10 @@ impl AppStore {
         &self.cuentas
     }
 
+    pub fn existe_cuenta(&self, id: CuentaId) -> bool {
+        self.cuentas_por_id.contains_key(&id)
+    }
+
     pub fn nombre_cuenta(&self, id: CuentaId) -> String {
         self.cuentas_por_id
             .get(&id)

@@ -6,7 +6,7 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use crate::components::form::desplegable;
-use crate::format::{nombre_mes, periodo_actual};
+use crate::format::nombre_mes;
 
 pub fn selector_moneda<T: 'static>(
     monedas: &[Moneda],
@@ -51,10 +51,10 @@ fn opciones_anio(periodo: PeriodoMensual) -> Vec<(PeriodoMensual, String)> {
 
 pub fn selector_periodo<T: 'static>(
     periodo: PeriodoMensual,
+    hoy: PeriodoMensual,
     elegir: fn(&mut T, PeriodoMensual),
     cx: &Context<T>,
 ) -> impl IntoElement + use<T> {
-    let hoy = periodo_actual();
     let meses = (1..=12)
         .map(|mes| {
             (

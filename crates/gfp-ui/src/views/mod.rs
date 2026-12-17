@@ -1,8 +1,9 @@
 use gfp_dominio::entidades::{
-    ClasificacionTransaccion, EstadoTransaccion, Movimiento, PeriodoMensual,
+    ClasificacionTransaccion, EstadoTransaccion, Moneda, Movimiento, NaiveDate, PeriodoMensual,
 };
 
 use crate::format::formatear_periodo;
+use crate::store::{AppStore, AppStoreEvent};
 
 pub mod catalogos;
 pub mod configuracion;
@@ -18,6 +19,50 @@ pub use movimientos::MovimientosView;
 pub use presupuesto::PresupuestoView;
 pub use resumen::{ResumenEvent, ResumenView};
 
+/// Selección editable de una vista mensual (período y moneda opcional).
+/// Se separa de `FiltroMensual`, que siempre transporta una moneda ya resuelta y válida.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct SeleccionMensual {
+    pub(super) periodo: PeriodoMensual,
+    pub(super) moneda_codigo: Option<String>,
+}
+
+impl SeleccionMensual {
+    pub(super) fn actual(hoy: NaiveDate) -> Self {
+        Self {
+            periodo: PeriodoMensual::desde_fecha(hoy),
+            moneda_codigo: None,
+        }
+    }
+
+    pub(super) fn sincronizar(&mut self, store: &AppStore, event: AppStoreEvent, hoy: NaiveDate) {
+        if event == AppStoreEvent::BaseDatosCambiada {
+            *self = Self::actual(hoy);
+        } else if self
+            .moneda_codigo
+            .as_deref()
+            .is_some_and(|codigo| !store.existe_moneda(codigo))
+        {
+            self.moneda_codigo = None;
+        }
+    }
+
+    pub(super) fn aplicar_filtro(&mut self, filtro: &FiltroMensual) {
+        self.periodo = filtro.periodo;
+        self.moneda_codigo = Some(filtro.codigo_moneda.clone());
+    }
+
+    pub(super) fn resolver<'a>(&self, store: &'a AppStore) -> Option<(&'a Moneda, FiltroMensual)> {
+        let moneda = store.moneda_activa(self.moneda_codigo.as_deref())?;
+        let filtro = FiltroMensual {
+            periodo: self.periodo,
+            codigo_moneda: moneda.codigo.clone(),
+        };
+        Some((moneda, filtro))
+    }
+}
+
+/// Período y moneda ya resueltos que identifican el contexto al navegar entre vistas.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FiltroMensual {
     pub periodo: PeriodoMensual,
@@ -39,6 +84,9 @@ impl FiltroMensual {
     }
 }
 
+/// Filtro de navegación hacia Movimientos:
+/// - `solo_pendientes = false`: todos los movimientos del mes y moneda (incluidas transferencias y todos los estados).
+/// - `solo_pendientes = true`: solo ingresos y gastos pendientes del mes y moneda (excluye transferencias).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FiltroMovimientos {
     pub mes: FiltroMensual,
@@ -51,5 +99,133 @@ impl FiltroMovimientos {
             && (!self.solo_pendientes
                 || (movimiento.estado == EstadoTransaccion::Pendiente
                     && movimiento.transaccion != ClasificacionTransaccion::Transferencia))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gfp_config::{Configuracion, DirectorioApp};
+    use gfp_dominio::entidades::{
+        ClasificacionTransaccion, CuentaId, Dinero, DireccionFlujo, EstadoTransaccion, Moneda,
+        Movimiento, MovimientoId, NaiveDate, PeriodoMensual,
+    };
+    use gpui_kit::{AppContext, TestAppContext};
+
+    use super::{FiltroMensual, FiltroMovimientos, SeleccionMensual};
+    use crate::store::{AppStore, AppStoreEvent};
+
+    #[gpui_kit::test]
+    fn seleccion_mensual_resuelve_sincroniza_y_reinicia_en_cambio_de_base(
+        cx: &mut TestAppContext,
+    ) {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = DirectorioApp::desde_raiz(tmp.path().to_owned()).unwrap();
+        let mut config = Configuracion::cargar(&dir).unwrap();
+        config.formato.moneda_predeterminada = Some("COP".into());
+        let store = AppStore::abrir(dir, config, ":memory:").unwrap();
+        let store = cx.new(|_| store);
+
+        let hoy = NaiveDate::from_ymd_opt(2026, 5, 10).unwrap();
+        let otro_mes = PeriodoMensual::nuevo(2025, 11).unwrap();
+
+        // Sin monedas -> estado vacío
+        let mut sel = SeleccionMensual::actual(hoy);
+        store.read_with(cx, |s, _| {
+            assert!(sel.resolver(s).is_none());
+        });
+
+        store.update(cx, |s, cx| {
+            s.crear_moneda("COP".into(), 0, cx).unwrap();
+            s.crear_moneda("USD".into(), 2, cx).unwrap();
+            s.crear_moneda("EUR".into(), 2, cx).unwrap();
+        });
+
+        // Sin selección manual usa la preferencia (COP)
+        store.read_with(cx, |s, _| {
+            let (m, filtro) = sel.resolver(s).unwrap();
+            assert_eq!(m.codigo, "COP");
+            assert_eq!(filtro.codigo_moneda, "COP");
+        });
+
+        // Selección manual (EUR) y otro mes se conservan ante actualizaciones normales
+        sel.periodo = otro_mes;
+        sel.moneda_codigo = Some("EUR".into());
+        store.read_with(cx, |s, _| {
+            sel.sincronizar(s, AppStoreEvent::Actualizado, hoy);
+            let (m, filtro) = sel.resolver(s).unwrap();
+            assert_eq!(m.codigo, "EUR");
+            assert_eq!(filtro.periodo, otro_mes);
+        });
+
+        // Eliminar EUR descarta solo la moneda obsoleta y conserva el período
+        store.update(cx, |s, cx| {
+            s.eliminar_moneda("EUR", cx).unwrap();
+        });
+        store.read_with(cx, |s, _| {
+            sel.sincronizar(s, AppStoreEvent::Actualizado, hoy);
+            assert_eq!(sel.moneda_codigo, None);
+            assert_eq!(sel.periodo, otro_mes);
+            let (m, _) = sel.resolver(s).unwrap();
+            assert_eq!(m.codigo, "COP");
+        });
+
+        // BaseDatosCambiada reinicia período al actual y limpia la selección manual
+        sel.moneda_codigo = Some("USD".into());
+        store.read_with(cx, |s, _| {
+            sel.sincronizar(s, AppStoreEvent::BaseDatosCambiada, hoy);
+            assert_eq!(sel.periodo, PeriodoMensual::desde_fecha(hoy));
+            assert_eq!(sel.moneda_codigo, None);
+        });
+    }
+
+    #[test]
+    fn filtro_movimientos_distingue_todos_de_pendientes_sin_transferencias() {
+        let cop = Moneda {
+            codigo: "COP".into(),
+            decimales: 0,
+        };
+        let fecha = NaiveDate::from_ymd_opt(2026, 3, 15).unwrap();
+        let mes = FiltroMensual {
+            periodo: PeriodoMensual::nuevo(2026, 3).unwrap(),
+            codigo_moneda: "COP".into(),
+        };
+        let mov = |transaccion, estado| Movimiento {
+            id: MovimientoId(1),
+            fecha,
+            monto: Dinero {
+                monto: 100,
+                moneda: cop.clone(),
+            },
+            cuenta_id: CuentaId(1),
+            categoria_id: None,
+            transaccion,
+            tipo: DireccionFlujo::Salida,
+            descripcion: String::new(),
+            estado,
+            movimiento_asociado_id: None,
+        };
+
+        let gasto_ok = mov(ClasificacionTransaccion::Gasto, EstadoTransaccion::Completado);
+        let gasto_pend = mov(ClasificacionTransaccion::Gasto, EstadoTransaccion::Pendiente);
+        let transf_pend = mov(
+            ClasificacionTransaccion::Transferencia,
+            EstadoTransaccion::Pendiente,
+        );
+
+        let todos = FiltroMovimientos {
+            mes: mes.clone(),
+            solo_pendientes: false,
+        };
+        assert!(todos.contiene(&gasto_ok));
+        assert!(todos.contiene(&gasto_pend));
+        assert!(todos.contiene(&transf_pend));
+
+        let pendientes = FiltroMovimientos {
+            mes,
+            solo_pendientes: true,
+        };
+        assert!(!pendientes.contiene(&gasto_ok));
+        assert!(pendientes.contiene(&gasto_pend));
+        assert!(!pendientes.contiene(&transf_pend));
     }
 }

@@ -69,22 +69,24 @@ pub struct MovimientosView {
 impl MovimientosView {
     pub fn new(store: Entity<AppStore>, cx: &mut Context<Self>) -> Self {
         let subscription = cx.subscribe(&store, |this, store, event: &AppStoreEvent, cx| {
-            if *event == AppStoreEvent::BaseDatosCambiada
-                || this.filtro_mes.as_ref().is_some_and(|f| {
-                    !store
-                        .read(cx)
-                        .monedas()
-                        .iter()
-                        .any(|m| m.codigo == f.mes.codigo_moneda)
-                })
-            {
+            if *event == AppStoreEvent::BaseDatosCambiada {
                 this.filtro_mes = None;
                 this.filtro_cuenta = None;
-            } else if this
-                .filtro_cuenta
-                .is_some_and(|id| !store.read(cx).cuentas().iter().any(|c| c.id == id))
-            {
-                this.filtro_cuenta = None;
+            } else {
+                let store = store.read(cx);
+                if this
+                    .filtro_mes
+                    .as_ref()
+                    .is_some_and(|f| !store.existe_moneda(&f.mes.codigo_moneda))
+                {
+                    this.filtro_mes = None;
+                }
+                if this
+                    .filtro_cuenta
+                    .is_some_and(|id| !store.existe_cuenta(id))
+                {
+                    this.filtro_cuenta = None;
+                }
             }
             cx.notify();
         });
@@ -100,6 +102,26 @@ impl MovimientosView {
         self.filtro_cuenta = None;
         self.filtro_mes = Some(filtro.clone());
         cx.notify();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn establecer_filtro_cuenta_prueba(
+        &mut self,
+        cuenta_id: Option<CuentaId>,
+        cx: &mut Context<Self>,
+    ) {
+        self.filtro_cuenta = cuenta_id;
+        cx.notify();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn filtro_cuenta_prueba(&self) -> Option<CuentaId> {
+        self.filtro_cuenta
+    }
+
+    #[cfg(test)]
+    pub(crate) fn filtro_mes_prueba(&self) -> Option<&FiltroMovimientos> {
+        self.filtro_mes.as_ref()
     }
 
     fn coincide(&self, m: &Movimiento) -> bool {

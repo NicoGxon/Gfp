@@ -10,6 +10,10 @@ impl AppStore {
         &self.monedas
     }
 
+    pub fn existe_moneda(&self, codigo: &str) -> bool {
+        self.monedas.iter().any(|m| m.codigo == codigo)
+    }
+
     /// La selección manual tiene prioridad sobre la preferencia de la aplicación.
     pub fn moneda_activa(&self, seleccion: Option<&str>) -> Option<&Moneda> {
         let preferida = self.config.formato.moneda_predeterminada.as_deref();

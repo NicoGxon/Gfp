@@ -3,7 +3,6 @@ mod indicadores;
 mod presupuesto;
 mod recientes;
 
-use chrono::Local;
 use gfp_dominio::entidades::PeriodoMensual;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
@@ -15,10 +14,10 @@ use gpui_kit::*;
 use crate::components::filtros::{selector_moneda, selector_periodo};
 use crate::components::form::error_banner;
 use crate::components::{EmptyState, PageHeader};
-use crate::format::periodo_actual;
+use crate::format::fecha_actual;
 use crate::store::{AppStore, AppStoreEvent};
 
-use super::{FiltroMensual, FiltroMovimientos};
+use super::{FiltroMensual, FiltroMovimientos, SeleccionMensual};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ResumenEvent {
@@ -28,8 +27,7 @@ pub enum ResumenEvent {
 
 pub struct ResumenView {
     store: Entity<AppStore>,
-    periodo: PeriodoMensual,
-    moneda_codigo: Option<String>,
+    seleccion: SeleccionMensual,
     _subscription: Subscription,
 }
 
@@ -37,24 +35,36 @@ impl EventEmitter<ResumenEvent> for ResumenView {}
 
 impl ResumenView {
     pub fn new(store: Entity<AppStore>, cx: &mut Context<Self>) -> Self {
-        let subscription =
-            cx.subscribe(&store, |this, store, event: &AppStoreEvent, cx| {
-                if *event == AppStoreEvent::BaseDatosCambiada {
-                    this.periodo = periodo_actual();
-                    this.moneda_codigo = None;
-                } else if this.moneda_codigo.as_deref().is_some_and(|codigo| {
-                    !store.read(cx).monedas().iter().any(|m| m.codigo == codigo)
-                }) {
-                    this.moneda_codigo = None;
-                }
-                cx.notify();
-            });
+        let subscription = cx.subscribe(&store, |this, store, event: &AppStoreEvent, cx| {
+            this.seleccion
+                .sincronizar(store.read(cx), *event, fecha_actual());
+            cx.notify();
+        });
         Self {
             store,
-            periodo: periodo_actual(),
-            moneda_codigo: None,
+            seleccion: SeleccionMensual::actual(fecha_actual()),
             _subscription: subscription,
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn establecer_seleccion_prueba(
+        &mut self,
+        periodo: PeriodoMensual,
+        moneda_codigo: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.seleccion.periodo = periodo;
+        self.seleccion.moneda_codigo = moneda_codigo;
+        cx.notify();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn seleccion_prueba(&self) -> (PeriodoMensual, Option<&str>) {
+        (
+            self.seleccion.periodo,
+            self.seleccion.moneda_codigo.as_deref(),
+        )
     }
 }
 
@@ -99,15 +109,17 @@ impl Render for ResumenView {
                     }),
             );
 
-        let Some(moneda) = store.moneda_activa(self.moneda_codigo.as_deref()) else {
+        let Some((moneda, filtro)) = self.seleccion.resolver(store) else {
             return pagina.child(EmptyState::new(
                 "Crea una moneda en Catálogos y luego una cuenta para ver tu resumen.",
             ));
         };
+        let hoy = fecha_actual();
+        let periodo_hoy = PeriodoMensual::desde_fecha(hoy);
         let filtro_moneda = selector_moneda(
             store.monedas(),
             moneda,
-            |this, codigo| this.moneda_codigo = Some(codigo),
+            |this, codigo| this.seleccion.moneda_codigo = Some(codigo),
             cx,
         );
         let situacion = v_flex().gap_3().child(
@@ -116,12 +128,13 @@ impl Render for ResumenView {
         let actividad = v_flex()
             .gap_3()
             .child(encabezado("Actividad mensual").child(selector_periodo(
-                self.periodo,
-                |this, periodo| this.periodo = periodo,
+                self.seleccion.periodo,
+                periodo_hoy,
+                |this, periodo| this.seleccion.periodo = periodo,
                 cx,
             )));
-        let hoy = Local::now().date_naive();
-        let datos = match store.datos_resumen(self.periodo, hoy, moneda, recientes::LIMITE) {
+        let datos = match store.datos_resumen(self.seleccion.periodo, hoy, moneda, recientes::LIMITE)
+        {
             Ok(datos) => datos,
             Err(error) => {
                 return pagina
@@ -131,10 +144,6 @@ impl Render for ResumenView {
         };
         let resumen = &datos.financiero;
         let formato = store.formato_numero();
-        let filtro = FiltroMensual {
-            periodo: self.periodo,
-            codigo_moneda: moneda.codigo.clone(),
-        };
         pagina
             .child(
                 situacion
@@ -227,7 +236,7 @@ mod tests {
         let anterior = cx.debug_bounds("mes-anterior").unwrap();
         cx.simulate_click(anterior.center(), Modifiers::default());
         assert_eq!(
-            vista.read_with(cx, |v, _| v.periodo),
+            vista.read_with(cx, |v, _| v.seleccion.periodo),
             periodo_actual().mes_anterior()
         );
         cx.update(|window, cx| {
@@ -236,7 +245,10 @@ mod tests {
         });
         let hoy = cx.debug_bounds("mes-actual").unwrap();
         cx.simulate_click(hoy.center(), Modifiers::default());
-        assert_eq!(vista.read_with(cx, |v, _| v.periodo), periodo_actual());
+        assert_eq!(
+            vista.read_with(cx, |v, _| v.seleccion.periodo),
+            periodo_actual()
+        );
         cx.simulate_resize(size(px(640.), px(980.)));
         cx.update(|window, cx| {
             window.refresh();
@@ -292,7 +304,7 @@ mod tests {
         cx.update(gpui_kit::init);
         let (vista, cx) = cx.add_window_view(|_, cx| {
             let mut v = ResumenView::new(store, cx);
-            v.moneda_codigo = Some("USD".into());
+            v.seleccion.moneda_codigo = Some("USD".into());
             v
         });
         cx.simulate_resize(size(px(1150.), px(980.)));
@@ -304,8 +316,8 @@ mod tests {
         assert!(cx.debug_bounds("Presupuesto de gastos").is_some());
         assert!(cx.debug_bounds("error-banner").is_some());
         vista.read_with(cx, |v, _| {
-            assert_eq!(v.periodo, periodo);
-            assert_eq!(v.moneda_codigo.as_deref(), Some("USD"));
+            assert_eq!(v.seleccion.periodo, periodo);
+            assert_eq!(v.seleccion.moneda_codigo.as_deref(), Some("USD"));
         });
     }
 }

@@ -225,3 +225,265 @@ fn recientes_se_actualizan_por_fecha_y_se_limpian_al_cambiar_de_base(cx: &mut Te
     assert!(cx.debug_bounds("mes-actual").is_none());
     assert!(cx.debug_bounds("resumen-ver-todos").is_none());
 }
+
+#[gpui_kit::test]
+fn navegacion_con_moneda_no_predeterminada_descarte_de_filtros_y_cambio_de_base(
+    cx: &mut TestAppContext,
+) {
+    use gfp_dominio::entidades::PeriodoMensual;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = DirectorioApp::desde_raiz(tmp.path().to_owned()).unwrap();
+    let mut config = Configuracion::default();
+    config.formato.moneda_predeterminada = Some("COP".into());
+    let store = AppStore::abrir(dir, config, ":memory:").unwrap();
+    let store = cx.new(|_| store);
+
+    let mes_pasado = periodo_actual().mes_anterior();
+    let fecha_mes = NaiveDate::from_ymd_opt(mes_pasado.anio(), mes_pasado.mes().into(), 10).unwrap();
+
+    let (cta_cop, cta_temp, _eur_mov) = store.update(cx, |s, cx| {
+        let cop = s.crear_moneda("COP".into(), 0, cx).unwrap();
+        let usd = s.crear_moneda("USD".into(), 2, cx).unwrap();
+        let _eur = s.crear_moneda("EUR".into(), 2, cx).unwrap();
+        let cat = s
+            .crear_categoria("Servicios".into(), DireccionFlujo::Salida, cx)
+            .unwrap();
+        let cta_cop = s
+            .crear_cuenta(
+                NuevaCuenta {
+                    nombre: "Banco COP".into(),
+                    tipo: TipoCuenta::Banco,
+                    moneda: cop.clone(),
+                    saldo: 500_000,
+                },
+                cx,
+            )
+            .unwrap();
+        let cta_usd = s
+            .crear_cuenta(
+                NuevaCuenta {
+                    nombre: "Banco USD".into(),
+                    tipo: TipoCuenta::Banco,
+                    moneda: usd.clone(),
+                    saldo: 100_000,
+                },
+                cx,
+            )
+            .unwrap();
+        let cta_temp = s
+            .crear_cuenta(
+                NuevaCuenta {
+                    nombre: "Caja temporal".into(),
+                    tipo: TipoCuenta::Efectivo,
+                    moneda: cop.clone(),
+                    saldo: 0,
+                },
+                cx,
+            )
+            .unwrap();
+
+        s.definir_presupuesto(
+            SolicitudPresupuesto {
+                periodo: mes_pasado,
+                categoria_id: cat.id,
+                codigo_moneda: "USD".into(),
+                monto: 10_000,
+            },
+            cx,
+        )
+        .unwrap();
+
+        // Movimiento 1: gasto pendiente USD en mes pasado
+        s.registrar_movimiento(
+            SolicitudMovimiento {
+                cuenta_id: cta_usd.id,
+                categoria_id: Some(cat.id),
+                fecha: fecha_mes,
+                monto: Dinero {
+                    monto: 2_500,
+                    moneda: usd.clone(),
+                },
+                transaccion: ClasificacionTransaccion::Gasto,
+                tipo: DireccionFlujo::Salida,
+                descripcion: "Pendiente USD".into(),
+                estado: EstadoTransaccion::Pendiente,
+            },
+            cx,
+        )
+        .unwrap();
+        // Movimiento 2: gasto completado USD en mes pasado
+        s.registrar_movimiento(
+            SolicitudMovimiento {
+                cuenta_id: cta_usd.id,
+                categoria_id: Some(cat.id),
+                fecha: fecha_mes,
+                monto: Dinero {
+                    monto: 4_000,
+                    moneda: usd.clone(),
+                },
+                transaccion: ClasificacionTransaccion::Gasto,
+                tipo: DireccionFlujo::Salida,
+                descripcion: "Completado USD".into(),
+                estado: EstadoTransaccion::Completado,
+            },
+            cx,
+        )
+        .unwrap();
+        // Movimiento 3: transferencia pendiente USD (no cuenta en «Ver pendientes», sí en «Ver todos»)
+        s.registrar_movimiento(
+            SolicitudMovimiento {
+                cuenta_id: cta_usd.id,
+                categoria_id: None,
+                fecha: fecha_mes,
+                monto: Dinero {
+                    monto: 1_000,
+                    moneda: usd.clone(),
+                },
+                transaccion: ClasificacionTransaccion::Transferencia,
+                tipo: DireccionFlujo::Salida,
+                descripcion: "Transf USD".into(),
+                estado: EstadoTransaccion::Pendiente,
+            },
+            cx,
+        )
+        .unwrap();
+        // Movimiento 4: gasto pendiente COP en mes pasado (otra moneda)
+        s.registrar_movimiento(
+            SolicitudMovimiento {
+                cuenta_id: cta_cop.id,
+                categoria_id: Some(cat.id),
+                fecha: fecha_mes,
+                monto: Dinero {
+                    monto: 9_000,
+                    moneda: cop,
+                },
+                transaccion: ClasificacionTransaccion::Gasto,
+                tipo: DireccionFlujo::Salida,
+                descripcion: "Pendiente COP".into(),
+                estado: EstadoTransaccion::Pendiente,
+            },
+            cx,
+        )
+        .unwrap();
+
+        (cta_cop.id, cta_temp.id, ())
+    });
+
+    cx.update(gpui_kit::init);
+    let (app, cx) = cx.add_window_view(|_, cx| GfpApp::new(store.clone(), cx));
+    cx.simulate_resize(size(px(1250.), px(1800.)));
+
+    // Fijar filtro de cuenta previo en Movimientos y seleccionar moneda no predeterminada (USD) + mes pasado en Resumen
+    app.update(cx, |a, cx| {
+        a.movimientos
+            .update(cx, |m, cx| m.establecer_filtro_cuenta_prueba(Some(cta_cop), cx));
+        a.resumen.update(cx, |r, cx| {
+            r.establecer_seleccion_prueba(mes_pasado, Some("USD".into()), cx)
+        });
+    });
+    dibujar(cx);
+
+    // 1. Navegar a Presupuesto con moneda no predeterminada y mes pasado
+    pulsar(cx, "resumen-ir-presupuesto");
+    assert_eq!(
+        app.read_with(cx, |a, _| a.seccion_activa),
+        Seccion::Presupuesto
+    );
+    app.read_with(cx, |a, cx| {
+        let p = a.presupuesto.read(cx);
+        assert_eq!(p.seleccion_prueba(), (mes_pasado, Some("USD")));
+    });
+
+    // 2. Volver a Resumen y comprobar que conserva contexto; ir a «Ver pendientes»
+    app.update(cx, |a, cx| a.seleccionar(Seccion::Resumen, cx));
+    dibujar(cx);
+    app.read_with(cx, |a, cx| {
+        assert_eq!(
+            a.resumen.read(cx).seleccion_prueba(),
+            (mes_pasado, Some("USD"))
+        );
+    });
+    pulsar(cx, "resumen-ir-pendientes");
+    assert_eq!(
+        app.read_with(cx, |a, _| a.seccion_activa),
+        Seccion::Movimientos
+    );
+    app.read_with(cx, |a, cx| {
+        // Abrir desde Resumen limpió el filtro de cuenta anterior
+        assert_eq!(a.movimientos.read(cx).filtro_cuenta_prueba(), None);
+    });
+    assert!(cx.debug_bounds("mov-row-1").is_some()); // Pendiente USD
+    assert!(cx.debug_bounds("mov-row-2").is_none()); // Completado USD
+    assert!(cx.debug_bounds("mov-row-3").is_none()); // Transferencia pendiente USD
+    assert!(cx.debug_bounds("mov-row-4").is_none()); // Pendiente COP
+
+    // 3. Volver a Resumen e ir a «Ver todos»: incluye completados y transferencias de USD del mes
+    app.update(cx, |a, cx| a.seleccionar(Seccion::Resumen, cx));
+    dibujar(cx);
+    pulsar(cx, "resumen-ver-todos");
+    assert!(cx.debug_bounds("mov-row-1").is_some());
+    assert!(cx.debug_bounds("mov-row-2").is_some());
+    assert!(cx.debug_bounds("mov-row-3").is_some());
+    assert!(cx.debug_bounds("mov-row-4").is_none());
+
+    // 4. Eliminar moneda EUR seleccionada limpia solo el filtro de moneda, conservando una cuenta válida en Movimientos
+    app.update(cx, |a, cx| {
+        a.resumen.update(cx, |r, cx| {
+            r.establecer_seleccion_prueba(mes_pasado, Some("EUR".into()), cx)
+        });
+        a.movimientos.update(cx, |m, cx| {
+            m.abrir_filtrados(
+                &crate::views::FiltroMovimientos {
+                    mes: crate::views::FiltroMensual {
+                        periodo: mes_pasado,
+                        codigo_moneda: "EUR".into(),
+                    },
+                    solo_pendientes: false,
+                },
+                cx,
+            );
+            m.establecer_filtro_cuenta_prueba(Some(cta_cop), cx);
+        });
+    });
+    store.update(cx, |s, cx| {
+        s.eliminar_moneda("EUR", cx).unwrap();
+    });
+    dibujar(cx);
+    app.read_with(cx, |a, cx| {
+        assert_eq!(a.resumen.read(cx).seleccion_prueba(), (mes_pasado, None));
+        assert!(a.movimientos.read(cx).filtro_mes_prueba().is_none());
+        assert_eq!(a.movimientos.read(cx).filtro_cuenta_prueba(), Some(cta_cop));
+    });
+
+    // 5. Eliminar la cuenta filtrada limpia filtro_cuenta
+    app.update(cx, |a, cx| {
+        a.movimientos
+            .update(cx, |m, cx| m.establecer_filtro_cuenta_prueba(Some(cta_temp), cx));
+    });
+    store.update(cx, |s, cx| {
+        s.eliminar_cuenta(cta_temp, cx).unwrap();
+    });
+    dibujar(cx);
+    app.read_with(cx, |a, cx| {
+        assert_eq!(a.movimientos.read(cx).filtro_cuenta_prueba(), None);
+    });
+
+    // 6. Cambiar a una base vacía (sin monedas) reinicia todas las vistas sin pánico
+    store.update(cx, |s, cx| {
+        s.crear_base_datos("vacia", cx).unwrap();
+    });
+    dibujar(cx);
+    app.read_with(cx, |a, cx| {
+        let actual = PeriodoMensual::desde_fecha(crate::format::fecha_actual());
+        assert_eq!(a.resumen.read(cx).seleccion_prueba(), (actual, None));
+        assert_eq!(a.presupuesto.read(cx).seleccion_prueba(), (actual, None));
+        assert_eq!(a.movimientos.read(cx).filtro_cuenta_prueba(), None);
+        assert!(a.movimientos.read(cx).filtro_mes_prueba().is_none());
+    });
+    // Renderizar Resumen y Presupuesto sin monedas (estado vacío)
+    for seccion in [Seccion::Resumen, Seccion::Presupuesto] {
+        app.update(cx, |a, cx| a.seleccionar(seccion, cx));
+        dibujar(cx);
+    }
+}

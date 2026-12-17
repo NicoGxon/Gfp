@@ -2,7 +2,7 @@ use chrono::Local;
 use gfp_config::FormatoNumero;
 use gfp_dominio::entidades::{
     ClasificacionTransaccion, DireccionFlujo, EstadoEjecucionPresupuesto, EstadoTransaccion,
-    Moneda, PeriodoMensual, TipoCuenta, TotalesFlujoPresupuesto,
+    Moneda, NaiveDate, PeriodoMensual, TipoCuenta, TotalesFlujoPresupuesto,
 };
 
 pub fn formatear_dinero(monto: i64, moneda: &Moneda, formato: FormatoNumero) -> String {
@@ -150,8 +150,12 @@ pub fn formatear_periodo(periodo: PeriodoMensual) -> String {
     format!("{} {}", nombre_mes(periodo.mes()), periodo.anio())
 }
 
+pub fn fecha_actual() -> NaiveDate {
+    Local::now().date_naive()
+}
+
 pub fn periodo_actual() -> PeriodoMensual {
-    PeriodoMensual::desde_fecha(Local::now().date_naive())
+    PeriodoMensual::desde_fecha(fecha_actual())
 }
 
 pub fn formatear_porcentaje(porcentaje: f64) -> String {

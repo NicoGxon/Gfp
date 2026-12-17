@@ -14,14 +14,14 @@ use crate::components::filtros::{selector_moneda, selector_periodo};
 use crate::components::form::{error_banner, segmentos, toggle_button};
 use crate::components::{EmptyState, PageHeader, StatCard};
 use crate::format::{
-    formatear_diferencia_con_signo, formatear_dinero, formatear_periodo,
+    fecha_actual, formatear_diferencia_con_signo, formatear_dinero, formatear_periodo,
     mensaje_pendientes_excluidos, periodo_actual, resumen_meta_flujo,
 };
 use crate::store::{AppStore, AppStoreEvent};
 
 use self::formulario::{abrir_dialog_copiar_mes, abrir_dialog_presupuesto};
 use self::tabla::{ColumnasPresupuesto, ContextoTablaPresupuesto, render_seccion_flujo};
-use super::FiltroMensual;
+use super::{FiltroMensual, SeleccionMensual};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum FiltroFlujo {
@@ -32,8 +32,7 @@ enum FiltroFlujo {
 
 pub struct PresupuestoView {
     store: Entity<AppStore>,
-    periodo: PeriodoMensual,
-    moneda_codigo: Option<String>,
+    seleccion: SeleccionMensual,
     filtro_flujo: FiltroFlujo,
     columnas: ColumnasPresupuesto,
     _subscription: Subscription,
@@ -41,24 +40,18 @@ pub struct PresupuestoView {
 
 impl PresupuestoView {
     pub fn new(store: Entity<AppStore>, cx: &mut Context<Self>) -> Self {
-        let subscription =
-            cx.subscribe(&store, |this, store, event: &AppStoreEvent, cx| {
-                if *event == AppStoreEvent::BaseDatosCambiada {
-                    this.periodo = periodo_actual();
-                    this.filtro_flujo = FiltroFlujo::Todos;
-                    this.moneda_codigo = None;
-                } else if this.moneda_codigo.as_deref().is_some_and(|codigo| {
-                    !store.read(cx).monedas().iter().any(|m| m.codigo == codigo)
-                }) {
-                    this.moneda_codigo = None;
-                }
-                cx.notify();
-            });
+        let subscription = cx.subscribe(&store, |this, store, event: &AppStoreEvent, cx| {
+            this.seleccion
+                .sincronizar(store.read(cx), *event, fecha_actual());
+            if *event == AppStoreEvent::BaseDatosCambiada {
+                this.filtro_flujo = FiltroFlujo::Todos;
+            }
+            cx.notify();
+        });
 
         Self {
             store,
-            periodo: periodo_actual(),
-            moneda_codigo: None,
+            seleccion: SeleccionMensual::actual(fecha_actual()),
             filtro_flujo: FiltroFlujo::Todos,
             columnas: ColumnasPresupuesto::default(),
             _subscription: subscription,
@@ -66,15 +59,23 @@ impl PresupuestoView {
     }
 
     pub fn abrir_mes(&mut self, filtro: &FiltroMensual, cx: &mut Context<Self>) {
-        self.periodo = filtro.periodo;
-        self.moneda_codigo = Some(filtro.codigo_moneda.clone());
+        self.seleccion.aplicar_filtro(filtro);
         self.filtro_flujo = FiltroFlujo::Todos;
         cx.notify();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn seleccion_prueba(&self) -> (PeriodoMensual, Option<&str>) {
+        (
+            self.seleccion.periodo,
+            self.seleccion.moneda_codigo.as_deref(),
+        )
     }
 
     fn render_barra_contexto(
         &self,
         moneda_activa: Option<&Moneda>,
+        hoy: PeriodoMensual,
         cx: &Context<Self>,
     ) -> impl IntoElement {
         let filtro_moneda = moneda_activa.and_then(|moneda| {
@@ -82,7 +83,7 @@ impl PresupuestoView {
                 self.store.read(cx).monedas(),
                 moneda,
                 |this, codigo| {
-                    this.moneda_codigo = Some(codigo);
+                    this.seleccion.moneda_codigo = Some(codigo);
                 },
                 cx,
             )
@@ -138,8 +139,9 @@ impl PresupuestoView {
             .justify_between()
             .gap_3()
             .child(selector_periodo(
-                self.periodo,
-                |this, periodo| this.periodo = periodo,
+                self.seleccion.periodo,
+                hoy,
+                |this, periodo| this.seleccion.periodo = periodo,
                 cx,
             ))
             .child(
@@ -159,13 +161,13 @@ impl Render for PresupuestoView {
         let vista = cx.weak_entity();
         let theme = cx.theme();
         let moneda_activa = self
-            .store
-            .read(cx)
-            .moneda_activa(self.moneda_codigo.as_deref())
-            .cloned();
+            .seleccion
+            .resolver(self.store.read(cx))
+            .map(|(m, _)| m.clone());
         let formato = self.store.read(cx).formato_numero();
         let hay_categorias = !self.store.read(cx).categorias().is_empty();
-        let periodo = self.periodo;
+        let hoy = periodo_actual();
+        let periodo = self.seleccion.periodo;
         let periodo_anterior = periodo.mes_anterior();
         let hay_mes_anterior = moneda_activa.as_ref().is_some_and(|m| {
             self.store
@@ -454,7 +456,7 @@ impl Render for PresupuestoView {
             .pr_4()
             .overflow_y_scrollbar()
             .child(header)
-            .child(self.render_barra_contexto(moneda_activa.as_ref(), cx))
+            .child(self.render_barra_contexto(moneda_activa.as_ref(), hoy, cx))
             .child(contenido)
     }
 }
@@ -630,8 +632,8 @@ mod tests {
         assert!(cx.debug_bounds("error-banner").is_some());
         assert!(cx.debug_bounds("Balance real (USD)").is_none());
         vista.read_with(cx, |v, _| {
-            assert_eq!(v.periodo, periodo);
-            assert_eq!(v.moneda_codigo.as_deref(), Some("USD"));
+            assert_eq!(v.seleccion.periodo, periodo);
+            assert_eq!(v.seleccion.moneda_codigo.as_deref(), Some("USD"));
             assert_eq!(v.filtro_flujo, FiltroFlujo::Gastos);
         });
 
@@ -647,8 +649,8 @@ mod tests {
         assert!(cx.debug_bounds("error-banner").is_some());
         assert!(cx.debug_bounds("Balance real (USD)").is_some());
         vista.read_with(cx, |v, _| {
-            assert_eq!(v.periodo, periodo);
-            assert_eq!(v.moneda_codigo.as_deref(), Some("USD"));
+            assert_eq!(v.seleccion.periodo, periodo);
+            assert_eq!(v.seleccion.moneda_codigo.as_deref(), Some("USD"));
             assert_eq!(v.filtro_flujo, FiltroFlujo::Gastos);
         });
     }
