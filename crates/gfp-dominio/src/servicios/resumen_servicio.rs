@@ -1,15 +1,15 @@
 use std::cmp::Reverse;
 use std::collections::HashMap;
 
-use chrono::Datelike;
-
-use crate::aritmetica::{acumular_positivo, importe_desde_i128};
+use crate::aritmetica::importe_desde_i128;
 use crate::entidades::{
-    ActividadMensual, Categoria, ClasificacionTransaccion, ComparacionMensual, Cuenta,
-    DireccionFlujo, EstadoTransaccion, GastoPorCategoria, Moneda, Movimiento, NaiveDate,
-    PeriodoMensual, ResumenFinanciero, SituacionActual, TipoCuenta,
+    Categoria, CategoriaId, Cuenta, DireccionFlujo, GastoPorCategoria, Moneda, Movimiento,
+    NaiveDate, PeriodoMensual, Presupuesto, ResumenConPresupuesto, ResumenFinanciero,
+    SituacionActual, TipoCuenta,
 };
 use crate::errores::ErrorFinanzas;
+use crate::servicios::agregacion_mensual::{VentanaResumen, agregar_ventana_resumen};
+use crate::servicios::presupuesto_servicio::ServicioPresupuestos;
 
 pub struct ServicioResumen;
 
@@ -25,93 +25,84 @@ impl ServicioResumen {
         movimientos: &[Movimiento],
     ) -> Result<ResumenFinanciero, ErrorFinanzas> {
         let situacion = situacion_actual(cuentas, &moneda)?;
-        let mut historico = [ActividadMensual::nueva(periodo); 6];
-        for i in (1..historico.len()).rev() {
-            historico[i - 1].periodo = historico[i].periodo.mes_anterior();
-        }
-        let mut comparacion = ComparacionMensual {
-            hasta_dia: periodo.contiene_fecha(hoy).then(|| hoy.day()),
-            seleccionado: ActividadMensual::nueva(periodo),
-            anterior: ActividadMensual::nueva(periodo.mes_anterior()),
-        };
-        let categorias_salida: HashMap<_, _> = categorias
-            .iter()
-            .filter(|c| c.tipo == DireccionFlujo::Salida)
-            .map(|c| (c.id, c))
-            .collect();
-        let mut gastos = HashMap::new();
-        let mut por_cobrar = 0;
-        let mut por_pagar = 0;
+        let ventana = agregar_ventana_resumen(periodo, hoy, &moneda.codigo, categorias, movimientos)?;
+        construir_resumen_financiero(moneda, situacion, categorias, ventana)
+    }
 
-        for mov in movimientos {
-            if mov.monto.moneda.codigo != moneda.codigo {
-                continue;
-            }
-            let flujo = match mov.transaccion {
-                ClasificacionTransaccion::Ingreso => DireccionFlujo::Entrada,
-                ClasificacionTransaccion::Gasto => DireccionFlujo::Salida,
-                ClasificacionTransaccion::Transferencia => continue,
-            };
-            let mes = PeriodoMensual::desde_fecha(mov.fecha);
-            let monto = mov.monto.monto;
-            if mov.estado == EstadoTransaccion::Pendiente {
-                if mes == periodo {
-                    match flujo {
-                        DireccionFlujo::Entrada => acumular_positivo(&mut por_cobrar, monto)?,
-                        DireccionFlujo::Salida => acumular_positivo(&mut por_pagar, monto)?,
-                    }
-                }
-                continue;
-            }
-
-            let Some(actividad) = historico.iter_mut().find(|a| a.periodo == mes) else {
-                continue;
-            };
-            sumar_actividad(actividad, &flujo, monto)?;
-            if mes == periodo && flujo == DireccionFlujo::Salida {
-                let id = mov
-                    .categoria_id
-                    .filter(|id| categorias_salida.contains_key(id));
-                acumular_positivo(gastos.entry(id).or_default(), monto)?;
-            }
-            if comparacion
-                .hasta_dia
-                .is_none_or(|dia| mov.fecha.day() <= dia)
-            {
-                if mes == periodo {
-                    sumar_actividad(&mut comparacion.seleccionado, &flujo, monto)?;
-                } else if mes == comparacion.anterior.periodo {
-                    sumar_actividad(&mut comparacion.anterior, &flujo, monto)?;
-                }
-            }
-        }
-
-        let mut gastos_por_categoria: Vec<_> = gastos
-            .into_iter()
-            .map(|(id, monto)| GastoPorCategoria {
-                categoria: id.map(|id| categorias_salida[&id].clone()),
-                monto,
-            })
-            .collect();
-        gastos_por_categoria
-            .sort_by_key(|g| (Reverse(g.monto), g.categoria.as_ref().map(|c| c.id)));
-
-        let actual = historico[historico.len() - 1];
-        let balance_proyectado = importe_desde_i128(
-            i128::from(actual.ingresos) - i128::from(actual.gastos) + i128::from(por_cobrar)
-                - i128::from(por_pagar),
-        )?;
-        Ok(ResumenFinanciero {
-            moneda,
-            situacion,
-            historico,
-            comparacion,
-            por_cobrar,
-            por_pagar,
-            balance_proyectado,
-            gastos_por_categoria,
+    /// Reutiliza el mismo agregado mensual para construir las cifras financieras y la
+    /// comparativa presupuestaria en un solo recorrido sobre los movimientos.
+    pub fn calcular_con_presupuesto(
+        periodo: PeriodoMensual,
+        hoy: NaiveDate,
+        moneda: Moneda,
+        cuentas: &[Cuenta],
+        categorias: &[Categoria],
+        presupuestos: &[Presupuesto],
+        movimientos: &[Movimiento],
+    ) -> Result<ResumenConPresupuesto, ErrorFinanzas> {
+        let situacion = situacion_actual(cuentas, &moneda)?;
+        let ventana = agregar_ventana_resumen(periodo, hoy, &moneda.codigo, categorias, movimientos)?;
+        let presupuesto = ServicioPresupuestos::construir_resumen_mensual(
+            moneda.clone(),
+            categorias,
+            presupuestos,
+            &ventana.mes,
+        );
+        let financiero = construir_resumen_financiero(moneda, situacion, categorias, ventana)?;
+        Ok(ResumenConPresupuesto {
+            financiero,
+            presupuesto,
         })
     }
+}
+
+fn construir_resumen_financiero(
+    moneda: Moneda,
+    situacion: SituacionActual,
+    categorias: &[Categoria],
+    ventana: VentanaResumen,
+) -> Result<ResumenFinanciero, ErrorFinanzas> {
+    let categorias_salida: HashMap<CategoriaId, &Categoria> = categorias
+        .iter()
+        .filter(|c| c.tipo == DireccionFlujo::Salida)
+        .map(|c| (c.id, c))
+        .collect();
+    let mut gastos_por_categoria: Vec<GastoPorCategoria> = ventana
+        .mes
+        .reales_por_categoria
+        .iter()
+        .filter_map(|(id, &monto)| {
+            categorias_salida.get(id).map(|cat| GastoPorCategoria {
+                categoria: Some((*cat).clone()),
+                monto,
+            })
+        })
+        .collect();
+    if ventana.mes.gastos_sin_categoria > 0 {
+        gastos_por_categoria.push(GastoPorCategoria {
+            categoria: None,
+            monto: ventana.mes.gastos_sin_categoria,
+        });
+    }
+    gastos_por_categoria.sort_by_key(|g| (Reverse(g.monto), g.categoria.as_ref().map(|c| c.id)));
+
+    let pendientes = ventana.mes.pendientes;
+    let balance_proyectado = importe_desde_i128(
+        i128::from(ventana.mes.ingresos_completados) - i128::from(ventana.mes.gastos_completados)
+            + i128::from(pendientes.por_cobrar)
+            - i128::from(pendientes.por_pagar),
+    )?;
+    Ok(ResumenFinanciero {
+        moneda,
+        situacion,
+        historico: ventana.historico,
+        comparacion: ventana.comparacion,
+        por_cobrar: pendientes.por_cobrar,
+        por_pagar: pendientes.por_pagar,
+        movimientos_pendientes: pendientes.cantidad,
+        balance_proyectado,
+        gastos_por_categoria,
+    })
 }
 
 fn situacion_actual(cuentas: &[Cuenta], moneda: &Moneda) -> Result<SituacionActual, ErrorFinanzas> {
@@ -132,15 +123,4 @@ fn situacion_actual(cuentas: &[Cuenta], moneda: &Moneda) -> Result<SituacionActu
         deudas: importe_desde_i128(deudas)?,
         patrimonio: importe_desde_i128(patrimonio)?,
     })
-}
-
-fn sumar_actividad(
-    actividad: &mut ActividadMensual,
-    flujo: &DireccionFlujo,
-    monto: i64,
-) -> Result<(), ErrorFinanzas> {
-    match flujo {
-        DireccionFlujo::Entrada => acumular_positivo(&mut actividad.ingresos, monto),
-        DireccionFlujo::Salida => acumular_positivo(&mut actividad.gastos, monto),
-    }
 }

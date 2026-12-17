@@ -1,3 +1,4 @@
+pub(crate) mod agregacion_mensual;
 pub mod categoria_servicio;
 pub mod cuenta_servicio;
 pub mod moneda_servicio;

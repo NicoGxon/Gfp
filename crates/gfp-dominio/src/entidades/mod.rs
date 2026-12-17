@@ -17,5 +17,6 @@ pub use presupuesto::{
     Presupuesto, PresupuestoId, ResumenPresupuestoMensual, TotalesFlujoPresupuesto,
 };
 pub use resumen::{
-    ActividadMensual, ComparacionMensual, GastoPorCategoria, ResumenFinanciero, SituacionActual,
+    ActividadMensual, ComparacionMensual, GastoPorCategoria, ResumenConPresupuesto,
+    ResumenFinanciero, SituacionActual,
 };

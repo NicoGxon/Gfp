@@ -12,7 +12,7 @@ use gfp_config::{AparienciaConfig, Configuracion, DirectorioApp};
 use gfp_db::BaseDatosSqlite;
 use gfp_dominio::entidades::{
     Categoria, Cuenta, Moneda, Movimiento, NaiveDate, PeriodoMensual, Presupuesto,
-    ResumenFinanciero,
+    ResumenConPresupuesto,
 };
 use gfp_dominio::errores::ErrorFinanzas;
 use gfp_dominio::servicios::categoria_servicio::ServicioCategorias;
@@ -84,18 +84,19 @@ impl AppStore {
         cx.notify();
     }
 
-    pub fn resumen_financiero(
+    pub fn resumen_con_presupuesto(
         &self,
         periodo: PeriodoMensual,
         hoy: NaiveDate,
         moneda: &Moneda,
-    ) -> Result<ResumenFinanciero, ErrorFinanzas> {
-        ServicioResumen::calcular(
+    ) -> Result<ResumenConPresupuesto, ErrorFinanzas> {
+        ServicioResumen::calcular_con_presupuesto(
             periodo,
             hoy,
             moneda.clone(),
             &self.cuentas,
             &self.categorias,
+            &self.presupuestos,
             &self.movimientos,
         )
     }

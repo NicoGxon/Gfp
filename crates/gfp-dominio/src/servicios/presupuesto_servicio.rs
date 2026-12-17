@@ -2,13 +2,13 @@ use std::collections::HashMap;
 
 use crate::aritmetica::acumular_positivo;
 use crate::entidades::{
-    Categoria, CategoriaId, ClasificacionTransaccion, Dinero, DireccionFlujo,
-    EstadoPartidaPresupuesto, EstadoTransaccion, Moneda, Movimiento, NuevoPresupuesto,
-    PeriodoMensual, Presupuesto, PresupuestoId, ResumenPresupuestoMensual,
+    Categoria, CategoriaId, Dinero, DireccionFlujo, EstadoPartidaPresupuesto, Moneda, Movimiento,
+    NuevoPresupuesto, PeriodoMensual, Presupuesto, PresupuestoId, ResumenPresupuestoMensual,
     TotalesFlujoPresupuesto,
 };
 use crate::errores::ErrorFinanzas;
 use crate::repositorios::{RepositorioCategorias, RepositorioMonedas, RepositorioPresupuestos};
+use crate::servicios::agregacion_mensual::{AgregacionMensual, agregar_mes};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SolicitudPresupuesto {
@@ -201,9 +201,17 @@ impl ServicioPresupuestos {
         presupuestos: &[Presupuesto],
         movimientos: &[Movimiento],
     ) -> Result<ResumenPresupuestoMensual, ErrorFinanzas> {
-        let categorias_por_id: HashMap<CategoriaId, &Categoria> =
-            categorias.iter().map(|c| (c.id, c)).collect();
+        let agregado = agregar_mes(periodo, &moneda.codigo, categorias, movimientos)?;
+        Self::construir_resumen_mensual(moneda, categorias, presupuestos, &agregado)
+    }
 
+    pub(crate) fn construir_resumen_mensual(
+        moneda: Moneda,
+        categorias: &[Categoria],
+        presupuestos: &[Presupuesto],
+        agregado: &AgregacionMensual,
+    ) -> Result<ResumenPresupuestoMensual, ErrorFinanzas> {
+        let periodo = agregado.periodo;
         let mut presupuestos_por_cat: HashMap<CategoriaId, &Presupuesto> = HashMap::new();
         for presupuesto in presupuestos {
             if presupuesto.periodo == periodo && presupuesto.monto.moneda.codigo == moneda.codigo {
@@ -214,59 +222,25 @@ impl ServicioPresupuestos {
             }
         }
 
-        let mut ingresos = TotalesFlujoPresupuesto::default();
-        let mut gastos = TotalesFlujoPresupuesto::default();
-        let mut reales_por_cat: HashMap<CategoriaId, i64> = HashMap::new();
-        let mut movimientos_pendientes_excluidos = 0usize;
-
-        for movimiento in movimientos {
-            if !periodo.contiene_fecha(movimiento.fecha)
-                || movimiento.monto.moneda.codigo != moneda.codigo
-            {
-                continue;
-            }
-
-            let flujo = match movimiento.transaccion {
-                ClasificacionTransaccion::Ingreso => DireccionFlujo::Entrada,
-                ClasificacionTransaccion::Gasto => DireccionFlujo::Salida,
-                ClasificacionTransaccion::Transferencia => continue,
-            };
-
-            if movimiento.monto.monto <= 0 {
-                return Err(ErrorFinanzas::MontoInvalido(movimiento.monto.monto));
-            }
-
-            if movimiento.estado != EstadoTransaccion::Completado {
-                movimientos_pendientes_excluidos += 1;
-                continue;
-            }
-
-            let totales = match flujo {
-                DireccionFlujo::Entrada => &mut ingresos,
-                DireccionFlujo::Salida => &mut gastos,
-            };
-
-            acumular_positivo(&mut totales.real, movimiento.monto.monto)?;
-
-            match movimiento.categoria_id {
-                Some(cat_id)
-                    if categorias_por_id
-                        .get(&cat_id)
-                        .is_some_and(|c| c.tipo == flujo) =>
-                {
-                    let acumulado = reales_por_cat.entry(cat_id).or_insert(0);
-                    acumular_positivo(acumulado, movimiento.monto.monto)?;
-                }
-                _ => {
-                    acumular_positivo(&mut totales.sin_categoria, movimiento.monto.monto)?;
-                }
-            }
-        }
+        let mut ingresos = TotalesFlujoPresupuesto {
+            presupuestado: 0,
+            real: agregado.ingresos_completados,
+            sin_categoria: agregado.ingresos_sin_categoria,
+        };
+        let mut gastos = TotalesFlujoPresupuesto {
+            presupuestado: 0,
+            real: agregado.gastos_completados,
+            sin_categoria: agregado.gastos_sin_categoria,
+        };
 
         let mut partidas = Vec::new();
         for categoria in categorias {
             let presupuesto = presupuestos_por_cat.get(&categoria.id).copied();
-            let real = reales_por_cat.get(&categoria.id).copied().unwrap_or(0);
+            let real = agregado
+                .reales_por_categoria
+                .get(&categoria.id)
+                .copied()
+                .unwrap_or(0);
 
             if presupuesto.is_none() && real == 0 {
                 continue;
@@ -308,7 +282,7 @@ impl ServicioPresupuestos {
             ingresos,
             gastos,
             partidas,
-            movimientos_pendientes_excluidos,
+            movimientos_pendientes_excluidos: agregado.pendientes.cantidad,
         })
     }
 }

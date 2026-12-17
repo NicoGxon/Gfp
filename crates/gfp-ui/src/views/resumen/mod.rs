@@ -121,14 +121,15 @@ impl Render for ResumenView {
                 cx,
             )));
         let hoy = Local::now().date_naive();
-        let resumen = match store.resumen_financiero(self.periodo, hoy, moneda) {
-            Ok(resumen) => resumen,
+        let combinado = match store.resumen_con_presupuesto(self.periodo, hoy, moneda) {
+            Ok(combinado) => combinado,
             Err(error) => {
                 return pagina
                     .child(situacion)
                     .child(actividad.child(error_banner(error.to_string(), cx)));
             }
         };
+        let resumen = &combinado.financiero;
         let formato = store.formato_numero();
         let filtro = FiltroMensual {
             periodo: self.periodo,
@@ -142,11 +143,17 @@ impl Render for ResumenView {
                             "Crea tu primera cuenta en Cuentas para registrar movimientos.",
                         ))
                     })
-                    .child(indicadores::situacion(&resumen, formato)),
+                    .child(indicadores::situacion(resumen, formato)),
             )
-            .child(actividad.child(indicadores::actividad(&resumen, formato, cx)))
-            .child(graficos::render(&resumen, formato, cx))
-            .child(presupuesto::render(store, &resumen, &filtro, cx))
+            .child(actividad.child(indicadores::actividad(resumen, formato, cx)))
+            .child(graficos::render(resumen, formato, cx))
+            .child(presupuesto::render(
+                resumen,
+                &combinado.presupuesto,
+                &filtro,
+                formato,
+                cx,
+            ))
             .child(recientes::render(store, filtro, cx))
     }
 }

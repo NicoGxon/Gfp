@@ -1,6 +1,7 @@
 use crate::aritmetica::diferencia_no_negativos;
+use crate::errores::ErrorFinanzas;
 
-use super::{Categoria, Moneda, PeriodoMensual};
+use super::{Categoria, Moneda, PeriodoMensual, ResumenPresupuestoMensual};
 
 /// Saldos de hoy, independientes del período seleccionado.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -88,6 +89,7 @@ pub struct ResumenFinanciero {
     pub comparacion: ComparacionMensual,
     pub por_cobrar: i64,
     pub por_pagar: i64,
+    pub movimientos_pendientes: usize,
     pub balance_proyectado: i64,
     /// Gastos completados del mes seleccionado, de mayor a menor monto.
     pub gastos_por_categoria: Vec<GastoPorCategoria>,
@@ -97,4 +99,10 @@ impl ResumenFinanciero {
     pub fn actividad(&self) -> &ActividadMensual {
         &self.historico[self.historico.len() - 1]
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResumenConPresupuesto {
+    pub financiero: ResumenFinanciero,
+    pub presupuesto: Result<ResumenPresupuestoMensual, ErrorFinanzas>,
 }

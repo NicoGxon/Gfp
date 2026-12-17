@@ -2,6 +2,7 @@ use gfp_config::FormatoNumero;
 use gfp_dominio::entidades::{
     DireccionFlujo, EstadoPartidaPresupuesto, ResumenFinanciero, ResumenPresupuestoMensual,
 };
+use gfp_dominio::errores::ErrorFinanzas;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::tooltip::Tooltip;
@@ -13,43 +14,27 @@ use super::{FiltroMensual, FiltroMovimientos, ResumenEvent, ResumenView, panel};
 use crate::components::badges::{barra_progreso_presupuesto, color_diferencia_presupuesto};
 use crate::components::form::error_banner;
 use crate::format::{formatear_diferencia_con_signo, formatear_dinero, formatear_dinero_absoluto};
-use crate::store::AppStore;
 
 pub(super) fn render(
-    store: &AppStore,
     resumen: &ResumenFinanciero,
+    presupuesto: &Result<ResumenPresupuestoMensual, ErrorFinanzas>,
     filtro: &FiltroMensual,
+    formato: FormatoNumero,
     cx: &Context<ResumenView>,
 ) -> Div {
-    let presupuesto = store.resumen_presupuesto_mensual(filtro.periodo, &resumen.moneda);
     let mes = filtro.etiqueta();
-    let formato = store.formato_numero();
-    let (cantidad_pendientes, subtitulo) = match &presupuesto {
-        Ok(p) => {
-            let cantidad = p.movimientos_pendientes_excluidos;
-            let texto = match cantidad {
-                0 => format!("{mes} · Sin pendientes"),
-                1 => format!("{mes} · 1 movimiento"),
-                n => format!("{mes} · {n} movimientos"),
-            };
-            (cantidad, texto)
-        }
-        Err(_) => {
-            let hay_pendientes = resumen.por_cobrar > 0 || resumen.por_pagar > 0;
-            let texto = if hay_pendientes {
-                mes.clone()
-            } else {
-                format!("{mes} · Sin pendientes")
-            };
-            (usize::from(hay_pendientes), texto)
-        }
+    let cantidad_pendientes = resumen.movimientos_pendientes;
+    let subtitulo = match cantidad_pendientes {
+        0 => format!("{mes} · Sin pendientes"),
+        1 => format!("{mes} · 1 movimiento"),
+        n => format!("{mes} · {n} movimientos"),
     };
     let ir_presupuesto = ResumenEvent::IrAPresupuesto(filtro.clone());
     let ir_pendientes = ResumenEvent::IrAMovimientos(FiltroMovimientos {
         mes: filtro.clone(),
         solo_pendientes: true,
     });
-    let etiqueta_presupuesto = match &presupuesto {
+    let etiqueta_presupuesto = match presupuesto {
         Ok(p) if p.gastos.presupuestado > 0 => "Ver presupuesto",
         Ok(_) => "Configurar presupuesto",
         Err(_) => "Ver presupuesto",
@@ -69,7 +54,7 @@ pub(super) fn render(
         .label("Ver pendientes")
         .disabled(cantidad_pendientes == 0)
         .on_click(cx.listener(move |_, _, _, cx| cx.emit(ir_pendientes.clone())));
-    let cuerpo_presupuesto = match &presupuesto {
+    let cuerpo_presupuesto = match presupuesto {
         Ok(p) => ejecucion(p, formato, cx),
         Err(error) => v_flex()
             .flex_grow(1.)

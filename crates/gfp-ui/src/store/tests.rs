@@ -353,16 +353,20 @@ fn store_gestiona_presupuestos_copia_resumen_y_cambio_de_base(cx: &mut TestAppCo
         assert_eq!(resumen.movimientos_pendientes_excluidos, 1);
 
         let hoy = NaiveDate::from_ymd_opt(2026, 12, 10).unwrap();
-        let actual = s.resumen_financiero(dic, hoy, &usd).unwrap();
-        let previo = s.resumen_financiero(nov, hoy, &usd).unwrap();
+        let combinado = s.resumen_con_presupuesto(dic, hoy, &usd).unwrap();
+        let actual = &combinado.financiero;
+        assert_eq!(combinado.presupuesto, Ok(resumen.clone()));
+        assert_eq!(actual.movimientos_pendientes, 1);
+        let previo = s.resumen_con_presupuesto(nov, hoy, &usd).unwrap().financiero;
         assert_eq!(actual.situacion.disponible, 55_000);
         assert_eq!(previo.situacion, actual.situacion);
         assert_eq!(actual.actividad().gastos, resumen.gastos.real);
         assert_eq!(actual.por_pagar, 20_000);
         assert_eq!(previo.actividad().gastos, 0);
         assert_eq!(
-            s.resumen_financiero(dic, hoy, &eur)
+            s.resumen_con_presupuesto(dic, hoy, &eur)
                 .unwrap()
+                .financiero
                 .actividad()
                 .gastos,
             0
