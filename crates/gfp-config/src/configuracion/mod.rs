@@ -1,9 +1,11 @@
 mod apariencia;
 mod formato;
 mod persistencia;
+mod registro;
 
 pub use apariencia::{AparienciaConfig, EstiloBordes, TamanoFuente};
 pub use formato::{FormatoConfig, FormatoFecha, FormatoNumero, VistaInicial};
+pub use registro::{DiasRetencion, NivelLog, RegistroConfig};
 
 use serde::{Deserialize, Serialize};
 
@@ -12,5 +14,6 @@ use serde::{Deserialize, Serialize};
 pub struct Configuracion {
     pub apariencia: AparienciaConfig,
     pub formato: FormatoConfig,
+    pub registro: RegistroConfig,
     pub base_datos_activa: Option<String>,
 }

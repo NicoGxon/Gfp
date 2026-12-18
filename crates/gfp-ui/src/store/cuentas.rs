@@ -27,11 +27,18 @@ impl AppStore {
         nueva: NuevaCuenta,
         cx: &mut Context<Self>,
     ) -> Result<Cuenta, ErrorFinanzas> {
-        self.ejecutar_mutacion(cx, |db| {
+        let cuenta = self.ejecutar_mutacion("crear_cuenta", cx, |db| {
             let mut repo_cta = db.cuentas();
             let repo_mon = db.monedas();
             ServicioCuentas::crear(&mut repo_cta, &repo_mon, nueva)
-        })
+        })?;
+        tracing::info!(
+            id = %cuenta.id,
+            tipo = ?cuenta.tipo,
+            moneda = %cuenta.moneda.codigo,
+            "Cuenta creada"
+        );
+        Ok(cuenta)
     }
 
     pub fn actualizar_cuenta(
@@ -41,10 +48,17 @@ impl AppStore {
         tipo: TipoCuenta,
         cx: &mut Context<Self>,
     ) -> Result<Cuenta, ErrorFinanzas> {
-        self.ejecutar_mutacion(cx, |db| {
+        let cuenta = self.ejecutar_mutacion("actualizar_cuenta", cx, |db| {
             let mut repo_cta = db.cuentas();
             ServicioCuentas::actualizar(&mut repo_cta, id, nombre, tipo)
-        })
+        })?;
+        tracing::info!(
+            id = %cuenta.id,
+            tipo = ?cuenta.tipo,
+            moneda = %cuenta.moneda.codigo,
+            "Cuenta actualizada"
+        );
+        Ok(cuenta)
     }
 
     pub fn eliminar_cuenta(
@@ -52,9 +66,15 @@ impl AppStore {
         id: CuentaId,
         cx: &mut Context<Self>,
     ) -> Result<Cuenta, ErrorFinanzas> {
-        self.ejecutar_mutacion(cx, |db| {
+        let cuenta = self.ejecutar_mutacion("eliminar_cuenta", cx, |db| {
             let mut repo_cta = db.cuentas();
             ServicioCuentas::eliminar(&mut repo_cta, id)
-        })
+        })?;
+        tracing::info!(
+            id = %cuenta.id,
+            moneda = %cuenta.moneda.codigo,
+            "Cuenta eliminada"
+        );
+        Ok(cuenta)
     }
 }

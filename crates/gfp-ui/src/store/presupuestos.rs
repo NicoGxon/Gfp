@@ -43,12 +43,20 @@ impl AppStore {
         solicitud: SolicitudPresupuesto,
         cx: &mut Context<Self>,
     ) -> Result<Presupuesto, ErrorFinanzas> {
-        self.ejecutar_mutacion(cx, |db| {
+        let p = self.ejecutar_mutacion("definir_presupuesto", cx, |db| {
             let repo_cat = db.categorias();
             let repo_mon = db.monedas();
             let mut repo_pres = db.presupuestos();
             ServicioPresupuestos::definir(&repo_cat, &repo_mon, &mut repo_pres, solicitud)
-        })
+        })?;
+        tracing::info!(
+            id = %p.id,
+            periodo = %p.periodo,
+            categoria_id = %p.categoria_id,
+            moneda = %p.monto.moneda.codigo,
+            "Presupuesto definido"
+        );
+        Ok(p)
     }
 
     pub fn actualizar_presupuesto(
@@ -57,10 +65,18 @@ impl AppStore {
         nuevo_monto: i64,
         cx: &mut Context<Self>,
     ) -> Result<Presupuesto, ErrorFinanzas> {
-        self.ejecutar_mutacion(cx, |db| {
+        let p = self.ejecutar_mutacion("actualizar_presupuesto", cx, |db| {
             let mut repo_pres = db.presupuestos();
             ServicioPresupuestos::actualizar(&mut repo_pres, id, nuevo_monto)
-        })
+        })?;
+        tracing::info!(
+            id = %p.id,
+            periodo = %p.periodo,
+            categoria_id = %p.categoria_id,
+            moneda = %p.monto.moneda.codigo,
+            "Presupuesto actualizado"
+        );
+        Ok(p)
     }
 
     pub fn eliminar_presupuesto(
@@ -68,10 +84,18 @@ impl AppStore {
         id: PresupuestoId,
         cx: &mut Context<Self>,
     ) -> Result<Presupuesto, ErrorFinanzas> {
-        self.ejecutar_mutacion(cx, |db| {
+        let p = self.ejecutar_mutacion("eliminar_presupuesto", cx, |db| {
             let mut repo_pres = db.presupuestos();
             ServicioPresupuestos::eliminar(&mut repo_pres, id)
-        })
+        })?;
+        tracing::info!(
+            id = %p.id,
+            periodo = %p.periodo,
+            categoria_id = %p.categoria_id,
+            moneda = %p.monto.moneda.codigo,
+            "Presupuesto eliminado"
+        );
+        Ok(p)
     }
 
     pub fn copiar_presupuesto_mes(
@@ -81,8 +105,8 @@ impl AppStore {
         codigo_moneda: &str,
         cx: &mut Context<Self>,
     ) -> Result<ResultadoCopiaPresupuesto, ErrorFinanzas> {
-        let codigo_moneda = codigo_moneda.to_string();
-        self.ejecutar_transaccion(cx, |db| {
+        let moneda = codigo_moneda.to_string();
+        let res = self.ejecutar_transaccion("copiar_presupuesto_mes", cx, |db| {
             let mut repo_pres = db.presupuestos();
             let repo_mon = db.monedas();
             ServicioPresupuestos::copiar_mes(
@@ -90,8 +114,17 @@ impl AppStore {
                 &repo_mon,
                 origen,
                 destino,
-                &codigo_moneda,
+                &moneda,
             )
-        })
+        })?;
+        tracing::info!(
+            origen = %origen,
+            destino = %destino,
+            moneda = %codigo_moneda,
+            copiados = res.copiados,
+            omitidos = res.omitidos,
+            "Presupuesto mensual copiado"
+        );
+        Ok(res)
     }
 }

@@ -56,11 +56,22 @@ impl GfpApp {
                 &resumen,
                 |this, _resumen, event: &ResumenEvent, cx| match event {
                     ResumenEvent::IrAPresupuesto(filtro) => {
+                        tracing::debug!(
+                            periodo = %filtro.periodo,
+                            moneda = %filtro.codigo_moneda,
+                            "Navegación desde Resumen hacia Presupuesto"
+                        );
                         this.presupuesto
                             .update(cx, |vista, cx| vista.abrir_mes(filtro, cx));
                         this.seleccionar(Seccion::Presupuesto, cx);
                     }
                     ResumenEvent::IrAMovimientos(filtro) => {
+                        tracing::debug!(
+                            periodo = %filtro.mes.periodo,
+                            moneda = %filtro.mes.codigo_moneda,
+                            solo_pendientes = filtro.solo_pendientes,
+                            "Navegación desde Resumen hacia Movimientos"
+                        );
                         this.movimientos
                             .update(cx, |vista, cx| vista.abrir_filtrados(filtro, cx));
                         this.seleccionar(Seccion::Movimientos, cx);
@@ -74,6 +85,12 @@ impl GfpApp {
             .configuracion()
             .apariencia
             .sidebar_colapsada_inicio;
+
+        tracing::debug!(
+            seccion_inicial = ?seccion_activa,
+            sidebar_colapsada = sidebar_collapsed,
+            "GfpApp inicializada"
+        );
 
         Self {
             store,
@@ -90,7 +107,9 @@ impl GfpApp {
 
     fn seleccionar(&mut self, seccion: Seccion, cx: &mut Context<Self>) {
         if self.seccion_activa != seccion {
+            let anterior = self.seccion_activa;
             self.seccion_activa = seccion;
+            tracing::debug!(desde = ?anterior, hacia = ?seccion, "Cambio de sección");
             cx.notify();
         }
     }

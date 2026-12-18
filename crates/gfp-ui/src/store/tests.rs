@@ -811,3 +811,98 @@ fn medir_rendimiento_store(cx: &mut TestAppContext) {
         );
     }
 }
+
+#[test]
+fn resumen_error_seguro_oculta_montos_y_saldos_en_logs() {
+    use gfp_dominio::entidades::CuentaId;
+    use gfp_dominio::errores::ErrorFinanzas;
+
+    let saldo = ErrorFinanzas::SaldoInsuficiente {
+        cuenta_id: CuentaId(7),
+        saldo_actual: 123_456,
+        monto_requerido: 987_654,
+    };
+    let texto_saldo = super::resumen_error_seguro(&saldo);
+    assert!(texto_saldo.contains("7"));
+    assert!(!texto_saldo.contains("123456"));
+    assert!(!texto_saldo.contains("987654"));
+
+    let monto = ErrorFinanzas::MontoInvalido(-55_555);
+    let texto_monto = super::resumen_error_seguro(&monto);
+    assert!(!texto_monto.contains("55555"));
+}
+
+#[gpui_kit::test]
+fn guardar_preferencias_persiste_registro_y_recarga_nivel_solo_si_cambia(cx: &mut TestAppContext) {
+    use gfp_config::{DiasRetencion, NivelLog, RegistroConfig};
+    use std::sync::{Arc, Mutex};
+
+    let tmp = tempdir().unwrap();
+    let dir = DirectorioApp::desde_raiz(tmp.path().to_owned()).unwrap();
+    let config = Configuracion::cargar(&dir).unwrap();
+    let ruta = dir.db_por_defecto();
+
+    let recargados: Arc<Mutex<Vec<NivelLog>>> = Arc::new(Mutex::new(Vec::new()));
+    let capturador = Arc::clone(&recargados);
+    let store = AppStore::abrir(dir.clone(), config.clone(), ruta.to_str().unwrap())
+        .unwrap()
+        .con_recargador_log(Some(Arc::new(move |nivel| {
+            capturador.lock().unwrap().push(nivel);
+        })));
+    let store = cx.new(|_| store);
+
+    // Guardar sin cambiar el nivel no dispara recarga.
+    store.update(cx, |s, cx| {
+        s.guardar_preferencias(
+            config.apariencia.clone(),
+            config.formato.clone(),
+            RegistroConfig {
+                nivel: NivelLog::Info,
+                archivo_habilitado: false,
+                dias_retencion: DiasRetencion::nuevo(30),
+            },
+            cx,
+        )
+        .unwrap();
+    });
+    assert!(recargados.lock().unwrap().is_empty());
+
+    // Cambiar el nivel dispara la recarga en caliente y persiste en disco.
+    store.update(cx, |s, cx| {
+        s.guardar_preferencias(
+            config.apariencia.clone(),
+            config.formato.clone(),
+            RegistroConfig {
+                nivel: NivelLog::Debug,
+                archivo_habilitado: true,
+                dias_retencion: DiasRetencion::nuevo(7),
+            },
+            cx,
+        )
+        .unwrap();
+    });
+    assert_eq!(*recargados.lock().unwrap(), vec![NivelLog::Debug]);
+
+    let en_disco = Configuracion::cargar(&dir).unwrap();
+    assert_eq!(en_disco.registro.nivel, NivelLog::Debug);
+    assert!(en_disco.registro.archivo_habilitado);
+    assert_eq!(en_disco.registro.dias_retencion, DiasRetencion::nuevo(7));
+
+    // Si falla el guardado (TOML corrupto), no dispara recarga.
+    fs::write(dir.archivo_config(), "[invalido").unwrap();
+    store.update(cx, |s, cx| {
+        assert!(
+            s.guardar_preferencias(
+                config.apariencia.clone(),
+                config.formato.clone(),
+                RegistroConfig {
+                    nivel: NivelLog::Trace,
+                    ..Default::default()
+                },
+                cx,
+            )
+            .is_err()
+        );
+    });
+    assert_eq!(*recargados.lock().unwrap(), vec![NivelLog::Debug]);
+}

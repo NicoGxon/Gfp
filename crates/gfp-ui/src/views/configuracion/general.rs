@@ -1,4 +1,6 @@
-use gfp_config::{FormatoFecha, FormatoNumero, VistaInicial};
+use gfp_config::{
+    DiasRetencion, DirectorioApp, FormatoFecha, FormatoNumero, NivelLog, VistaInicial,
+};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
@@ -9,11 +11,12 @@ use gpui_kit::*;
 use crate::components::escala::{altura_maxima_menu, rem_seguro};
 use crate::store::{AppStore, AppStoreEvent};
 
-use super::campos::{Campos, grupo};
+use super::campos::{Campos, abrir_carpeta, grupo};
 use super::sesion::SesionConfiguracion;
 
 pub(super) fn pagina(
     campos: &Campos,
+    directorio: &DirectorioApp,
     store: Entity<AppStore>,
     cx: &mut App,
 ) -> SettingPage {
@@ -59,9 +62,64 @@ pub(super) fn pagina(
         ],
     );
 
+    let registro = grupo(
+        "Registro y diagnóstico",
+        &["General", "registro", "logs", "diagnostico", "trazas"],
+        [
+            campos
+                .selector(
+                    "Nivel de registro",
+                    NivelLog::TODOS.map(|n| (n, n.etiqueta())),
+                    |p| p.registro.nivel,
+                    |p, v| p.registro.nivel = v,
+                )
+                .description("Detalle de eventos registrados. Se aplica de inmediato al guardar."),
+            campos
+                .interruptor(
+                    "Guardar registros en archivo",
+                    |p| p.registro.archivo_habilitado,
+                    |p, v| p.registro.archivo_habilitado = v,
+                )
+                .description(
+                    "Genera archivos diarios en la carpeta de registros. Se aplica al reiniciar.",
+                ),
+            campos
+                .selector(
+                    "Retención de registros",
+                    opciones_retencion(campos.inicial.registro.dias_retencion),
+                    |p| p.registro.dias_retencion,
+                    |p, v| p.registro.dias_retencion = v,
+                )
+                .description(
+                    "Tiempo máximo de conservación de archivos antiguos. Se aplica al reiniciar.",
+                ),
+            abrir_carpeta("Carpeta de registros", directorio.carpeta_logs())
+                .description("Ubicación de los archivos de registro diarios."),
+        ],
+    );
+
     SettingPage::new("General")
         .icon(IconName::SlidersHorizontal)
-        .groups([inicio, formato])
+        .groups([inicio, formato, registro])
+}
+
+fn opciones_retencion(actual: DiasRetencion) -> Vec<(DiasRetencion, String)> {
+    const PREDEFINIDOS: [u16; 5] = [7, 14, 30, 90, 365];
+    let mut dias: Vec<u16> = PREDEFINIDOS.to_vec();
+    if !dias.contains(&actual.valor()) {
+        dias.push(actual.valor());
+        dias.sort_unstable();
+    }
+    dias.into_iter()
+        .map(|d| {
+            let etiqueta = if d == 1 {
+                "1 día".to_owned()
+            } else {
+                format!("{d} días")
+            };
+            (DiasRetencion::nuevo(d), etiqueta)
+        })
+        .collect()
 }
 
 struct SelectorMoneda {
@@ -163,4 +221,31 @@ fn moneda_predeterminada(
     )
     .description("Se preselecciona al crear cuentas. Depende de las monedas de la base activa.")
     .keywords(["moneda", "divisa", "cuenta", "predeterminada"])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::opciones_retencion;
+    use gfp_config::DiasRetencion;
+
+    #[test]
+    fn opciones_retencion_conserva_valores_personalizados_en_orden() {
+        let base = opciones_retencion(DiasRetencion::nuevo(14));
+        assert_eq!(base.len(), 5);
+        assert_eq!(base[1], (DiasRetencion::nuevo(14), "14 días".to_owned()));
+
+        let personalizado = opciones_retencion(DiasRetencion::nuevo(1));
+        assert_eq!(personalizado.len(), 6);
+        assert_eq!(
+            personalizado[0],
+            (DiasRetencion::nuevo(1), "1 día".to_owned())
+        );
+
+        let intermedio = opciones_retencion(DiasRetencion::nuevo(21));
+        assert_eq!(intermedio.len(), 6);
+        assert_eq!(
+            intermedio[2],
+            (DiasRetencion::nuevo(21), "21 días".to_owned())
+        );
+    }
 }

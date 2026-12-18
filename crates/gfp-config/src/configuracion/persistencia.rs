@@ -6,8 +6,18 @@ impl Configuracion {
     /// Solo crea el archivo si no existe. Un archivo ilegible o inválido no se reemplaza.
     pub fn cargar(directorio: &DirectorioApp) -> Result<Self, String> {
         match Self::leer(directorio)? {
-            Some(config) => Ok(config),
+            Some(config) => {
+                tracing::debug!(
+                    ruta = %directorio.archivo_config().display(),
+                    "Configuración cargada desde disco"
+                );
+                Ok(config)
+            }
             None => {
+                tracing::info!(
+                    ruta = %directorio.archivo_config().display(),
+                    "Archivo config.toml ausente; creando configuración por defecto"
+                );
                 let config = Self::default();
                 config.guardar(directorio)?;
                 Ok(config)
@@ -25,6 +35,23 @@ impl Configuracion {
         toml::from_str(&contenido)
             .map(Some)
             .map_err(|e| format!("No se pudo interpretar '{}': {e}", ruta.display()))
+    }
+
+    /// Persiste apariencia, formato y registro preservando el resto de secciones del TOML.
+    pub fn guardar_preferencias(
+        &mut self,
+        directorio: &DirectorioApp,
+        apariencia: AparienciaConfig,
+        formato: crate::FormatoConfig,
+        registro: crate::RegistroConfig,
+    ) -> Result<(), String> {
+        let mut nueva = Self::leer(directorio)?.unwrap_or_else(|| self.clone());
+        nueva.apariencia = apariencia;
+        nueva.formato = formato;
+        nueva.registro = registro;
+        nueva.guardar(directorio)?;
+        *self = nueva;
+        Ok(())
     }
 
     /// Revalida el archivo antes de guardar: la aplicación puede haberse
@@ -59,11 +86,21 @@ impl Configuracion {
     /// Guarda la configuración en `config.toml` de forma legible.
     pub fn guardar(&self, directorio: &DirectorioApp) -> Result<(), String> {
         let ruta = directorio.archivo_config();
-        let contenido = toml::to_string_pretty(self)
-            .map_err(|e| format!("No se pudo serializar la configuración: {}", e))?;
+        let contenido = toml::to_string_pretty(self).map_err(|e| {
+            tracing::error!(error = %e, "No se pudo serializar la configuración");
+            format!("No se pudo serializar la configuración: {}", e)
+        })?;
 
-        escribir_atomico(&ruta, &contenido)
-            .map_err(|e| format!("No se pudo escribir '{}': {}", ruta.display(), e))
+        escribir_atomico(&ruta, &contenido).map_err(|e| {
+            tracing::error!(
+                ruta = %ruta.display(),
+                error = %e,
+                "No se pudo escribir config.toml"
+            );
+            format!("No se pudo escribir '{}': {}", ruta.display(), e)
+        })?;
+        tracing::debug!(ruta = %ruta.display(), "Configuración guardada en disco");
+        Ok(())
     }
 }
 
@@ -77,7 +114,10 @@ fn escribir_atomico(ruta: &std::path::Path, contenido: &str) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{EstiloBordes, FormatoFecha, FormatoNumero, TamanoFuente, VistaInicial};
+    use crate::{
+        DiasRetencion, EstiloBordes, FormatoFecha, FormatoNumero, NivelLog, RegistroConfig,
+        TamanoFuente, VistaInicial,
+    };
     use std::env;
 
     fn dir_temporal(nombre: &str) -> DirectorioApp {
@@ -112,6 +152,9 @@ mod tests {
         cfg.formato.formato_numero = FormatoNumero::ComaDecimal;
         cfg.formato.moneda_predeterminada = Some("COP".to_string());
         cfg.formato.vista_inicial = VistaInicial::Movimientos;
+        cfg.registro.nivel = NivelLog::Debug;
+        cfg.registro.archivo_habilitado = false;
+        cfg.registro.dias_retencion = DiasRetencion::nuevo(30);
         cfg.base_datos_activa = Some("negocio.db".to_string());
 
         cfg.guardar(&dir).expect("Debe guardar config.toml");
@@ -222,5 +265,92 @@ mod tests {
         let recargada = Configuracion::cargar(&dir).unwrap();
         assert_eq!(recargada.formato.vista_inicial, VistaInicial::Presupuesto);
         fs::remove_dir_all(dir.raiz()).unwrap();
+    }
+
+    #[test]
+    fn toml_sin_seccion_registro_usa_valores_por_defecto() {
+        let dir = dir_temporal("sin_registro");
+        let toml_antiguo = r#"
+base_datos_activa = "principal.db"
+
+[apariencia]
+tema = "Neon"
+
+[formato]
+formato_fecha = "latam"
+"#;
+        fs::write(dir.archivo_config(), toml_antiguo).unwrap();
+
+        let cfg = Configuracion::cargar(&dir).expect("Debe cargar TOML antiguo");
+        assert_eq!(cfg.apariencia.tema, "Neon");
+        assert_eq!(cfg.formato.formato_fecha, FormatoFecha::Latam);
+        assert_eq!(cfg.registro, RegistroConfig::default());
+        assert_eq!(cfg.base_datos_activa.as_deref(), Some("principal.db"));
+        fs::remove_dir_all(dir.raiz()).unwrap();
+    }
+
+    #[test]
+    fn guardar_preferencias_respeta_base_datos_activa_en_disco() {
+        let dir = dir_temporal("preferencias");
+        let mut config = Configuracion::cargar(&dir).unwrap();
+        let mut en_disco = config.clone();
+        en_disco.base_datos_activa = Some("personal.db".into());
+        en_disco.guardar(&dir).unwrap();
+
+        let nuevo_registro = RegistroConfig {
+            nivel: NivelLog::Warn,
+            archivo_habilitado: false,
+            dias_retencion: DiasRetencion::nuevo(7),
+        };
+        config
+            .guardar_preferencias(
+                &dir,
+                config.apariencia.clone(),
+                config.formato.clone(),
+                nuevo_registro.clone(),
+            )
+            .unwrap();
+
+        assert_eq!(config.registro, nuevo_registro);
+        assert_eq!(config.base_datos_activa.as_deref(), Some("personal.db"));
+        assert_eq!(Configuracion::cargar(&dir).unwrap(), config);
+        fs::remove_dir_all(dir.raiz()).unwrap();
+    }
+
+    #[test]
+    fn guardar_interfaz_preserva_seccion_registro_en_disco() {
+        let dir = dir_temporal("interfaz_preserva_registro");
+        let mut config = Configuracion::cargar(&dir).unwrap();
+        let mut en_disco = config.clone();
+        en_disco.registro.nivel = NivelLog::Trace;
+        en_disco.registro.dias_retencion = DiasRetencion::nuevo(21);
+        en_disco.guardar(&dir).unwrap();
+
+        let mut apariencia = config.apariencia.clone();
+        apariencia.tema = "Neon".into();
+        config
+            .guardar_interfaz(&dir, apariencia, config.formato.clone())
+            .unwrap();
+
+        assert_eq!(config.registro.nivel, NivelLog::Trace);
+        assert_eq!(config.registro.dias_retencion, DiasRetencion::nuevo(21));
+        assert_eq!(Configuracion::cargar(&dir).unwrap(), config);
+        fs::remove_dir_all(dir.raiz()).unwrap();
+    }
+
+    #[test]
+    fn dias_retencion_en_toml_acota_extremos_y_rechaza_invalidos() {
+        let desde_toml = |valor: &str| {
+            let contenido = format!("[registro]\ndias_retencion = {valor}\n");
+            toml::from_str::<Configuracion>(&contenido).map(|c| c.registro.dias_retencion.valor())
+        };
+
+        assert_eq!(desde_toml("1"), Ok(1));
+        assert_eq!(desde_toml("14"), Ok(14));
+        assert_eq!(desde_toml("365"), Ok(365));
+        assert_eq!(desde_toml("900"), Ok(DiasRetencion::MAX));
+        assert!(desde_toml("0").is_err());
+        assert!(desde_toml("-5").is_err());
+        assert!(desde_toml("\"dos semanas\"").is_err());
     }
 }

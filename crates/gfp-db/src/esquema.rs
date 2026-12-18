@@ -84,8 +84,12 @@ CREATE TABLE IF NOT EXISTS presupuestos (
 ";
 
 pub fn inicializar_esquema(conn: &Connection) -> Result<(), ErrorFinanzas> {
-    conn.execute_batch(DDL_ESQUEMA)
-        .map_err(|err| ErrorFinanzas::Persistencia(err.to_string()))
+    conn.execute_batch(DDL_ESQUEMA).map_err(|err| {
+        tracing::error!(error = %err, "Error al inicializar el esquema SQLite");
+        ErrorFinanzas::Persistencia(err.to_string())
+    })?;
+    tracing::debug!("Esquema SQLite inicializado");
+    Ok(())
 }
 
 /// Valida de solo lectura que una base de datos existente contenga las tablas y columnas
@@ -101,6 +105,7 @@ pub fn validar_esquema(conn: &Connection) -> Result<(), ErrorFinanzas> {
             .map_err(|err| ErrorFinanzas::Persistencia(err.to_string()))?;
 
         if !existe {
+            tracing::warn!(tabla, "Esquema SQLite incompatible: falta tabla requerida");
             return Err(ErrorFinanzas::Persistencia(format!(
                 "La base de datos no tiene un esquema compatible con GFP (falta la tabla '{tabla}')."
             )));
@@ -117,12 +122,18 @@ pub fn validar_esquema(conn: &Connection) -> Result<(), ErrorFinanzas> {
 
         for columna in columnas_requeridas {
             if !columnas.contains(*columna) {
+                tracing::warn!(
+                    tabla,
+                    columna,
+                    "Esquema SQLite incompatible: falta columna requerida"
+                );
                 return Err(ErrorFinanzas::Persistencia(format!(
                     "La base de datos no tiene un esquema compatible con GFP (falta '{tabla}.{columna}')."
                 )));
             }
         }
     }
+    tracing::debug!("Esquema SQLite validado correctamente");
     Ok(())
 }
 

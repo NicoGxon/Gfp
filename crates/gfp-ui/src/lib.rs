@@ -7,7 +7,9 @@ mod format;
 mod store;
 mod views;
 
-use gfp_config::{Configuracion, DirectorioApp, TamanoFuente};
+use std::sync::Arc;
+
+use gfp_config::{Configuracion, DirectorioApp, NivelLog, TamanoFuente};
 use gpui_kit::component::TitleBar;
 use gpui_kit::*;
 
@@ -15,23 +17,21 @@ use crate::app::GfpApp;
 use crate::components::escala::limite_en_viewport;
 use crate::store::AppStore;
 
+/// Callback opcional provisto por el binario para actualizar el nivel de registro en caliente.
+pub type RecargadorNivelLog = Arc<dyn Fn(NivelLog) + Send + Sync>;
+
 /// Inicia la interfaz gráfica de GFP resolviendo la base de datos según prioridad:
 /// 1. Argumento CLI explícito (si se proporciona).
 /// 2. `base_datos_activa` en `config.toml` (solo si el archivo aún existe).
 /// 3. Base de datos predeterminada (`databases/principal.db`).
-pub fn ejecutar(directorio: DirectorioApp, ruta_db_cli: Option<String>) {
-    let config = match Configuracion::cargar(&directorio) {
-        Ok(cfg) => cfg,
-        Err(err) => {
-            eprintln!(
-                "Advertencia: no se pudo cargar config.toml, se usarán valores por defecto: {}",
-                err
-            );
-            Configuracion::default()
-        }
-    };
-
+pub fn ejecutar(
+    directorio: DirectorioApp,
+    config: Configuracion,
+    ruta_db_cli: Option<String>,
+    recargador_log: Option<RecargadorNivelLog>,
+) {
     let ruta_db = resolver_ruta_inicio(&directorio, &config, ruta_db_cli);
+    tracing::info!(ruta_db = %ruta_db, "Iniciando interfaz gráfica de GFP");
 
     gpui_kit::application()
         .with_assets(gpui_kit::assets::AllAssets)
@@ -45,15 +45,25 @@ pub fn ejecutar(directorio: DirectorioApp, ruta_db_cli: Option<String>) {
                 cx.primary_display().map(|d| d.visible_bounds().size),
             );
             let store_inicial = match AppStore::abrir(directorio, config, &ruta_db) {
-                Ok(store) => store,
+                Ok(store) => store.con_recargador_log(recargador_log),
                 Err(err) => {
-                    eprintln!("Error al abrir la base de datos '{}': {}", ruta_db, err);
+                    tracing::error!(
+                        ruta_db = %ruta_db,
+                        error = %err,
+                        "No se pudo abrir la base de datos al iniciar; cerrando aplicación"
+                    );
                     cx.quit();
                     return;
                 }
             };
 
             let store = cx.new(|_| store_inicial);
+
+            tracing::debug!(
+                ancho_px = f32::from(tamano_ventana.width),
+                alto_px = f32::from(tamano_ventana.height),
+                "Abriendo ventana principal de GFP"
+            );
 
             let window_options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
@@ -103,9 +113,9 @@ fn resolver_ruta_inicio(
         if let Some(ruta) = directorio.resolver_base_datos_activa(Some(guardada)) {
             return ruta.to_string_lossy().into_owned();
         }
-        eprintln!(
-            "Advertencia: la base de datos configurada '{}' no existe; se abrirá la predeterminada.",
-            guardada
+        tracing::warn!(
+            base_datos = %guardada,
+            "La base de datos configurada no existe; se abrirá la predeterminada"
         );
     }
 

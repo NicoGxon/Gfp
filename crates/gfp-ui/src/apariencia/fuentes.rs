@@ -52,8 +52,19 @@ pub fn registrar_fuentes_embebidas(cx: &mut App) {
         .map(|bytes| Cow::Borrowed(*bytes))
         .collect();
 
-    if let Err(err) = cx.text_system().add_fonts(fuentes) {
-        eprintln!("Advertencia: no se pudieron registrar algunas fuentes embebidas: {err}");
+    match cx.text_system().add_fonts(fuentes) {
+        Ok(()) => {
+            tracing::debug!(
+                total = FUENTES_EMBEBIDAS_BYTES.len(),
+                "Fuentes embebidas registradas"
+            );
+        }
+        Err(err) => {
+            tracing::warn!(
+                error = %err,
+                "No se pudieron registrar algunas fuentes embebidas"
+            );
+        }
     }
 }
 

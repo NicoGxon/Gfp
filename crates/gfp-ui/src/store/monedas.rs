@@ -38,10 +38,12 @@ impl AppStore {
         decimales: u8,
         cx: &mut Context<Self>,
     ) -> Result<Moneda, ErrorFinanzas> {
-        self.ejecutar_mutacion(cx, |db| {
+        let mon = self.ejecutar_mutacion("crear_moneda", cx, |db| {
             let mut repo = db.monedas();
             ServicioMonedas::crear(&mut repo, Moneda { codigo, decimales })
-        })
+        })?;
+        tracing::info!(codigo = %mon.codigo, decimales = mon.decimales, "Moneda creada");
+        Ok(mon)
     }
 
     pub fn actualizar_moneda(
@@ -50,12 +52,18 @@ impl AppStore {
         decimales: u8,
         cx: &mut Context<Self>,
     ) -> Result<Moneda, ErrorFinanzas> {
-        self.ejecutar_mutacion(cx, |db| {
+        let mon = self.ejecutar_mutacion("actualizar_moneda", cx, |db| {
             let mut repo_mon = db.monedas();
             let repo_cta = db.cuentas();
             let repo_pres = db.presupuestos();
             ServicioMonedas::actualizar(&mut repo_mon, &repo_cta, &repo_pres, codigo, decimales)
-        })
+        })?;
+        tracing::info!(
+            codigo = %mon.codigo,
+            decimales = mon.decimales,
+            "Moneda actualizada"
+        );
+        Ok(mon)
     }
 
     pub fn eliminar_moneda(
@@ -63,11 +71,13 @@ impl AppStore {
         codigo: &str,
         cx: &mut Context<Self>,
     ) -> Result<Moneda, ErrorFinanzas> {
-        self.ejecutar_mutacion(cx, |db| {
+        let mon = self.ejecutar_mutacion("eliminar_moneda", cx, |db| {
             let mut repo_mon = db.monedas();
             let repo_cta = db.cuentas();
             let repo_pres = db.presupuestos();
             ServicioMonedas::eliminar(&mut repo_mon, &repo_cta, &repo_pres, codigo)
-        })
+        })?;
+        tracing::info!(codigo = %mon.codigo, "Moneda eliminada");
+        Ok(mon)
     }
 }

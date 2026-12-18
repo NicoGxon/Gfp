@@ -26,7 +26,7 @@ fn actualizar_archivos<T>(
     let rutas = match rutas {
         Ok(rutas) => rutas,
         Err(e) => {
-            eprintln!("No se pudieron listar los recursos: {e}");
+            tracing::warn!(error = %e, "No se pudieron listar los recursos de apariencia");
             return;
         }
     };
@@ -36,7 +36,11 @@ fn actualizar_archivos<T>(
         let (modificado, tamano) = match marca {
             Ok(marca) => marca,
             Err(e) => {
-                eprintln!("No se pudo consultar '{}': {e}", ruta.display());
+                tracing::warn!(
+                    ruta = %ruta.display(),
+                    error = %e,
+                    "No se pudieron consultar los metadatos del recurso"
+                );
                 continue;
             }
         };
@@ -48,6 +52,7 @@ fn actualizar_archivos<T>(
         }
         match cargar(&ruta) {
             Ok(recurso) => {
+                tracing::debug!(ruta = %ruta.display(), "Recurso de apariencia cargado");
                 cache.insert(
                     ruta,
                     Archivo {
@@ -57,7 +62,13 @@ fn actualizar_archivos<T>(
                     },
                 );
             }
-            Err(e) => eprintln!("No se pudo cargar '{}': {e}", ruta.display()),
+            Err(e) => {
+                tracing::warn!(
+                    ruta = %ruta.display(),
+                    error = %e,
+                    "No se pudo cargar el recurso de apariencia"
+                );
+            }
         }
     }
 }
@@ -113,6 +124,12 @@ impl CatalogoApariencia {
         (self.fuentes_ui, self.fuentes_mono) = separar_fuentes(
             &disponibles,
             self.archivos_fuente.values().map(|a| &a.recurso),
+        );
+        tracing::debug!(
+            temas = self.temas.len(),
+            fuentes_ui = self.fuentes_ui.len(),
+            fuentes_mono = self.fuentes_mono.len(),
+            "Catálogo de apariencia actualizado"
         );
     }
 

@@ -7,6 +7,7 @@ edition = "2024"
 gfp-dominio = { path = "../gfp-dominio" }
 chrono = { workspace = true }
 rusqlite = { version = "0.32", features = ["bundled"] }
+tracing = { workspace = true }
 
 [dev-dependencies]
 tempfile = "3"

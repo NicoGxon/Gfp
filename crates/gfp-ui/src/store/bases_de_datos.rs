@@ -28,11 +28,18 @@ impl AppStore {
             return Err(format!("Ya existe una base de datos llamada '{archivo}'."));
         }
 
-        let nueva_db = BaseDatosSqlite::crear(&ruta)
-            .map_err(|err| format!("No se pudo crear la base de datos: {err}"))?;
+        let nueva_db = BaseDatosSqlite::crear(&ruta).map_err(|err| {
+            tracing::error!(ruta = %ruta.display(), error = %err, "No se pudo crear la base de datos");
+            format!("No se pudo crear la base de datos: {err}")
+        })?;
         let datos = match Self::cargar_desde(&nueva_db) {
             Ok(datos) => datos,
             Err(err) => {
+                tracing::error!(
+                    ruta = %ruta.display(),
+                    error = %err,
+                    "No se pudo inicializar la nueva base de datos; revirtiendo archivo"
+                );
                 drop(nueva_db);
                 let _ = self.directorio.eliminar_database(&ruta);
                 return Err(format!("No se pudo inicializar la base de datos: {err}"));
@@ -44,6 +51,11 @@ impl AppStore {
             .config
             .guardar_base_datos_activa(&self.directorio, Some(nombre_cfg))
         {
+            tracing::error!(
+                ruta = %ruta.display(),
+                error = %err,
+                "No se pudo guardar la nueva base de datos activa en config.toml; revirtiendo"
+            );
             drop(nueva_db);
             let _ = self.directorio.eliminar_database(&ruta);
             return Err(err);
@@ -53,6 +65,7 @@ impl AppStore {
         self.ruta_db = ruta.to_string_lossy().into_owned();
         self.aplicar_datos(datos);
 
+        tracing::info!(ruta = %ruta.display(), "Base de datos creada y activada");
         cx.emit(AppStoreEvent::BaseDatosCambiada);
         cx.notify();
         Ok(ruta)
@@ -71,19 +84,35 @@ impl AppStore {
             return Err("El archivo de base de datos seleccionado no existe.".into());
         }
 
-        let nueva_db = BaseDatosSqlite::abrir_existente(&ruta)
-            .map_err(|err| format!("No se pudo abrir la base de datos: {err}"))?;
-        let datos = Self::cargar_desde(&nueva_db)
-            .map_err(|err| format!("No se pudieron leer los datos de la base de datos: {err}"))?;
+        let nueva_db = BaseDatosSqlite::abrir_existente(&ruta).map_err(|err| {
+            tracing::warn!(ruta = %ruta.display(), error = %err, "No se pudo cambiar a la base de datos");
+            format!("No se pudo abrir la base de datos: {err}")
+        })?;
+        let datos = Self::cargar_desde(&nueva_db).map_err(|err| {
+            tracing::error!(
+                ruta = %ruta.display(),
+                error = %err,
+                "No se pudieron leer los datos al cambiar de base de datos"
+            );
+            format!("No se pudieron leer los datos de la base de datos: {err}")
+        })?;
 
         let nombre_cfg = self.directorio.nombre_database_para_config(&ruta);
         self.config
             .guardar_base_datos_activa(&self.directorio, Some(nombre_cfg))?;
 
+        let cuentas = datos.cuentas.len();
+        let movimientos = datos.movimientos.len();
         self.db = Some(nueva_db);
         self.ruta_db = ruta.to_string_lossy().into_owned();
         self.aplicar_datos(datos);
 
+        tracing::info!(
+            ruta = %ruta.display(),
+            cuentas,
+            movimientos,
+            "Base de datos activa cambiada"
+        );
         cx.emit(AppStoreEvent::BaseDatosCambiada);
         cx.notify();
         Ok(())
@@ -98,6 +127,12 @@ impl AppStore {
     ) -> Result<PathBuf, String> {
         if !self.es_base_datos_activa(origen) {
             let destino = self.directorio.renombrar_database(origen, nuevo_nombre)?;
+            tracing::info!(
+                origen = %origen.display(),
+                destino = %destino.display(),
+                activa = false,
+                "Base de datos renombrada"
+            );
             cx.emit(AppStoreEvent::Actualizado);
             cx.notify();
             return Ok(destino);
@@ -131,6 +166,12 @@ impl AppStore {
         let reabierta = match BaseDatosSqlite::abrir_existente(&destino) {
             Ok(db) => db,
             Err(err) => {
+                tracing::error!(
+                    origen = %origen.display(),
+                    destino = %destino.display(),
+                    error = %err,
+                    "No se pudo reabrir la base de datos renombrada; revirtiendo"
+                );
                 let _ = DirectorioApp::mover_archivos_database(&destino, origen);
                 self.intentar_reconectar(origen);
                 return Err(format!("No se pudo reabrir la base renombrada: {err}"));
@@ -142,6 +183,12 @@ impl AppStore {
             .config
             .guardar_base_datos_activa(&self.directorio, Some(nombre_cfg))
         {
+            tracing::error!(
+                origen = %origen.display(),
+                destino = %destino.display(),
+                error = %err,
+                "No se pudo persistir el nuevo nombre en config.toml; revirtiendo"
+            );
             drop(reabierta);
             let _ = DirectorioApp::mover_archivos_database(&destino, origen);
             self.intentar_reconectar(origen);
@@ -151,6 +198,12 @@ impl AppStore {
         self.db = Some(reabierta);
         self.ruta_db = destino.to_string_lossy().into_owned();
         self.ultimo_error = None;
+        tracing::info!(
+            origen = %origen.display(),
+            destino = %destino.display(),
+            activa = true,
+            "Base de datos activa renombrada"
+        );
         cx.emit(AppStoreEvent::Actualizado);
         cx.notify();
         Ok(destino)
@@ -159,9 +212,15 @@ impl AppStore {
     fn intentar_reconectar(&mut self, ruta: &Path) {
         match BaseDatosSqlite::abrir_existente(ruta) {
             Ok(restaurada) => {
+                tracing::info!(ruta = %ruta.display(), "Conexión con base de datos restaurada");
                 self.db = Some(restaurada);
             }
             Err(err) => {
+                tracing::error!(
+                    ruta = %ruta.display(),
+                    error = %err,
+                    "No se pudo restaurar la conexión con la base de datos"
+                );
                 self.db = None;
                 self.ultimo_error = Some(format!(
                     "No se pudo restaurar la conexión con '{}': {err}",
@@ -196,10 +255,21 @@ impl AppStore {
         };
 
         if let Err(err) = resultado {
+            tracing::error!(
+                origen = %origen.display(),
+                destino = %destino.display(),
+                error = %err,
+                "No se pudo crear el respaldo de base de datos"
+            );
             let _ = fs::remove_file(&destino);
             return Err(format!("No se pudo crear el respaldo: {err}"));
         }
 
+        tracing::info!(
+            origen = %origen.display(),
+            destino = %destino.display(),
+            "Respaldo de base de datos creado"
+        );
         cx.emit(AppStoreEvent::Actualizado);
         cx.notify();
         Ok(destino)
@@ -212,12 +282,17 @@ impl AppStore {
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
         if self.es_base_datos_activa(ruta) {
+            tracing::warn!(
+                ruta = %ruta.display(),
+                "Se rechazó eliminar la base de datos activa"
+            );
             return Err(
                 "No puedes eliminar la base de datos activa. Cambia primero a otra base de datos."
                     .into(),
             );
         }
         self.directorio.eliminar_database(ruta)?;
+        tracing::info!(ruta = %ruta.display(), "Base de datos eliminada desde AppStore");
         cx.emit(AppStoreEvent::Actualizado);
         cx.notify();
         Ok(())

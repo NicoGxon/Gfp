@@ -2,15 +2,21 @@ use std::env;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
+
+use crate::DiasRetencion;
 
 const ENV_DATA_DIR: &str = "GFP_DATA_DIR";
 const DIR_DEV: &str = ".gfp-dev";
 const DIR_APP: &str = "gfp";
 const SUBDIR_DATABASES: &str = "databases";
 const SUBDIR_FONTS: &str = "fonts";
+const SUBDIR_LOGS: &str = "logs";
 const SUBDIR_THEMES: &str = "themes";
 const ARCHIVO_CONFIG: &str = "config.toml";
 const DB_POR_DEFECTO: &str = "principal.db";
+const PREFIJO_ARCHIVO_LOG: &str = "gfp.log";
+const SEGUNDOS_POR_DIA: u64 = 86_400;
 
 /// Gestiona la estructura centralizada de archivos de la aplicación:
 /// ```text
@@ -19,6 +25,8 @@ const DB_POR_DEFECTO: &str = "principal.db";
 /// ├── databases/
 /// │   └── principal.db
 /// ├── fonts/
+/// ├── logs/
+/// │   └── gfp.log.YYYY-MM-DD
 /// └── themes/
 /// ```
 ///
@@ -44,6 +52,7 @@ impl DirectorioApp {
         fs::create_dir_all(&dir.raiz)?;
         fs::create_dir_all(dir.carpeta_databases())?;
         fs::create_dir_all(dir.carpeta_fonts())?;
+        fs::create_dir_all(dir.carpeta_logs())?;
         fs::create_dir_all(dir.carpeta_themes())?;
         Ok(dir)
     }
@@ -66,6 +75,14 @@ impl DirectorioApp {
 
     pub fn carpeta_fonts(&self) -> PathBuf {
         self.raiz.join(SUBDIR_FONTS)
+    }
+
+    pub fn carpeta_logs(&self) -> PathBuf {
+        self.raiz.join(SUBDIR_LOGS)
+    }
+
+    pub fn prefijo_archivo_log() -> &'static str {
+        PREFIJO_ARCHIVO_LOG
     }
 
     pub fn carpeta_themes(&self) -> PathBuf {
@@ -259,8 +276,21 @@ impl DirectorioApp {
         let mut movidos: Vec<(PathBuf, PathBuf)> = Vec::with_capacity(plan.len());
         for (src, dst) in plan {
             if let Err(err) = fs::rename(&src, &dst) {
+                tracing::error!(
+                    origen = %src.display(),
+                    destino = %dst.display(),
+                    error = %err,
+                    "Error al mover archivo de base de datos; revirtiendo cambios"
+                );
                 for (orig, dest) in movidos.into_iter().rev() {
-                    let _ = fs::rename(dest, orig);
+                    if let Err(rb_err) = fs::rename(&dest, &orig) {
+                        tracing::error!(
+                            origen = %dest.display(),
+                            destino = %orig.display(),
+                            error = %rb_err,
+                            "No se pudo revertir el movimiento de archivo auxiliar"
+                        );
+                    }
                 }
                 return Err(format!(
                     "No se pudo renombrar '{}': {err}",
@@ -270,6 +300,12 @@ impl DirectorioApp {
             movidos.push((src, dst));
         }
 
+        tracing::info!(
+            origen = %origen.display(),
+            destino = %destino.display(),
+            archivos = movidos.len(),
+            "Archivos de base de datos movidos"
+        );
         Ok(())
     }
 
@@ -281,6 +317,11 @@ impl DirectorioApp {
             );
         }
         fs::remove_file(ruta).map_err(|err| {
+            tracing::error!(
+                ruta = %ruta.display(),
+                error = %err,
+                "No se pudo eliminar la base de datos"
+            );
             format!(
                 "No se pudo eliminar '{}': {err}",
                 ruta.file_name().unwrap_or_default().to_string_lossy()
@@ -288,8 +329,17 @@ impl DirectorioApp {
         })?;
         for sufijo in ["-wal", "-shm", "-journal"] {
             let aux = ruta_auxiliar_sqlite(ruta, sufijo);
-            let _ = fs::remove_file(aux);
+            if let Err(err) = fs::remove_file(&aux)
+                && err.kind() != io::ErrorKind::NotFound
+            {
+                tracing::warn!(
+                    ruta = %aux.display(),
+                    error = %err,
+                    "No se pudo eliminar archivo auxiliar SQLite"
+                );
+            }
         }
+        tracing::info!(ruta = %ruta.display(), "Base de datos eliminada del disco");
         Ok(())
     }
 
@@ -307,6 +357,68 @@ impl DirectorioApp {
     pub fn listar_temas_usuario(&self) -> io::Result<Vec<PathBuf>> {
         listar_por_extensiones(&self.carpeta_themes(), &["json"])
     }
+
+    /// Lista los archivos de registro generados por GFP en `logs/`, ordenados alfabéticamente.
+    pub fn listar_logs(&self) -> io::Result<Vec<PathBuf>> {
+        let mut archivos = Vec::new();
+        for entrada in fs::read_dir(self.carpeta_logs())? {
+            let ruta = entrada?.path();
+            if ruta.is_file()
+                && ruta
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(es_archivo_log)
+            {
+                archivos.push(ruta);
+            }
+        }
+        archivos.sort();
+        Ok(archivos)
+    }
+
+    /// Elimina archivos de registro en `logs/` cuya antigüedad supera `retencion` días.
+    ///
+    /// Devuelve el número de archivos eliminados. Solo afecta archivos con prefijo `gfp.log`.
+    pub fn limpiar_logs_antiguos(&self, retencion: DiasRetencion) -> io::Result<usize> {
+        self.limpiar_logs_antiguos_en(retencion, SystemTime::now())
+    }
+
+    fn limpiar_logs_antiguos_en(
+        &self,
+        retencion: DiasRetencion,
+        ahora: SystemTime,
+    ) -> io::Result<usize> {
+        let limite = Duration::from_secs(u64::from(retencion.valor()) * SEGUNDOS_POR_DIA);
+        let mut eliminados = 0usize;
+
+        for ruta in self.listar_logs()? {
+            let Ok(metadata) = fs::metadata(&ruta) else {
+                continue;
+            };
+            let Ok(modificado) = metadata.modified() else {
+                continue;
+            };
+            let Ok(antiguedad) = ahora.duration_since(modificado) else {
+                continue;
+            };
+            if antiguedad > limite {
+                match fs::remove_file(&ruta) {
+                    Ok(()) => eliminados += 1,
+                    Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+                    Err(err) => return Err(err),
+                }
+            }
+        }
+
+        Ok(eliminados)
+    }
+}
+
+fn es_archivo_log(nombre: &str) -> bool {
+    nombre == PREFIJO_ARCHIVO_LOG
+        || nombre
+            .strip_prefix(PREFIJO_ARCHIVO_LOG)
+            .is_some_and(|resto| resto.starts_with('.'))
 }
 
 fn ruta_existe(ruta: &Path) -> bool {
@@ -394,6 +506,7 @@ mod tests {
         assert!(dir.raiz().is_dir());
         assert!(dir.carpeta_databases().is_dir());
         assert!(dir.carpeta_fonts().is_dir());
+        assert!(dir.carpeta_logs().is_dir());
         assert!(dir.carpeta_themes().is_dir());
         assert_eq!(dir.archivo_config(), base.join("config.toml"));
         assert_eq!(
@@ -529,6 +642,55 @@ mod tests {
             dir.nombre_respaldo_sugerido(&origen, "2026-12-14"),
             "principal-respaldo-2026-12-14-2"
         );
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn listar_y_limpiar_logs_filtra_por_prefijo_y_antiguedad() {
+        let base = carpeta_temporal("logs");
+        let dir = DirectorioApp::desde_raiz(base.clone()).expect("Debe crear estructura");
+
+        let log_viejo = dir.carpeta_logs().join("gfp.log.2026-12-01");
+        let log_reciente = dir.carpeta_logs().join("gfp.log.2026-12-18");
+        let archivo_ajeno = dir.carpeta_logs().join("notas.txt");
+        let prefijo_similar = dir.carpeta_logs().join("gfp.log_extra");
+
+        fs::write(&log_viejo, b"viejo").unwrap();
+        fs::write(&log_reciente, b"reciente").unwrap();
+        fs::write(&archivo_ajeno, b"no tocar").unwrap();
+        fs::write(&prefijo_similar, b"no tocar").unwrap();
+
+        let nombres: Vec<_> = dir
+            .listar_logs()
+            .unwrap()
+            .iter()
+            .filter_map(|p| p.file_name().and_then(|n| n.to_str()))
+            .map(str::to_owned)
+            .collect();
+        assert_eq!(nombres, vec!["gfp.log.2026-12-01", "gfp.log.2026-12-18"]);
+
+        // Dentro de la ventana de retención no se elimina ningún archivo.
+        let ahora_dentro = SystemTime::now() + Duration::from_secs(5 * SEGUNDOS_POR_DIA);
+        assert_eq!(
+            dir.limpiar_logs_antiguos_en(DiasRetencion::nuevo(14), ahora_dentro)
+                .unwrap(),
+            0
+        );
+        assert!(log_viejo.is_file());
+        assert!(log_reciente.is_file());
+
+        // Superada la retención se eliminan solo los archivos de log de GFP.
+        let ahora_vencido = SystemTime::now() + Duration::from_secs(15 * SEGUNDOS_POR_DIA);
+        assert_eq!(
+            dir.limpiar_logs_antiguos_en(DiasRetencion::nuevo(14), ahora_vencido)
+                .unwrap(),
+            2
+        );
+        assert!(!log_viejo.exists());
+        assert!(!log_reciente.exists());
+        assert!(archivo_ajeno.is_file());
+        assert!(prefijo_similar.is_file());
 
         let _ = fs::remove_dir_all(&base);
     }

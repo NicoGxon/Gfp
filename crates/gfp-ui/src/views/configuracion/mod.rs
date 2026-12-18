@@ -34,7 +34,7 @@ pub fn abrir_dialog_configuracion(store: Entity<AppStore>, window: &mut Window, 
     let campos = Campos::new(sesion.read(cx).borrador().clone(), sesion.clone());
     let paginas = [
         apariencia::pagina(&campos, &directorio, window, cx),
-        general::pagina(&campos, store.clone(), cx),
+        general::pagina(&campos, &directorio, store.clone(), cx),
         bases_de_datos::pagina(store.clone(), window, cx),
     ];
     let confirmadores = campos.confirmadores();
@@ -71,16 +71,16 @@ pub fn abrir_dialog_configuracion(store: Entity<AppStore>, window: &mut Window, 
             .on_ok(move |_, window, cx| {
                 confirmadores.confirmar_todos(window, cx);
                 let resultado = guardar.update(cx, |s, cx| {
-                    s.guardar(|apariencia, formato| {
+                    s.guardar(|apariencia, formato, registro| {
                         store.update(cx, |datos, cx| {
-                            datos.guardar_interfaz(apariencia, formato, cx)
+                            datos.guardar_preferencias(apariencia, formato, registro, cx)
                         })
                     })
                 });
                 match resultado {
                     Ok(()) => {
                         window.push_notification(
-                            Notification::success("Preferencias de interfaz guardadas."),
+                            Notification::success("Preferencias guardadas."),
                             cx,
                         );
                         true

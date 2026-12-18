@@ -16,10 +16,12 @@ impl AppStore {
         tipo: DireccionFlujo,
         cx: &mut Context<Self>,
     ) -> Result<Categoria, ErrorFinanzas> {
-        self.ejecutar_mutacion(cx, |db| {
+        let cat = self.ejecutar_mutacion("crear_categoria", cx, |db| {
             let mut repo = db.categorias();
             ServicioCategorias::crear(&mut repo, NuevaCategoria { nombre, tipo })
-        })
+        })?;
+        tracing::info!(id = %cat.id, tipo = ?cat.tipo, "Categoría creada");
+        Ok(cat)
     }
 
     pub fn actualizar_categoria(
@@ -29,10 +31,12 @@ impl AppStore {
         tipo: DireccionFlujo,
         cx: &mut Context<Self>,
     ) -> Result<Categoria, ErrorFinanzas> {
-        self.ejecutar_mutacion(cx, |db| {
+        let cat = self.ejecutar_mutacion("actualizar_categoria", cx, |db| {
             let mut repo = db.categorias();
             ServicioCategorias::actualizar(&mut repo, id, nombre, tipo)
-        })
+        })?;
+        tracing::info!(id = %cat.id, tipo = ?cat.tipo, "Categoría actualizada");
+        Ok(cat)
     }
 
     pub fn eliminar_categoria(
@@ -40,11 +44,13 @@ impl AppStore {
         id: CategoriaId,
         cx: &mut Context<Self>,
     ) -> Result<Categoria, ErrorFinanzas> {
-        self.ejecutar_mutacion(cx, |db| {
+        let cat = self.ejecutar_mutacion("eliminar_categoria", cx, |db| {
             let mut repo_cat = db.categorias();
             let repo_mov = db.movimientos();
             let repo_pres = db.presupuestos();
             ServicioCategorias::eliminar(&mut repo_cat, &repo_mov, &repo_pres, id)
-        })
+        })?;
+        tracing::info!(id = %cat.id, tipo = ?cat.tipo, "Categoría eliminada");
+        Ok(cat)
     }
 }

@@ -1,4 +1,4 @@
-use gfp_config::{AparienciaConfig, Configuracion};
+use gfp_config::{AparienciaConfig, Configuracion, RegistroConfig};
 use gpui_kit::component::theme::Theme;
 use gpui_kit::{Context, Entity, Subscription};
 
@@ -80,11 +80,16 @@ impl SesionConfiguracion {
 
     pub fn guardar(
         &mut self,
-        persistir: impl FnOnce(AparienciaConfig, gfp_config::FormatoConfig) -> Result<(), String>,
+        persistir: impl FnOnce(
+            AparienciaConfig,
+            gfp_config::FormatoConfig,
+            RegistroConfig,
+        ) -> Result<(), String>,
     ) -> Result<(), String> {
         persistir(
             self.borrador.apariencia.clone(),
             self.borrador.formato.clone(),
+            self.borrador.registro.clone(),
         )?;
         self.tema_anterior = None;
         Ok(())
@@ -109,7 +114,7 @@ fn reconciliar_moneda(borrador: &mut Configuracion, monedas: &[String]) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gfp_config::FormatoFecha;
+    use gfp_config::{DiasRetencion, FormatoFecha, NivelLog};
 
     #[test]
     fn la_moneda_del_borrador_debe_existir_en_el_catalogo() {
@@ -131,6 +136,8 @@ mod tests {
         let mut sesion = SesionConfiguracion::new(Configuracion::default(), &[]);
         assert!(!sesion.editar(|c| c.formato.formato_fecha = FormatoFecha::Latam));
         assert!(!sesion.editar(|c| c.apariencia.sidebar_colapsada_inicio = true));
+        assert!(!sesion.editar(|c| c.registro.nivel = NivelLog::Debug));
+        assert!(!sesion.editar(|c| c.registro.archivo_habilitado = false));
         assert!(sesion.editar(|c| c.apariencia.tema = "Neon".into()));
         assert!(!sesion.editar(|c| c.apariencia.tema = "Neon".into()));
         assert!(sesion.editar(|c| c.apariencia.fuente_ui = None));
@@ -156,9 +163,12 @@ mod tests {
             cfg.formato.moneda_predeterminada = Some("USD".into());
             cfg.formato.formato_fecha = FormatoFecha::Latam;
             cfg.formato.formato_numero = gfp_config::FormatoNumero::PuntoDecimal;
+            cfg.registro.nivel = NivelLog::Debug;
+            cfg.registro.archivo_habilitado = false;
+            cfg.registro.dias_retencion = DiasRetencion::nuevo(30);
         });
         sesion
-            .guardar(|_, formato| {
+            .guardar(|_, formato, registro| {
                 assert_eq!(formato.vista_inicial, gfp_config::VistaInicial::Cuentas);
                 assert_eq!(formato.moneda_predeterminada.as_deref(), Some("USD"));
                 assert_eq!(formato.formato_fecha, FormatoFecha::Latam);
@@ -166,6 +176,9 @@ mod tests {
                     formato.formato_numero,
                     gfp_config::FormatoNumero::PuntoDecimal
                 );
+                assert_eq!(registro.nivel, NivelLog::Debug);
+                assert!(!registro.archivo_habilitado);
+                assert_eq!(registro.dias_retencion, DiasRetencion::nuevo(30));
                 Ok(())
             })
             .unwrap();
@@ -176,10 +189,10 @@ mod tests {
         let mut sesion = SesionConfiguracion::new(Configuracion::default(), &[]);
         sesion.tema_anterior = Some(Theme::default());
         sesion.editar(|c| c.apariencia.tema = "Neon".into());
-        assert!(sesion.guardar(|_, _| Err("Disco lleno".into())).is_err());
+        assert!(sesion.guardar(|_, _, _| Err("Disco lleno".into())).is_err());
         assert!(sesion.tema_anterior.is_some());
         sesion
-            .guardar(|apariencia, formato| {
+            .guardar(|apariencia, formato, _| {
                 assert_eq!(
                     formato.formato_numero,
                     gfp_config::FormatoNumero::ComaDecimal

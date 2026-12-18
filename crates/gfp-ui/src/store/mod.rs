@@ -9,8 +9,9 @@ mod presupuestos;
 mod tests;
 
 use std::collections::HashMap;
+use std::time::Instant;
 
-use gfp_config::{AparienciaConfig, Configuracion, DirectorioApp};
+use gfp_config::{AparienciaConfig, Configuracion, DirectorioApp, RegistroConfig};
 use gfp_db::BaseDatosSqlite;
 use gfp_dominio::entidades::{
     Categoria, CategoriaId, Cuenta, CuentaId, Moneda, Movimiento, NaiveDate, PeriodoMensual,
@@ -24,6 +25,8 @@ use gfp_dominio::servicios::movimiento_servicio::ServicioMovimientos;
 use gfp_dominio::servicios::presupuesto_servicio::ServicioPresupuestos;
 use gfp_dominio::servicios::resumen_servicio::ServicioResumen;
 use gpui_kit::*;
+
+use crate::RecargadorNivelLog;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AppStoreEvent {
@@ -60,6 +63,7 @@ pub struct AppStore {
     movimientos: Vec<Movimiento>,
     presupuestos: Vec<Presupuesto>,
     ultimo_error: Option<String>,
+    recargador_log: Option<RecargadorNivelLog>,
 }
 
 impl EventEmitter<AppStoreEvent> for AppStore {}
@@ -70,6 +74,7 @@ impl AppStore {
         config: Configuracion,
         ruta_db: impl Into<String>,
     ) -> Result<Self, ErrorFinanzas> {
+        let inicio = Instant::now();
         let ruta_db = ruta_db.into();
         let db = BaseDatosSqlite::abrir(&ruta_db)?;
         let mut store = Self {
@@ -85,13 +90,30 @@ impl AppStore {
             movimientos: Vec::new(),
             presupuestos: Vec::new(),
             ultimo_error: None,
+            recargador_log: None,
         };
         store.cargar_datos()?;
+        tracing::info!(
+            ruta_db = %store.ruta_db,
+            monedas = store.monedas.len(),
+            categorias = store.categorias.len(),
+            cuentas = store.cuentas.len(),
+            movimientos = store.movimientos.len(),
+            presupuestos = store.presupuestos.len(),
+            duracion_ms = inicio.elapsed().as_millis() as u64,
+            "AppStore inicializado"
+        );
         Ok(store)
+    }
+
+    pub fn con_recargador_log(mut self, recargador: Option<RecargadorNivelLog>) -> Self {
+        self.recargador_log = recargador;
+        self
     }
 
     pub fn recargar(&mut self, cx: &mut Context<Self>) {
         if let Err(err) = self.cargar_datos() {
+            registrar_error_operacion("recargar", &err);
             self.ultimo_error = Some(err.to_string());
         }
         cx.emit(AppStoreEvent::Actualizado);
@@ -183,14 +205,34 @@ impl AppStore {
         self.ultimo_error.as_deref()
     }
 
-    pub fn guardar_interfaz(
+    pub fn guardar_preferencias(
         &mut self,
         apariencia: AparienciaConfig,
         formato: gfp_config::FormatoConfig,
+        registro: RegistroConfig,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
-        self.config
-            .guardar_interfaz(&self.directorio, apariencia, formato)?;
+        let nivel_anterior = self.config.registro.nivel;
+        if let Err(err) = self.config.guardar_preferencias(
+            &self.directorio,
+            apariencia,
+            formato,
+            registro.clone(),
+        ) {
+            tracing::error!(error = %err, "Error al guardar preferencias");
+            return Err(err);
+        }
+        if registro.nivel != nivel_anterior
+            && let Some(recargar) = &self.recargador_log
+        {
+            recargar(registro.nivel);
+        }
+        tracing::info!(
+            nivel = registro.nivel.directiva(),
+            archivo_habilitado = registro.archivo_habilitado,
+            dias_retencion = registro.dias_retencion.valor(),
+            "Preferencias guardadas"
+        );
         cx.emit(AppStoreEvent::Actualizado);
         cx.notify();
         Ok(())
@@ -250,18 +292,38 @@ impl AppStore {
     }
 
     fn cargar_datos(&mut self) -> Result<(), ErrorFinanzas> {
+        let inicio = Instant::now();
         let datos = Self::cargar_desde(self.db()?)?;
+        tracing::debug!(
+            monedas = datos.monedas.len(),
+            categorias = datos.categorias.len(),
+            cuentas = datos.cuentas.len(),
+            movimientos = datos.movimientos.len(),
+            presupuestos = datos.presupuestos.len(),
+            duracion_ms = inicio.elapsed().as_millis() as u64,
+            "Datos recargados desde SQLite"
+        );
         self.aplicar_datos(datos);
         Ok(())
     }
 
     pub(super) fn ejecutar_mutacion<T>(
         &mut self,
+        operacion_nombre: &'static str,
         cx: &mut Context<Self>,
         operacion: impl FnOnce(&BaseDatosSqlite) -> Result<T, ErrorFinanzas>,
     ) -> Result<T, ErrorFinanzas> {
-        let resultado = operacion(self.db()?)?;
-        self.cargar_datos()?;
+        let resultado = match self.db().and_then(operacion) {
+            Ok(valor) => valor,
+            Err(err) => {
+                registrar_error_operacion(operacion_nombre, &err);
+                return Err(err);
+            }
+        };
+        if let Err(err) = self.cargar_datos() {
+            registrar_error_operacion(operacion_nombre, &err);
+            return Err(err);
+        }
         cx.emit(AppStoreEvent::Actualizado);
         cx.notify();
         Ok(resultado)
@@ -269,9 +331,45 @@ impl AppStore {
 
     pub(super) fn ejecutar_transaccion<T>(
         &mut self,
+        operacion_nombre: &'static str,
         cx: &mut Context<Self>,
         operacion: impl FnOnce(&BaseDatosSqlite) -> Result<T, ErrorFinanzas>,
     ) -> Result<T, ErrorFinanzas> {
-        self.ejecutar_mutacion(cx, |db| db.ejecutar_en_transaccion(|| operacion(db)))
+        self.ejecutar_mutacion(operacion_nombre, cx, |db| {
+            db.ejecutar_en_transaccion(|| operacion(db))
+        })
+    }
+}
+
+/// Registra errores de dominio o persistencia sin exponer montos ni saldos en los logs.
+pub(super) fn registrar_error_operacion(operacion: &'static str, err: &ErrorFinanzas) {
+    match err {
+        ErrorFinanzas::Persistencia(detalle) => {
+            tracing::error!(
+                operacion,
+                tipo = "persistencia",
+                detalle = %detalle,
+                "Error de persistencia en operación"
+            );
+        }
+        _ => {
+            tracing::warn!(
+                operacion,
+                detalle = %resumen_error_seguro(err),
+                "Operación rechazada por regla de dominio"
+            );
+        }
+    }
+}
+
+/// Describe un `ErrorFinanzas` omitiendo cifras monetarias (montos o saldos).
+pub(super) fn resumen_error_seguro(err: &ErrorFinanzas) -> String {
+    match err {
+        ErrorFinanzas::SaldoInsuficiente { cuenta_id, .. } => {
+            format!("Saldo insuficiente en cuenta {cuenta_id}")
+        }
+        ErrorFinanzas::MontoInvalido(_) => "Monto inválido".into(),
+        ErrorFinanzas::DesbordamientoMonto => "Desbordamiento de monto".into(),
+        otro => otro.to_string(),
     }
 }
