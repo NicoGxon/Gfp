@@ -98,8 +98,17 @@ impl AppStore {
         })?;
 
         let nombre_cfg = self.directorio.nombre_database_para_config(&ruta);
-        self.config
-            .guardar_base_datos_activa(&self.directorio, Some(nombre_cfg))?;
+        if let Err(err) = self
+            .config
+            .guardar_base_datos_activa(&self.directorio, Some(nombre_cfg))
+        {
+            tracing::error!(
+                ruta = %ruta.display(),
+                error = %err,
+                "No se pudo persistir el cambio de base de datos en config.toml"
+            );
+            return Err(err);
+        }
 
         let cuentas = datos.cuentas.len();
         let movimientos = datos.movimientos.len();
@@ -126,7 +135,17 @@ impl AppStore {
         cx: &mut Context<Self>,
     ) -> Result<PathBuf, String> {
         if !self.es_base_datos_activa(origen) {
-            let destino = self.directorio.renombrar_database(origen, nuevo_nombre)?;
+            let destino = self
+                .directorio
+                .renombrar_database(origen, nuevo_nombre)
+                .map_err(|err| {
+                    tracing::error!(
+                        origen = %origen.display(),
+                        error = %err,
+                        "No se pudo renombrar la base de datos inactiva"
+                    );
+                    err
+                })?;
             tracing::info!(
                 origen = %origen.display(),
                 destino = %destino.display(),
@@ -158,6 +177,11 @@ impl AppStore {
         let destino = match self.directorio.renombrar_database(origen, nuevo_nombre) {
             Ok(destino) => destino,
             Err(err) => {
+                tracing::error!(
+                    origen = %origen.display(),
+                    error = %err,
+                    "No se pudo renombrar la base de datos activa"
+                );
                 self.intentar_reconectar(origen);
                 return Err(err);
             }
@@ -291,8 +315,15 @@ impl AppStore {
                     .into(),
             );
         }
-        self.directorio.eliminar_database(ruta)?;
-        tracing::info!(ruta = %ruta.display(), "Base de datos eliminada desde AppStore");
+        if let Err(err) = self.directorio.eliminar_database(ruta) {
+            tracing::error!(
+                ruta = %ruta.display(),
+                error = %err,
+                "No se pudo eliminar la base de datos"
+            );
+            return Err(err);
+        }
+        tracing::info!(ruta = %ruta.display(), "Base de datos eliminada");
         cx.emit(AppStoreEvent::Actualizado);
         cx.notify();
         Ok(())

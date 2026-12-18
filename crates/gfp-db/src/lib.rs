@@ -23,12 +23,10 @@ impl BaseDatosSqlite {
     /// Abre una base de datos (creándola si no existe) e inicializa el esquema GFP.
     pub fn abrir(ruta: impl AsRef<Path>) -> Result<Self, ErrorFinanzas> {
         let ruta = ruta.as_ref();
-        let conn = Connection::open(ruta).map_err(|err| {
-            tracing::error!(ruta = %ruta.display(), error = %err, "Error al abrir SQLite");
-            ErrorFinanzas::Persistencia(err.to_string())
-        })?;
+        let conn = Connection::open(ruta)
+            .map_err(|err| ErrorFinanzas::Persistencia(err.to_string()))?;
         esquema::inicializar_esquema(&conn)?;
-        tracing::info!(ruta = %ruta.display(), "Base de datos SQLite abierta");
+        tracing::debug!(ruta = %ruta.display(), "Conexión SQLite abierta");
         Ok(Self {
             conn: Rc::new(RefCell::new(conn)),
         })
@@ -41,24 +39,14 @@ impl BaseDatosSqlite {
             .write(true)
             .create_new(true)
             .open(ruta)
-            .map_err(|err| {
-                tracing::warn!(
-                    ruta = %ruta.display(),
-                    error = %err,
-                    "No se pudo crear el archivo de base de datos"
-                );
-                ErrorFinanzas::Persistencia(err.to_string())
-            })?;
+            .map_err(|err| ErrorFinanzas::Persistencia(err.to_string()))?;
 
         let resultado = (|| {
             let conn = Connection::open_with_flags(
                 ruta,
                 OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
             )
-            .map_err(|err| {
-                tracing::error!(ruta = %ruta.display(), error = %err, "Error al abrir SQLite recién creada");
-                ErrorFinanzas::Persistencia(err.to_string())
-            })?;
+            .map_err(|err| ErrorFinanzas::Persistencia(err.to_string()))?;
             esquema::inicializar_esquema(&conn)?;
             Ok(Self {
                 conn: Rc::new(RefCell::new(conn)),
@@ -67,14 +55,9 @@ impl BaseDatosSqlite {
 
         match &resultado {
             Ok(_) => {
-                tracing::info!(ruta = %ruta.display(), "Base de datos SQLite creada");
+                tracing::debug!(ruta = %ruta.display(), "Base de datos SQLite creada");
             }
-            Err(err) => {
-                tracing::error!(
-                    ruta = %ruta.display(),
-                    error = %err,
-                    "Falló la inicialización de la nueva base de datos; eliminando archivo parcial"
-                );
+            Err(_) => {
                 if let Err(rm_err) = fs::remove_file(ruta) {
                     tracing::warn!(
                         ruta = %ruta.display(),
@@ -94,35 +77,19 @@ impl BaseDatosSqlite {
             ruta,
             OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
         )
-        .map_err(|err| {
-            tracing::warn!(
-                ruta = %ruta.display(),
-                error = %err,
-                "No se pudo abrir la base de datos existente"
-            );
-            ErrorFinanzas::Persistencia(err.to_string())
-        })?;
+        .map_err(|err| ErrorFinanzas::Persistencia(err.to_string()))?;
         conn.pragma_update(None, "foreign_keys", "ON")
-            .map_err(|err| {
-                tracing::error!(
-                    ruta = %ruta.display(),
-                    error = %err,
-                    "No se pudo activar PRAGMA foreign_keys"
-                );
-                ErrorFinanzas::Persistencia(err.to_string())
-            })?;
+            .map_err(|err| ErrorFinanzas::Persistencia(err.to_string()))?;
         esquema::validar_esquema(&conn)?;
-        tracing::info!(ruta = %ruta.display(), "Base de datos SQLite existente abierta");
+        tracing::debug!(ruta = %ruta.display(), "Base de datos SQLite existente abierta");
         Ok(Self {
             conn: Rc::new(RefCell::new(conn)),
         })
     }
 
     pub fn en_memoria() -> Result<Self, ErrorFinanzas> {
-        let conn = Connection::open_in_memory().map_err(|err| {
-            tracing::error!(error = %err, "Error al abrir SQLite en memoria");
-            ErrorFinanzas::Persistencia(err.to_string())
-        })?;
+        let conn = Connection::open_in_memory()
+            .map_err(|err| ErrorFinanzas::Persistencia(err.to_string()))?;
         esquema::inicializar_esquema(&conn)?;
         tracing::debug!("Base de datos SQLite en memoria abierta");
         Ok(Self {
@@ -154,7 +121,7 @@ impl BaseDatosSqlite {
     pub fn respaldar(&self, destino: impl AsRef<Path>) -> Result<(), ErrorFinanzas> {
         let destino = destino.as_ref();
         respaldar_conexion(&self.conn.borrow(), destino)?;
-        tracing::info!(destino = %destino.display(), "Respaldo de base de datos activa completado");
+        tracing::debug!(destino = %destino.display(), "VACUUM INTO completado sobre conexión activa");
         Ok(())
     }
 
@@ -169,19 +136,12 @@ impl BaseDatosSqlite {
             origen,
             OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
         )
-        .map_err(|err| {
-            tracing::error!(
-                origen = %origen.display(),
-                error = %err,
-                "No se pudo abrir la base de datos de origen para respaldo"
-            );
-            ErrorFinanzas::Persistencia(err.to_string())
-        })?;
+        .map_err(|err| ErrorFinanzas::Persistencia(err.to_string()))?;
         respaldar_conexion(&conn, destino)?;
-        tracing::info!(
+        tracing::debug!(
             origen = %origen.display(),
             destino = %destino.display(),
-            "Respaldo de archivo SQLite completado"
+            "VACUUM INTO completado sobre archivo SQLite"
         );
         Ok(())
     }
@@ -193,25 +153,19 @@ impl BaseDatosSqlite {
         self.conn
             .borrow()
             .execute_batch("BEGIN IMMEDIATE;")
-            .map_err(|err| {
-                tracing::error!(error = %err, "Error al iniciar transacción SQLite");
-                ErrorFinanzas::Persistencia(err.to_string())
-            })?;
+            .map_err(|err| ErrorFinanzas::Persistencia(err.to_string()))?;
 
         match f() {
             Ok(valor) => {
                 self.conn
                     .borrow()
                     .execute_batch("COMMIT;")
-                    .map_err(|err| {
-                        tracing::error!(error = %err, "Error al confirmar transacción SQLite");
-                        ErrorFinanzas::Persistencia(err.to_string())
-                    })?;
+                    .map_err(|err| ErrorFinanzas::Persistencia(err.to_string()))?;
                 tracing::trace!("Transacción SQLite confirmada");
                 Ok(valor)
             }
             Err(err) => {
-                tracing::debug!(error = %err, "Revirtiendo transacción SQLite");
+                tracing::debug!("Revirtiendo transacción SQLite");
                 if let Err(rb_err) = self.conn.borrow().execute_batch("ROLLBACK;") {
                     tracing::error!(
                         error = %rb_err,
@@ -226,20 +180,10 @@ impl BaseDatosSqlite {
 
 fn respaldar_conexion(conn: &Connection, destino: &Path) -> Result<(), ErrorFinanzas> {
     let ruta = destino.to_str().ok_or_else(|| {
-        tracing::error!(
-            destino = %destino.display(),
-            "La ruta de destino del respaldo no es UTF-8 válida"
-        );
         ErrorFinanzas::Persistencia("La ruta de destino del respaldo no es UTF-8 válida.".into())
     })?;
-    conn.execute("VACUUM INTO ?1", [ruta]).map_err(|err| {
-        tracing::error!(
-            destino = %destino.display(),
-            error = %err,
-            "Error al ejecutar VACUUM INTO"
-        );
-        ErrorFinanzas::Persistencia(err.to_string())
-    })?;
+    conn.execute("VACUUM INTO ?1", [ruta])
+        .map_err(|err| ErrorFinanzas::Persistencia(err.to_string()))?;
     Ok(())
 }
 

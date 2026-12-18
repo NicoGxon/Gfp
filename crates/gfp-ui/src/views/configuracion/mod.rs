@@ -117,7 +117,9 @@ fn pie(cx: &App) -> impl IntoElement + use<> {
                 .min_w_0()
                 .text_sm()
                 .text_color(cx.theme().muted_foreground)
-                .child("La vista y la barra de inicio se aplican al volver a abrir GFP."),
+                .child(
+                    "La vista, la barra de inicio y el archivo de registros se aplican al volver a abrir GFP.",
+                ),
         )
         .child(
             h_flex()

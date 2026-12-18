@@ -276,7 +276,7 @@ impl DirectorioApp {
         let mut movidos: Vec<(PathBuf, PathBuf)> = Vec::with_capacity(plan.len());
         for (src, dst) in plan {
             if let Err(err) = fs::rename(&src, &dst) {
-                tracing::error!(
+                tracing::debug!(
                     origen = %src.display(),
                     destino = %dst.display(),
                     error = %err,
@@ -300,7 +300,7 @@ impl DirectorioApp {
             movidos.push((src, dst));
         }
 
-        tracing::info!(
+        tracing::debug!(
             origen = %origen.display(),
             destino = %destino.display(),
             archivos = movidos.len(),
@@ -317,11 +317,6 @@ impl DirectorioApp {
             );
         }
         fs::remove_file(ruta).map_err(|err| {
-            tracing::error!(
-                ruta = %ruta.display(),
-                error = %err,
-                "No se pudo eliminar la base de datos"
-            );
             format!(
                 "No se pudo eliminar '{}': {err}",
                 ruta.file_name().unwrap_or_default().to_string_lossy()
@@ -339,7 +334,7 @@ impl DirectorioApp {
                 );
             }
         }
-        tracing::info!(ruta = %ruta.display(), "Base de datos eliminada del disco");
+        tracing::debug!(ruta = %ruta.display(), "Base de datos eliminada del disco");
         Ok(())
     }
 

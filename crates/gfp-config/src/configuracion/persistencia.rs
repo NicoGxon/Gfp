@@ -5,22 +5,27 @@ use crate::{AparienciaConfig, Configuracion, DirectorioApp};
 impl Configuracion {
     /// Solo crea el archivo si no existe. Un archivo ilegible o inválido no se reemplaza.
     pub fn cargar(directorio: &DirectorioApp) -> Result<Self, String> {
+        Self::cargar_con_estado(directorio).map(|(config, _)| config)
+    }
+
+    /// Igual que [`Self::cargar`], indicando además si `config.toml` fue creado por defecto.
+    pub fn cargar_con_estado(directorio: &DirectorioApp) -> Result<(Self, bool), String> {
         match Self::leer(directorio)? {
             Some(config) => {
                 tracing::debug!(
                     ruta = %directorio.archivo_config().display(),
-                    "Configuración cargada desde disco"
+                    "Configuración leída desde disco"
                 );
-                Ok(config)
+                Ok((config, false))
             }
             None => {
-                tracing::info!(
-                    ruta = %directorio.archivo_config().display(),
-                    "Archivo config.toml ausente; creando configuración por defecto"
-                );
                 let config = Self::default();
                 config.guardar(directorio)?;
-                Ok(config)
+                tracing::debug!(
+                    ruta = %directorio.archivo_config().display(),
+                    "Archivo config.toml creado con valores por defecto"
+                );
+                Ok((config, true))
             }
         }
     }
@@ -37,6 +42,18 @@ impl Configuracion {
             .map_err(|e| format!("No se pudo interpretar '{}': {e}", ruta.display()))
     }
 
+    fn actualizar_en_disco(
+        &mut self,
+        directorio: &DirectorioApp,
+        modificar: impl FnOnce(&mut Self),
+    ) -> Result<(), String> {
+        let mut nueva = Self::leer(directorio)?.unwrap_or_else(|| self.clone());
+        modificar(&mut nueva);
+        nueva.guardar(directorio)?;
+        *self = nueva;
+        Ok(())
+    }
+
     /// Persiste apariencia, formato y registro preservando el resto de secciones del TOML.
     pub fn guardar_preferencias(
         &mut self,
@@ -45,13 +62,11 @@ impl Configuracion {
         formato: crate::FormatoConfig,
         registro: crate::RegistroConfig,
     ) -> Result<(), String> {
-        let mut nueva = Self::leer(directorio)?.unwrap_or_else(|| self.clone());
-        nueva.apariencia = apariencia;
-        nueva.formato = formato;
-        nueva.registro = registro;
-        nueva.guardar(directorio)?;
-        *self = nueva;
-        Ok(())
+        self.actualizar_en_disco(directorio, |nueva| {
+            nueva.apariencia = apariencia;
+            nueva.formato = formato;
+            nueva.registro = registro;
+        })
     }
 
     /// Revalida el archivo antes de guardar: la aplicación puede haberse
@@ -62,12 +77,10 @@ impl Configuracion {
         apariencia: AparienciaConfig,
         formato: crate::FormatoConfig,
     ) -> Result<(), String> {
-        let mut nueva = Self::leer(directorio)?.unwrap_or_else(|| self.clone());
-        nueva.apariencia = apariencia;
-        nueva.formato = formato;
-        nueva.guardar(directorio)?;
-        *self = nueva;
-        Ok(())
+        self.actualizar_en_disco(directorio, |nueva| {
+            nueva.apariencia = apariencia;
+            nueva.formato = formato;
+        })
     }
 
     /// Persiste únicamente `base_datos_activa` preservando el resto de secciones del TOML.
@@ -76,29 +89,19 @@ impl Configuracion {
         directorio: &DirectorioApp,
         base_datos_activa: Option<String>,
     ) -> Result<(), String> {
-        let mut nueva = Self::leer(directorio)?.unwrap_or_else(|| self.clone());
-        nueva.base_datos_activa = base_datos_activa;
-        nueva.guardar(directorio)?;
-        *self = nueva;
-        Ok(())
+        self.actualizar_en_disco(directorio, |nueva| {
+            nueva.base_datos_activa = base_datos_activa;
+        })
     }
 
     /// Guarda la configuración en `config.toml` de forma legible.
     pub fn guardar(&self, directorio: &DirectorioApp) -> Result<(), String> {
         let ruta = directorio.archivo_config();
-        let contenido = toml::to_string_pretty(self).map_err(|e| {
-            tracing::error!(error = %e, "No se pudo serializar la configuración");
-            format!("No se pudo serializar la configuración: {}", e)
-        })?;
+        let contenido = toml::to_string_pretty(self)
+            .map_err(|e| format!("No se pudo serializar la configuración: {}", e))?;
 
-        escribir_atomico(&ruta, &contenido).map_err(|e| {
-            tracing::error!(
-                ruta = %ruta.display(),
-                error = %e,
-                "No se pudo escribir config.toml"
-            );
-            format!("No se pudo escribir '{}': {}", ruta.display(), e)
-        })?;
+        escribir_atomico(&ruta, &contenido)
+            .map_err(|e| format!("No se pudo escribir '{}': {}", ruta.display(), e))?;
         tracing::debug!(ruta = %ruta.display(), "Configuración guardada en disco");
         Ok(())
     }
@@ -130,10 +133,17 @@ mod tests {
     #[test]
     fn cargar_crea_config_por_defecto_si_no_existe() {
         let dir = dir_temporal("defecto");
-        let cfg = Configuracion::cargar(&dir).expect("Debe cargar configuración por defecto");
+        let (cfg, creada) =
+            Configuracion::cargar_con_estado(&dir).expect("Debe cargar configuración por defecto");
 
+        assert!(creada);
         assert_eq!(cfg, Configuracion::default());
         assert!(dir.archivo_config().is_file());
+
+        let (recargada, creada_de_nuevo) =
+            Configuracion::cargar_con_estado(&dir).expect("Debe leer configuración existente");
+        assert!(!creada_de_nuevo);
+        assert_eq!(recargada, cfg);
 
         let _ = fs::remove_dir_all(dir.raiz());
     }

@@ -14,10 +14,11 @@ fn main() {
         }
     };
 
-    let (config, error_config) = match Configuracion::cargar(&directorio) {
-        Ok(cfg) => (cfg, None),
-        Err(err) => (Configuracion::default(), Some(err)),
-    };
+    let (config, creada_por_defecto, error_config) =
+        match Configuracion::cargar_con_estado(&directorio) {
+            Ok((cfg, creada)) => (cfg, creada, None),
+            Err(err) => (Configuracion::default(), false, Some(err)),
+        };
 
     let guardia_logs = logging::inicializar(&directorio, &config.registro);
 
@@ -26,6 +27,16 @@ fn main() {
             ruta = %directorio.archivo_config().display(),
             error = %err,
             "No se pudo cargar config.toml; se usarán valores por defecto"
+        );
+    } else if creada_por_defecto {
+        tracing::info!(
+            ruta = %directorio.archivo_config().display(),
+            "Archivo config.toml creado con valores por defecto"
+        );
+    } else {
+        tracing::debug!(
+            ruta = %directorio.archivo_config().display(),
+            "Configuración cargada desde disco"
         );
     }
 

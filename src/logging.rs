@@ -1,20 +1,23 @@
 use std::backtrace::Backtrace;
 use std::io::IsTerminal;
 use std::panic;
-use std::sync::Arc;
+use std::sync::{Arc, Once};
 
 use gfp_config::{DirectorioApp, NivelLog, RegistroConfig};
 use tracing_appender::non_blocking::WorkerGuard;
-use tracing_appender::rolling::{Builder as RollingBuilder, Rotation};
+use tracing_appender::rolling::{Builder as RollingBuilder, InitError, RollingFileAppender, Rotation};
 use tracing_subscriber::EnvFilter;
 use tracing_subscriber::fmt::time::ChronoLocal;
 use tracing_subscriber::prelude::*;
+use tracing_subscriber::registry::LookupSpan;
 use tracing_subscriber::reload;
 
 const ENV_GFP_LOG: &str = "GFP_LOG";
 const ENV_RUST_LOG: &str = "RUST_LOG";
 const FORMATO_FECHA_ARCHIVO: &str = "%Y-%m-%dT%H:%M:%S%.3f%:z";
 const FORMATO_HORA_CONSOLA: &str = "%H:%M:%S%.3f";
+
+static HOOK_PANICOS: Once = Once::new();
 
 /// Callback seguro entre hilos para actualizar el nivel de registro en caliente.
 pub type RecargadorNivel = Arc<dyn Fn(NivelLog) + Send + Sync>;
@@ -42,29 +45,8 @@ pub fn inicializar(directorio: &DirectorioApp, config: &RegistroConfig) -> Guard
     let (filtro, origen_filtro, aviso_filtro) =
         construir_filtro(config.nivel, env_gfp.as_deref(), env_rust.as_deref());
 
-    let (capa_archivo, guardia_archivo, aviso_archivo) = if config.archivo_habilitado {
-        match crear_appender_archivo(directorio) {
-            Ok(appender) => {
-                let (escritor, guardia) = tracing_appender::non_blocking(appender);
-                let capa = tracing_subscriber::fmt::layer()
-                    .with_writer(escritor)
-                    .with_ansi(false)
-                    .with_target(true)
-                    .with_timer(ChronoLocal::new(FORMATO_FECHA_ARCHIVO.to_owned()));
-                (Some(capa), Some(guardia), None)
-            }
-            Err(err) => (
-                None,
-                None,
-                Some(format!(
-                    "No se pudo inicializar el archivo de registro en '{}': {err}",
-                    directorio.carpeta_logs().display()
-                )),
-            ),
-        }
-    } else {
-        (None, None, None)
-    };
+    let (capa_archivo, guardia_archivo, aviso_archivo) =
+        inicializar_capa_archivo(directorio, config.archivo_habilitado);
 
     let capa_consola = tracing_subscriber::fmt::layer()
         .with_writer(std::io::stderr)
@@ -90,19 +72,23 @@ pub fn inicializar(directorio: &DirectorioApp, config: &RegistroConfig) -> Guard
         tracing::warn!("{aviso}");
     }
 
+    let archivo_activo = guardia_archivo.is_some();
+    let carpeta_logs = archivo_activo.then(|| directorio.carpeta_logs());
     tracing::info!(
         version = env!("CARGO_PKG_VERSION"),
         modo_desarrollo = DirectorioApp::es_desarrollo(),
         directorio_datos = %directorio.raiz().display(),
-        carpeta_logs = %directorio.carpeta_logs().display(),
+        carpeta_logs = carpeta_logs
+            .as_ref()
+            .map(|ruta| tracing::field::display(ruta.display())),
         nivel = config.nivel.directiva(),
         origen_filtro,
-        archivo_habilitado = config.archivo_habilitado && guardia_archivo.is_some(),
+        archivo_habilitado = archivo_activo,
         dias_retencion = config.dias_retencion.valor(),
         "Sistema de registro inicializado"
     );
 
-    if config.archivo_habilitado {
+    if archivo_activo {
         match directorio.limpiar_logs_antiguos(config.dias_retencion) {
             Ok(eliminados) if eliminados > 0 => {
                 tracing::info!(
@@ -126,16 +112,26 @@ pub fn inicializar(directorio: &DirectorioApp, config: &RegistroConfig) -> Guard
         let directiva = directivas_por_defecto(nuevo_nivel);
         match EnvFilter::try_new(&directiva) {
             Ok(nuevo_filtro) => {
+                let oculta_info = matches!(
+                    nuevo_nivel,
+                    NivelLog::Off | NivelLog::Error | NivelLog::Warn
+                );
+                if oculta_info {
+                    tracing::info!(
+                        nivel = nuevo_nivel.directiva(),
+                        "Reduciendo nivel de registro en caliente"
+                    );
+                }
                 if let Err(err) = handle.reload(nuevo_filtro) {
                     tracing::warn!(
                         error = %err,
                         nivel = nuevo_nivel.directiva(),
                         "No se pudo actualizar el nivel de registro en caliente"
                     );
-                } else {
-                    tracing::info!(
+                } else if !oculta_info {
+                    tracing::debug!(
                         nivel = nuevo_nivel.directiva(),
-                        "Nivel de registro actualizado"
+                        "Filtro de registro recargado"
                     );
                 }
             }
@@ -155,9 +151,43 @@ pub fn inicializar(directorio: &DirectorioApp, config: &RegistroConfig) -> Guard
     }
 }
 
-fn crear_appender_archivo(
+fn inicializar_capa_archivo<S>(
     directorio: &DirectorioApp,
-) -> Result<tracing_appender::rolling::RollingFileAppender, tracing_appender::rolling::InitError> {
+    habilitado: bool,
+) -> (
+    Option<impl tracing_subscriber::Layer<S>>,
+    Option<WorkerGuard>,
+    Option<String>,
+)
+where
+    S: tracing::Subscriber + for<'a> LookupSpan<'a>,
+{
+    if !habilitado {
+        return (None, None, None);
+    }
+
+    match crear_appender_archivo(directorio) {
+        Ok(appender) => {
+            let (escritor, guardia) = tracing_appender::non_blocking(appender);
+            let capa = tracing_subscriber::fmt::layer()
+                .with_writer(escritor)
+                .with_ansi(false)
+                .with_target(true)
+                .with_timer(ChronoLocal::new(FORMATO_FECHA_ARCHIVO.to_owned()));
+            (Some(capa), Some(guardia), None)
+        }
+        Err(err) => (
+            None,
+            None,
+            Some(format!(
+                "No se pudo inicializar el archivo de registro en '{}': {err}",
+                directorio.carpeta_logs().display()
+            )),
+        ),
+    }
+}
+
+fn crear_appender_archivo(directorio: &DirectorioApp) -> Result<RollingFileAppender, InitError> {
     RollingBuilder::new()
         .rotation(Rotation::DAILY)
         .filename_prefix(DirectorioApp::prefijo_archivo_log())
@@ -214,37 +244,39 @@ fn construir_filtro(
 }
 
 fn instalar_hook_panicos() {
-    let hook_anterior = panic::take_hook();
-    panic::set_hook(Box::new(move |info| {
-        let mensaje = info
-            .payload()
-            .downcast_ref::<&str>()
-            .copied()
-            .or_else(|| info.payload().downcast_ref::<String>().map(String::as_str))
-            .unwrap_or("<payload no textual>");
+    HOOK_PANICOS.call_once(|| {
+        let hook_anterior = panic::take_hook();
+        panic::set_hook(Box::new(move |info| {
+            let mensaje = info
+                .payload()
+                .downcast_ref::<&str>()
+                .copied()
+                .or_else(|| info.payload().downcast_ref::<String>().map(String::as_str))
+                .unwrap_or("<payload no textual>");
 
-        let ubicacion = info
-            .location()
-            .map(|loc| format!("{}:{}:{}", loc.file(), loc.line(), loc.column()))
-            .unwrap_or_else(|| "<desconocida>".to_owned());
+            let ubicacion = info
+                .location()
+                .map(|loc| format!("{}:{}:{}", loc.file(), loc.line(), loc.column()))
+                .unwrap_or_else(|| "<desconocida>".to_owned());
 
-        let hilo = std::thread::current()
-            .name()
-            .unwrap_or("sin-nombre")
-            .to_owned();
+            let hilo = std::thread::current()
+                .name()
+                .unwrap_or("sin-nombre")
+                .to_owned();
 
-        let backtrace = Backtrace::force_capture();
+            let backtrace = Backtrace::force_capture();
 
-        tracing::error!(
-            hilo = %hilo,
-            ubicacion = %ubicacion,
-            mensaje = %mensaje,
-            backtrace = %backtrace,
-            "Pánico no controlado en GFP"
-        );
+            tracing::error!(
+                hilo = %hilo,
+                ubicacion = %ubicacion,
+                mensaje = %mensaje,
+                backtrace = %backtrace,
+                "Pánico no controlado en GFP"
+            );
 
-        hook_anterior(info);
-    }));
+            hook_anterior(info);
+        }));
+    });
 }
 
 #[cfg(test)]
