@@ -595,6 +595,7 @@ mod tests {
                     tipo: DireccionFlujo::Entrada,
                     descripcion: "Ingreso máximo".into(),
                     estado: EstadoTransaccion::Completado,
+                    cuotas_totales: None,
                 },
                 cx,
             )

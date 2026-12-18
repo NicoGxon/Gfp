@@ -1,6 +1,6 @@
 use crate::entidades::{
     ClasificacionTransaccion, CuentaId, Dinero, DireccionFlujo, EstadoTransaccion, Movimiento,
-    NaiveDate, TipoCuenta,
+    MovimientoId, NaiveDate, TipoCuenta,
 };
 use crate::errores::ErrorFinanzas;
 use crate::repositorios::{RepositorioCuentas, RepositorioMovimientos};
@@ -13,6 +13,7 @@ pub struct SolicitudTransferencia {
     pub fecha: NaiveDate,
     pub monto: i64,
     pub descripcion: String,
+    pub deuda_id: Option<MovimientoId>,
 }
 
 pub struct ServicioTransferencias;
@@ -48,6 +49,29 @@ impl ServicioTransferencias {
             });
         }
 
+        if let Some(deuda_id) = solicitud.deuda_id {
+            if destino.tipo != TipoCuenta::TarjetaCredito {
+                return Err(ErrorFinanzas::DeudaNoElegible(deuda_id));
+            }
+            let deuda = repo_movimientos
+                .obtener(deuda_id)?
+                .ok_or(ErrorFinanzas::MovimientoNoEncontrado(deuda_id))?;
+            if deuda.cuenta_id != destino.id {
+                return Err(ErrorFinanzas::DeudaCuentaIncompatible {
+                    deuda_id,
+                    esperada: deuda.cuenta_id,
+                    recibida: destino.id,
+                });
+            }
+            if deuda.transaccion != ClasificacionTransaccion::Gasto
+                || deuda.tipo != DireccionFlujo::Salida
+                || deuda.estado != EstadoTransaccion::Pendiente
+                || deuda.deuda_id.is_some()
+            {
+                return Err(ErrorFinanzas::DeudaNoElegible(deuda_id));
+            }
+        }
+
         let descripcion_limpia = solicitud.descripcion.trim();
         let desc_salida = if descripcion_limpia.is_empty() {
             format!("Transferencia hacia {}", destino.nombre)
@@ -75,7 +99,9 @@ impl ServicioTransferencias {
                 tipo: DireccionFlujo::Salida,
                 descripcion: desc_salida,
                 estado: EstadoTransaccion::Completado,
+                cuotas_totales: None,
             },
+            None,
             None,
         )?;
 
@@ -94,12 +120,18 @@ impl ServicioTransferencias {
                 tipo: DireccionFlujo::Entrada,
                 descripcion: desc_entrada,
                 estado: EstadoTransaccion::Completado,
+                cuotas_totales: None,
             },
             Some(mov_salida.id),
+            solicitud.deuda_id,
         )?;
 
         mov_salida.movimiento_asociado_id = Some(mov_entrada.id);
         let mov_salida = repo_movimientos.actualizar(mov_salida)?;
+
+        if let Some(deuda_id) = solicitud.deuda_id {
+            ServicioMovimientos::sincronizar_estado_deuda(repo_movimientos, deuda_id)?;
+        }
 
         Ok((mov_salida, mov_entrada))
     }

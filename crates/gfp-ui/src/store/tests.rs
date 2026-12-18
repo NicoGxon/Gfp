@@ -324,6 +324,7 @@ fn store_gestiona_presupuestos_copia_resumen_y_cambio_de_base(cx: &mut TestAppCo
                 tipo: DireccionFlujo::Salida,
                 descripcion: "Mercado".into(),
                 estado: EstadoTransaccion::Completado,
+                cuotas_totales: None,
             },
             cx,
         )
@@ -341,6 +342,7 @@ fn store_gestiona_presupuestos_copia_resumen_y_cambio_de_base(cx: &mut TestAppCo
                 tipo: DireccionFlujo::Salida,
                 descripcion: "Pendiente".into(),
                 estado: EstadoTransaccion::Pendiente,
+                cuotas_totales: None,
             },
             cx,
         )
@@ -465,6 +467,7 @@ fn store_mantiene_indices_y_fronteras_coherentes_tras_mutaciones_y_cambio_de_bas
                     tipo: DireccionFlujo::Salida,
                     descripcion: desc.into(),
                     estado: EstadoTransaccion::Completado,
+                    cuotas_totales: None,
                 },
                 cx,
             )
@@ -521,6 +524,7 @@ fn store_mantiene_indices_y_fronteras_coherentes_tras_mutaciones_y_cambio_de_bas
                 fecha: f(2024, 3, 28),
                 monto: 1_000,
                 descripcion: "Ahorro".into(),
+                deuda_id: None,
             },
             cx,
         )
@@ -539,6 +543,7 @@ fn store_mantiene_indices_y_fronteras_coherentes_tras_mutaciones_y_cambio_de_bas
                 tipo: DireccionFlujo::Salida,
                 descripcion: "Mar 31 editado".into(),
                 estado: EstadoTransaccion::Completado,
+                cuotas_totales: None,
             },
             cx,
         )
@@ -726,6 +731,8 @@ fn medir_rendimiento_store(cx: &mut TestAppContext) {
                         descripcion: format!("Mov {idx}"),
                         estado,
                         movimiento_asociado_id: None,
+                        deuda_id: None,
+                        cuotas_totales: None,
                     })?;
                 }
                 Ok(())
@@ -799,6 +806,7 @@ fn medir_rendimiento_store(cx: &mut TestAppContext) {
                     tipo: DireccionFlujo::Salida,
                     descripcion: "Mutación bench".into(),
                     estado: EstadoTransaccion::Completado,
+                    cuotas_totales: None,
                 },
                 cx,
             )
@@ -905,4 +913,117 @@ fn guardar_preferencias_persiste_registro_y_recarga_nivel_solo_si_cambia(cx: &mu
         );
     });
     assert_eq!(*recargados.lock().unwrap(), vec![NivelLog::Debug]);
+}
+
+#[gpui_kit::test]
+fn store_gestiona_deudas_en_cuotas_y_resumen_mas_alla_de_seis_meses(cx: &mut TestAppContext) {
+    use gfp_dominio::entidades::{
+        ClasificacionTransaccion, Dinero, DireccionFlujo, EstadoTransaccion, NaiveDate,
+        NuevaCuenta, PeriodoMensual, TipoCuenta,
+    };
+    use gfp_dominio::servicios::movimiento_servicio::SolicitudMovimiento;
+    use gfp_dominio::servicios::transferencia_servicio::SolicitudTransferencia;
+
+    let f = |a, m, d| NaiveDate::from_ymd_opt(a, m, d).unwrap();
+
+    let tmp = tempdir().unwrap();
+    let dir = DirectorioApp::desde_raiz(tmp.path().to_owned()).unwrap();
+    let config = Configuracion::cargar(&dir).unwrap();
+    let store = AppStore::abrir(dir, config, ":memory:").unwrap();
+    let store = cx.new(|_| store);
+
+    let (cop, banco_id, visa_id, deuda_id, pago_salida_id, pago_entrada_id) =
+        store.update(cx, |s, cx| {
+            let cop = s.crear_moneda("COP".into(), 0, cx).unwrap();
+            let banco = s
+                .crear_cuenta(
+                    NuevaCuenta {
+                        nombre: "Banco".into(),
+                        tipo: TipoCuenta::Banco,
+                        moneda: cop.clone(),
+                        saldo: 2_000_000,
+                    },
+                    cx,
+                )
+                .unwrap();
+            let visa = s
+                .crear_cuenta(
+                    NuevaCuenta {
+                        nombre: "Visa".into(),
+                        tipo: TipoCuenta::TarjetaCredito,
+                        moneda: cop.clone(),
+                        saldo: 0,
+                    },
+                    cx,
+                )
+                .unwrap();
+            let deuda = s
+                .registrar_movimiento(
+                    SolicitudMovimiento {
+                        cuenta_id: visa.id,
+                        categoria_id: None,
+                        fecha: f(2026, 1, 15),
+                        monto: Dinero {
+                            monto: 1_200_000,
+                            moneda: cop.clone(),
+                        },
+                        transaccion: ClasificacionTransaccion::Gasto,
+                        tipo: DireccionFlujo::Salida,
+                        descripcion: "Televisor".into(),
+                        estado: EstadoTransaccion::Pendiente,
+                        cuotas_totales: Some(12),
+                    },
+                    cx,
+                )
+                .unwrap();
+            let (sal, ent) = s
+                .transferir(
+                    SolicitudTransferencia {
+                        origen_id: banco.id,
+                        destino_id: visa.id,
+                        fecha: f(2026, 2, 10),
+                        monto: 300_000,
+                        descripcion: "Cuota 1".into(),
+                        deuda_id: Some(deuda.id),
+                    },
+                    cx,
+                )
+                .unwrap();
+            (cop, banco.id, visa.id, deuda.id, sal.id, ent.id)
+        });
+
+    store.read_with(cx, |s, _| {
+        let deuda = s.movimiento(deuda_id).unwrap();
+        let prog = s.progreso_deuda(deuda).unwrap();
+        assert_eq!(prog.monto_pagado, 300_000);
+        assert_eq!(prog.saldo_pendiente, 900_000);
+        assert_eq!(prog.cuotas_pagadas, 1);
+        assert_eq!(prog.cuotas_totales, Some(12));
+
+        // Ambos lados de la transferencia reconocen la deuda vinculada
+        assert_eq!(
+            s.deuda_vinculada_de(s.movimiento(pago_salida_id).unwrap())
+                .map(|d| d.id),
+            Some(deuda_id)
+        );
+        assert_eq!(
+            s.deuda_vinculada_de(s.movimiento(pago_entrada_id).unwrap())
+                .map(|d| d.id),
+            Some(deuda_id)
+        );
+
+        // Solo las tarjetas listan deudas pendientes
+        assert_eq!(s.deudas_pendientes_tarjeta(visa_id).len(), 1);
+        assert!(s.deudas_pendientes_tarjeta(banco_id).is_empty());
+
+        // Mes 10 (octubre 2026, fuera de la ventana de 6 meses desde enero) sigue mostrando los 900.000 pendientes
+        let oct = PeriodoMensual::nuevo(2026, 10).unwrap();
+        let datos = s.datos_resumen(oct, f(2026, 10, 20), &cop, 5).unwrap();
+        assert_eq!(datos.financiero.situacion.deudas, 900_000);
+        assert_eq!(datos.financiero.por_pagar, 900_000);
+        assert_eq!(datos.financiero.movimientos_pendientes, 1);
+
+        let pres = s.resumen_presupuesto_mensual(oct, &cop).unwrap();
+        assert_eq!(pres.movimientos_pendientes_excluidos, 1);
+    });
 }

@@ -1,6 +1,6 @@
 use crate::entidades::{
-    CategoriaId, ClasificacionTransaccion, CuentaId, Dinero, DireccionFlujo, EstadoTransaccion,
-    Movimiento, MovimientoId, NaiveDate, NuevoMovimiento,
+    CategoriaId, ClasificacionTransaccion, Cuenta, CuentaId, Dinero, DireccionFlujo,
+    EstadoTransaccion, Movimiento, MovimientoId, NaiveDate, NuevoMovimiento, TipoCuenta,
 };
 use crate::errores::ErrorFinanzas;
 use crate::repositorios::{RepositorioCategorias, RepositorioCuentas, RepositorioMovimientos};
@@ -15,6 +15,7 @@ pub struct SolicitudMovimiento {
     pub tipo: DireccionFlujo,
     pub descripcion: String,
     pub estado: EstadoTransaccion,
+    pub cuotas_totales: Option<u16>,
 }
 
 pub struct ServicioMovimientos;
@@ -44,7 +45,7 @@ impl ServicioMovimientos {
             }
         }
 
-        Self::registrar_interno(repo_cuentas, repo_movimientos, solicitud, None)
+        Self::registrar_interno(repo_cuentas, repo_movimientos, solicitud, None, None)
     }
 
     pub(crate) fn registrar_interno<C: RepositorioCuentas, M: RepositorioMovimientos>(
@@ -52,6 +53,7 @@ impl ServicioMovimientos {
         repo_movimientos: &mut M,
         solicitud: SolicitudMovimiento,
         movimiento_asociado_id: Option<MovimientoId>,
+        deuda_id: Option<MovimientoId>,
     ) -> Result<Movimiento, ErrorFinanzas> {
         if solicitud.monto.monto <= 0 {
             return Err(ErrorFinanzas::MontoInvalido(solicitud.monto.monto));
@@ -61,7 +63,14 @@ impl ServicioMovimientos {
             .obtener(solicitud.cuenta_id)?
             .ok_or(ErrorFinanzas::CuentaNoEncontrada(solicitud.cuenta_id))?;
 
-        if solicitud.estado == EstadoTransaccion::Completado {
+        validar_cuotas(
+            &cuenta,
+            &solicitud.transaccion,
+            &solicitud.tipo,
+            solicitud.cuotas_totales,
+        )?;
+
+        if afecta_saldo(&cuenta.tipo, &solicitud.transaccion, &solicitud.estado) {
             cuenta.aplicar_flujo(&solicitud.monto, &solicitud.tipo)?;
             repo_cuentas.actualizar(cuenta)?;
         } else {
@@ -78,9 +87,37 @@ impl ServicioMovimientos {
             descripcion: solicitud.descripcion,
             estado: solicitud.estado,
             movimiento_asociado_id,
+            deuda_id,
+            cuotas_totales: solicitud.cuotas_totales,
         };
 
         repo_movimientos.guardar(nuevo)
+    }
+
+    pub(crate) fn sincronizar_estado_deuda<M: RepositorioMovimientos>(
+        repo_movimientos: &mut M,
+        deuda_id: MovimientoId,
+    ) -> Result<Option<Movimiento>, ErrorFinanzas> {
+        let Some(mut deuda) = repo_movimientos.obtener(deuda_id)? else {
+            return Ok(None);
+        };
+        let pagos = repo_movimientos.listar_por_deuda(deuda_id)?;
+        let pagado: i128 = pagos
+            .iter()
+            .filter(|p| p.estado == EstadoTransaccion::Completado)
+            .map(|p| i128::from(p.monto.monto.max(0)))
+            .sum();
+        let nuevo_estado = if pagado >= i128::from(deuda.monto.monto) {
+            EstadoTransaccion::Completado
+        } else {
+            EstadoTransaccion::Pendiente
+        };
+        if deuda.estado != nuevo_estado {
+            deuda.estado = nuevo_estado;
+            let actualizado = repo_movimientos.actualizar(deuda)?;
+            return Ok(Some(actualizado));
+        }
+        Ok(Some(deuda))
     }
 
     pub fn listar<M: RepositorioMovimientos>(repo: &M) -> Result<Vec<Movimiento>, ErrorFinanzas> {
@@ -92,6 +129,13 @@ impl ServicioMovimientos {
         cuenta_id: CuentaId,
     ) -> Result<Vec<Movimiento>, ErrorFinanzas> {
         repo.listar_por_cuenta(cuenta_id)
+    }
+
+    pub fn listar_por_deuda<M: RepositorioMovimientos>(
+        repo: &M,
+        deuda_id: MovimientoId,
+    ) -> Result<Vec<Movimiento>, ErrorFinanzas> {
+        repo.listar_por_deuda(deuda_id)
     }
 
     pub fn obtener<M: RepositorioMovimientos>(
@@ -134,10 +178,54 @@ impl ServicioMovimientos {
             .obtener(id)?
             .ok_or(ErrorFinanzas::MovimientoNoEncontrado(id))?;
 
-        if anterior.estado == EstadoTransaccion::Completado {
-            let mut cta_anterior = repo_cuentas
-                .obtener(anterior.cuenta_id)?
-                .ok_or(ErrorFinanzas::CuentaNoEncontrada(anterior.cuenta_id))?;
+        let tiene_pagos = repo_movimientos.tiene_pagos_vinculados(id)?;
+        if tiene_pagos
+            && (solicitud.cuenta_id != anterior.cuenta_id
+                || solicitud.transaccion != ClasificacionTransaccion::Gasto
+                || solicitud.tipo != DireccionFlujo::Salida)
+        {
+            return Err(ErrorFinanzas::DeudaConPagosVinculados(id));
+        }
+
+        if let Some(deuda_id) = anterior.deuda_id {
+            if solicitud.cuenta_id != anterior.cuenta_id {
+                return Err(ErrorFinanzas::DeudaCuentaIncompatible {
+                    deuda_id,
+                    esperada: anterior.cuenta_id,
+                    recibida: solicitud.cuenta_id,
+                });
+            }
+            if solicitud.transaccion != ClasificacionTransaccion::Transferencia
+                || solicitud.tipo != DireccionFlujo::Entrada
+            {
+                return Err(ErrorFinanzas::DeudaNoElegible(deuda_id));
+            }
+        }
+
+        let cta_anterior_actual = repo_cuentas
+            .obtener(anterior.cuenta_id)?
+            .ok_or(ErrorFinanzas::CuentaNoEncontrada(anterior.cuenta_id))?;
+
+        let cta_nueva_check = if solicitud.cuenta_id == anterior.cuenta_id {
+            cta_anterior_actual.clone()
+        } else {
+            repo_cuentas
+                .obtener(solicitud.cuenta_id)?
+                .ok_or(ErrorFinanzas::CuentaNoEncontrada(solicitud.cuenta_id))?
+        };
+        validar_cuotas(
+            &cta_nueva_check,
+            &solicitud.transaccion,
+            &solicitud.tipo,
+            solicitud.cuotas_totales,
+        )?;
+
+        if afecta_saldo(
+            &cta_anterior_actual.tipo,
+            &anterior.transaccion,
+            &anterior.estado,
+        ) {
+            let mut cta_anterior = cta_anterior_actual;
             cta_anterior.aplicar_flujo(&anterior.monto, &flujo_inverso(&anterior.tipo))?;
             repo_cuentas.actualizar(cta_anterior)?;
         }
@@ -146,14 +234,15 @@ impl ServicioMovimientos {
             .obtener(solicitud.cuenta_id)?
             .ok_or(ErrorFinanzas::CuentaNoEncontrada(solicitud.cuenta_id))?;
 
-        if solicitud.estado == EstadoTransaccion::Completado {
+        if afecta_saldo(&cta_nueva.tipo, &solicitud.transaccion, &solicitud.estado) {
             cta_nueva.aplicar_flujo(&solicitud.monto, &solicitud.tipo)?;
             repo_cuentas.actualizar(cta_nueva)?;
         } else {
             cta_nueva.validar_moneda(&solicitud.monto.moneda)?;
         }
 
-        repo_movimientos.actualizar(Movimiento {
+        let deuda_vinculada = anterior.deuda_id;
+        let actualizado = repo_movimientos.actualizar(Movimiento {
             id,
             fecha: solicitud.fecha,
             monto: solicitud.monto,
@@ -164,7 +253,20 @@ impl ServicioMovimientos {
             descripcion: solicitud.descripcion,
             estado: solicitud.estado,
             movimiento_asociado_id: anterior.movimiento_asociado_id,
-        })
+            deuda_id: deuda_vinculada,
+            cuotas_totales: solicitud.cuotas_totales,
+        })?;
+
+        if tiene_pagos
+            && let Some(sincronizado) = Self::sincronizar_estado_deuda(repo_movimientos, id)?
+        {
+            return Ok(sincronizado);
+        }
+        if let Some(deuda_id) = deuda_vinculada {
+            Self::sincronizar_estado_deuda(repo_movimientos, deuda_id)?;
+        }
+
+        Ok(actualizado)
     }
 
     pub fn eliminar<C: RepositorioCuentas, M: RepositorioMovimientos>(
@@ -176,28 +278,42 @@ impl ServicioMovimientos {
             .obtener(id)?
             .ok_or(ErrorFinanzas::MovimientoNoEncontrado(id))?;
 
+        if repo_movimientos.tiene_pagos_vinculados(id)? {
+            return Err(ErrorFinanzas::DeudaConPagosVinculados(id));
+        }
+
         let asociado = match anterior.movimiento_asociado_id {
             Some(asociado_id) if asociado_id != id => repo_movimientos.obtener(asociado_id)?,
             _ => None,
         };
 
-        if anterior.estado == EstadoTransaccion::Completado {
-            let mut cuenta = repo_cuentas
-                .obtener(anterior.cuenta_id)?
-                .ok_or(ErrorFinanzas::CuentaNoEncontrada(anterior.cuenta_id))?;
-            cuenta.aplicar_flujo(&anterior.monto, &flujo_inverso(&anterior.tipo))?;
-            repo_cuentas.actualizar(cuenta)?;
+        if let Some(ref mov_asociado) = asociado
+            && repo_movimientos.tiene_pagos_vinculados(mov_asociado.id)?
+        {
+            return Err(ErrorFinanzas::DeudaConPagosVinculados(mov_asociado.id));
+        }
+
+        let mut cta_anterior = repo_cuentas
+            .obtener(anterior.cuenta_id)?
+            .ok_or(ErrorFinanzas::CuentaNoEncontrada(anterior.cuenta_id))?;
+        if afecta_saldo(&cta_anterior.tipo, &anterior.transaccion, &anterior.estado) {
+            cta_anterior.aplicar_flujo(&anterior.monto, &flujo_inverso(&anterior.tipo))?;
+            repo_cuentas.actualizar(cta_anterior)?;
         }
 
         if let Some(ref mov_asociado) = asociado {
-            if mov_asociado.estado == EstadoTransaccion::Completado {
-                let mut cuenta = repo_cuentas
-                    .obtener(mov_asociado.cuenta_id)?
-                    .ok_or(ErrorFinanzas::CuentaNoEncontrada(mov_asociado.cuenta_id))?;
+            let mut cuenta = repo_cuentas
+                .obtener(mov_asociado.cuenta_id)?
+                .ok_or(ErrorFinanzas::CuentaNoEncontrada(mov_asociado.cuenta_id))?;
+            if afecta_saldo(&cuenta.tipo, &mov_asociado.transaccion, &mov_asociado.estado) {
                 cuenta.aplicar_flujo(&mov_asociado.monto, &flujo_inverso(&mov_asociado.tipo))?;
                 repo_cuentas.actualizar(cuenta)?;
             }
         }
+
+        let deuda_a_sincronizar = anterior
+            .deuda_id
+            .or_else(|| asociado.as_ref().and_then(|m| m.deuda_id));
 
         let eliminado = repo_movimientos.eliminar(id)?;
 
@@ -205,8 +321,44 @@ impl ServicioMovimientos {
             repo_movimientos.eliminar(mov_asociado.id)?;
         }
 
+        if let Some(deuda_id) = deuda_a_sincronizar {
+            Self::sincronizar_estado_deuda(repo_movimientos, deuda_id)?;
+        }
+
         Ok(eliminado)
     }
+}
+
+/// En el modelo de tarjeta de crédito, un gasto genera deuda inmediata sobre el saldo de la tarjeta
+/// aunque permanezca pendiente de pago por cuotas; para otras cuentas solo los completados afectan saldo.
+pub(crate) fn afecta_saldo(
+    tipo_cuenta: &TipoCuenta,
+    transaccion: &ClasificacionTransaccion,
+    estado: &EstadoTransaccion,
+) -> bool {
+    *estado == EstadoTransaccion::Completado
+        || (*tipo_cuenta == TipoCuenta::TarjetaCredito
+            && *transaccion == ClasificacionTransaccion::Gasto)
+}
+
+fn validar_cuotas(
+    cuenta: &Cuenta,
+    transaccion: &ClasificacionTransaccion,
+    tipo: &DireccionFlujo,
+    cuotas: Option<u16>,
+) -> Result<(), ErrorFinanzas> {
+    if let Some(n) = cuotas {
+        if n == 0 {
+            return Err(ErrorFinanzas::CuotasInvalidas(n));
+        }
+        if cuenta.tipo != TipoCuenta::TarjetaCredito
+            || *transaccion != ClasificacionTransaccion::Gasto
+            || *tipo != DireccionFlujo::Salida
+        {
+            return Err(ErrorFinanzas::CuotasSoloEnTarjetaCredito);
+        }
+    }
+    Ok(())
 }
 
 fn flujo_inverso(flujo: &DireccionFlujo) -> DireccionFlujo {

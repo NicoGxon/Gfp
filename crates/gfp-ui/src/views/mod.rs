@@ -1,6 +1,4 @@
-use gfp_dominio::entidades::{
-    ClasificacionTransaccion, EstadoTransaccion, Moneda, Movimiento, NaiveDate, PeriodoMensual,
-};
+use gfp_dominio::entidades::{Moneda, Movimiento, NaiveDate, PeriodoMensual};
 
 use crate::format::formatear_periodo;
 use crate::store::{AppStore, AppStoreEvent};
@@ -95,10 +93,12 @@ pub struct FiltroMovimientos {
 
 impl FiltroMovimientos {
     fn contiene(&self, movimiento: &Movimiento) -> bool {
-        self.mes.contiene(movimiento)
-            && (!self.solo_pendientes
-                || (movimiento.estado == EstadoTransaccion::Pendiente
-                    && movimiento.transaccion != ClasificacionTransaccion::Transferencia))
+        if self.solo_pendientes {
+            movimiento.monto.moneda.codigo == self.mes.codigo_moneda
+                && movimiento.vigente_como_pendiente_en(self.mes.periodo)
+        } else {
+            self.mes.contiene(movimiento)
+        }
     }
 }
 
@@ -203,6 +203,8 @@ mod tests {
             descripcion: String::new(),
             estado,
             movimiento_asociado_id: None,
+            deuda_id: None,
+            cuotas_totales: None,
         };
 
         let gasto_ok = mov(ClasificacionTransaccion::Gasto, EstadoTransaccion::Completado);

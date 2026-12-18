@@ -21,6 +21,8 @@ const ESQUEMA_REQUERIDO: [(&str, &[&str]); 5] = [
             "descripcion",
             "estado",
             "movimiento_asociado_id",
+            "deuda_id",
+            "cuotas_totales",
         ],
     ),
     (
@@ -69,8 +71,12 @@ CREATE TABLE IF NOT EXISTS movimientos (
     tipo TEXT NOT NULL,
     descripcion TEXT NOT NULL,
     estado TEXT NOT NULL,
-    movimiento_asociado_id INTEGER REFERENCES movimientos(id) ON DELETE SET NULL
+    movimiento_asociado_id INTEGER REFERENCES movimientos(id) ON DELETE SET NULL,
+    deuda_id INTEGER REFERENCES movimientos(id) ON DELETE RESTRICT,
+    cuotas_totales INTEGER CHECK (cuotas_totales IS NULL OR cuotas_totales > 0)
 );
+
+CREATE INDEX IF NOT EXISTS idx_movimientos_deuda_id ON movimientos(deuda_id);
 
 CREATE TABLE IF NOT EXISTS presupuestos (
     id INTEGER PRIMARY KEY AUTOINCREMENT,

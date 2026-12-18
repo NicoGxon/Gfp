@@ -11,6 +11,7 @@ pub use cuenta::{Cuenta, CuentaId, NuevaCuenta, TipoCuenta};
 pub use moneda::{Dinero, DireccionFlujo, Moneda};
 pub use movimiento::{
     ClasificacionTransaccion, EstadoTransaccion, Movimiento, MovimientoId, NuevoMovimiento,
+    ProgresoDeuda,
 };
 pub use presupuesto::{
     EstadoEjecucionPresupuesto, EstadoPartidaPresupuesto, NuevoPresupuesto, PeriodoMensual,

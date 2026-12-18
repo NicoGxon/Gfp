@@ -6,7 +6,7 @@ use gfp_dominio::entidades::{
 };
 use gfp_dominio::errores::ErrorFinanzas;
 use gfp_dominio::repositorios::RepositorioMovimientos;
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::mapeo::{
     clasificacion_a_str, direccion_a_str, estado_a_str, fecha_a_str, str_a_clasificacion,
@@ -40,6 +40,8 @@ type FilaMovimiento = (
     String,
     String,
     Option<i64>,
+    Option<i64>,
+    Option<i64>,
 );
 
 fn fila_a_movimiento(fila: FilaMovimiento) -> Result<Movimiento, ErrorFinanzas> {
@@ -56,7 +58,17 @@ fn fila_a_movimiento(fila: FilaMovimiento) -> Result<Movimiento, ErrorFinanzas> 
         descripcion,
         estado_txt,
         movimiento_asociado_id,
+        deuda_id,
+        cuotas_totales,
     ) = fila;
+
+    let cuotas_totales = cuotas_totales
+        .map(|v| {
+            u16::try_from(v).map_err(|_| {
+                ErrorFinanzas::Persistencia(format!("Número de cuotas inválido en BD: {v}"))
+            })
+        })
+        .transpose()?;
 
     Ok(Movimiento {
         id: MovimientoId(id),
@@ -75,6 +87,8 @@ fn fila_a_movimiento(fila: FilaMovimiento) -> Result<Movimiento, ErrorFinanzas> 
         descripcion,
         estado: str_a_estado(&estado_txt)?,
         movimiento_asociado_id: movimiento_asociado_id.map(MovimientoId),
+        deuda_id: deuda_id.map(MovimientoId),
+        cuotas_totales,
     })
 }
 
@@ -92,6 +106,8 @@ fn extraer_fila(row: &rusqlite::Row<'_>) -> rusqlite::Result<FilaMovimiento> {
         row.get(9)?,
         row.get(10)?,
         row.get(11)?,
+        row.get(12)?,
+        row.get(13)?,
     ))
 }
 
@@ -103,13 +119,16 @@ impl RepositorioMovimientos for SqliteRepoMovimientos {
         let estado_txt = estado_a_str(&nuevo.estado);
         let cat_id_raw = nuevo.categoria_id.map(|c| c.0);
         let asociado_id_raw = nuevo.movimiento_asociado_id.map(|m| m.0);
+        let deuda_id_raw = nuevo.deuda_id.map(|m| m.0);
+        let cuotas_raw = nuevo.cuotas_totales.map(i64::from);
 
         let conn = self.conn.borrow();
         conn.execute(
             "INSERT INTO movimientos (
                 fecha, monto, moneda_codigo, cuenta_id, categoria_id,
-                transaccion, tipo, descripcion, estado, movimiento_asociado_id
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                transaccion, tipo, descripcion, estado, movimiento_asociado_id,
+                deuda_id, cuotas_totales
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
             params![
                 fecha_txt,
                 nuevo.monto.monto,
@@ -121,6 +140,8 @@ impl RepositorioMovimientos for SqliteRepoMovimientos {
                 nuevo.descripcion,
                 estado_txt,
                 asociado_id_raw,
+                deuda_id_raw,
+                cuotas_raw,
             ],
         )
         .map_err(error_persistencia)?;
@@ -137,6 +158,8 @@ impl RepositorioMovimientos for SqliteRepoMovimientos {
             descripcion: nuevo.descripcion,
             estado: nuevo.estado,
             movimiento_asociado_id: nuevo.movimiento_asociado_id,
+            deuda_id: nuevo.deuda_id,
+            cuotas_totales: nuevo.cuotas_totales,
         })
     }
 
@@ -146,7 +169,8 @@ impl RepositorioMovimientos for SqliteRepoMovimientos {
             .query_row(
                 "SELECT mv.id, mv.fecha, mv.monto, mo.codigo, mo.decimales,
                         mv.cuenta_id, mv.categoria_id, mv.transaccion, mv.tipo,
-                        mv.descripcion, mv.estado, mv.movimiento_asociado_id
+                        mv.descripcion, mv.estado, mv.movimiento_asociado_id,
+                        mv.deuda_id, mv.cuotas_totales
                  FROM movimientos mv
                  INNER JOIN monedas mo ON mo.codigo = mv.moneda_codigo
                  WHERE mv.id = ?1",
@@ -165,7 +189,8 @@ impl RepositorioMovimientos for SqliteRepoMovimientos {
             .prepare(
                 "SELECT mv.id, mv.fecha, mv.monto, mo.codigo, mo.decimales,
                         mv.cuenta_id, mv.categoria_id, mv.transaccion, mv.tipo,
-                        mv.descripcion, mv.estado, mv.movimiento_asociado_id
+                        mv.descripcion, mv.estado, mv.movimiento_asociado_id,
+                        mv.deuda_id, mv.cuotas_totales
                  FROM movimientos mv
                  INNER JOIN monedas mo ON mo.codigo = mv.moneda_codigo
                  ORDER BY mv.id",
@@ -188,7 +213,8 @@ impl RepositorioMovimientos for SqliteRepoMovimientos {
             .prepare(
                 "SELECT mv.id, mv.fecha, mv.monto, mo.codigo, mo.decimales,
                         mv.cuenta_id, mv.categoria_id, mv.transaccion, mv.tipo,
-                        mv.descripcion, mv.estado, mv.movimiento_asociado_id
+                        mv.descripcion, mv.estado, mv.movimiento_asociado_id,
+                        mv.deuda_id, mv.cuotas_totales
                  FROM movimientos mv
                  INNER JOIN monedas mo ON mo.codigo = mv.moneda_codigo
                  WHERE mv.cuenta_id = ?1
@@ -206,6 +232,31 @@ impl RepositorioMovimientos for SqliteRepoMovimientos {
         Ok(resultado)
     }
 
+    fn listar_por_deuda(&self, deuda_id: MovimientoId) -> Result<Vec<Movimiento>, ErrorFinanzas> {
+        let conn = self.conn.borrow();
+        let mut stmt = conn
+            .prepare(
+                "SELECT mv.id, mv.fecha, mv.monto, mo.codigo, mo.decimales,
+                        mv.cuenta_id, mv.categoria_id, mv.transaccion, mv.tipo,
+                        mv.descripcion, mv.estado, mv.movimiento_asociado_id,
+                        mv.deuda_id, mv.cuotas_totales
+                 FROM movimientos mv
+                 INNER JOIN monedas mo ON mo.codigo = mv.moneda_codigo
+                 WHERE mv.deuda_id = ?1
+                 ORDER BY mv.fecha, mv.id",
+            )
+            .map_err(error_persistencia)?;
+        let filas = stmt
+            .query_map(params![deuda_id.0], extraer_fila)
+            .map_err(error_persistencia)?;
+
+        let mut resultado = Vec::new();
+        for fila in filas {
+            resultado.push(fila_a_movimiento(fila.map_err(error_persistencia)?)?);
+        }
+        Ok(resultado)
+    }
+
     fn actualizar(&mut self, movimiento: Movimiento) -> Result<Movimiento, ErrorFinanzas> {
         let fecha_txt = fecha_a_str(&movimiento.fecha);
         let transaccion_txt = clasificacion_a_str(&movimiento.transaccion);
@@ -213,6 +264,8 @@ impl RepositorioMovimientos for SqliteRepoMovimientos {
         let estado_txt = estado_a_str(&movimiento.estado);
         let cat_id_raw = movimiento.categoria_id.map(|c| c.0);
         let asociado_id_raw = movimiento.movimiento_asociado_id.map(|m| m.0);
+        let deuda_id_raw = movimiento.deuda_id.map(|m| m.0);
+        let cuotas_raw = movimiento.cuotas_totales.map(i64::from);
 
         let filas = self
             .conn
@@ -221,8 +274,9 @@ impl RepositorioMovimientos for SqliteRepoMovimientos {
                 "UPDATE movimientos
                  SET fecha = ?1, monto = ?2, moneda_codigo = ?3, cuenta_id = ?4,
                      categoria_id = ?5, transaccion = ?6, tipo = ?7,
-                     descripcion = ?8, estado = ?9, movimiento_asociado_id = ?10
-                 WHERE id = ?11",
+                     descripcion = ?8, estado = ?9, movimiento_asociado_id = ?10,
+                     deuda_id = ?11, cuotas_totales = ?12
+                 WHERE id = ?13",
                 params![
                     fecha_txt,
                     movimiento.monto.monto,
@@ -234,6 +288,8 @@ impl RepositorioMovimientos for SqliteRepoMovimientos {
                     movimiento.descripcion,
                     estado_txt,
                     asociado_id_raw,
+                    deuda_id_raw,
+                    cuotas_raw,
                     movimiento.id.0,
                 ],
             )
@@ -265,6 +321,17 @@ impl RepositorioMovimientos for SqliteRepoMovimientos {
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM movimientos WHERE categoria_id = ?1)",
                 params![categoria_id.0],
+                |row| row.get(0),
+            )
+            .map_err(error_persistencia)
+    }
+
+    fn tiene_pagos_vinculados(&self, deuda_id: MovimientoId) -> Result<bool, ErrorFinanzas> {
+        self.conn
+            .borrow()
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM movimientos WHERE deuda_id = ?1)",
+                params![deuda_id.0],
                 |row| row.get(0),
             )
             .map_err(error_persistencia)
@@ -328,6 +395,8 @@ mod tests {
                 descripcion: "Primero".to_string(),
                 estado: EstadoTransaccion::Completado,
                 movimiento_asociado_id: None,
+                deuda_id: None,
+                cuotas_totales: None,
             })
             .unwrap();
 
@@ -345,6 +414,8 @@ mod tests {
                 descripcion: "Segundo".to_string(),
                 estado: EstadoTransaccion::Completado,
                 movimiento_asociado_id: None,
+                deuda_id: None,
+                cuotas_totales: None,
             })
             .unwrap();
 
@@ -372,6 +443,8 @@ mod tests {
                 descripcion: "Depósito".to_string(),
                 estado: EstadoTransaccion::Completado,
                 movimiento_asociado_id: None,
+                deuda_id: None,
+                cuotas_totales: None,
             })
             .expect("Debe guardar mov1");
 
@@ -389,6 +462,8 @@ mod tests {
                 descripcion: "Café".to_string(),
                 estado: EstadoTransaccion::Pendiente,
                 movimiento_asociado_id: None,
+                deuda_id: None,
+                cuotas_totales: None,
             })
             .expect("Debe guardar mov2");
 
@@ -425,6 +500,8 @@ mod tests {
             descripcion: "Huérfano".to_string(),
             estado: EstadoTransaccion::Completado,
             movimiento_asociado_id: None,
+            deuda_id: None,
+            cuotas_totales: None,
         });
 
         assert!(
@@ -453,6 +530,8 @@ mod tests {
                 descripcion: "Almuerzo".to_string(),
                 estado: EstadoTransaccion::Completado,
                 movimiento_asociado_id: None,
+                deuda_id: None,
+                cuotas_totales: None,
             })
             .unwrap();
 

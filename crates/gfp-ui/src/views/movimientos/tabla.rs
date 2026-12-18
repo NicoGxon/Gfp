@@ -18,6 +18,7 @@ pub(super) struct FilaMovimiento {
     pub(super) movimiento: Movimiento,
     pub(super) fecha: String,
     pub(super) descripcion: String,
+    pub(super) subtitulo_deuda: Option<String>,
     pub(super) cuenta: String,
     pub(super) categoria: String,
     pub(super) monto: String,
@@ -158,6 +159,7 @@ fn render_fila_movimiento(
     let mov_editar = fila.movimiento.clone();
     let mov_eliminar = fila.movimiento.clone();
     let fila_detalle = fila.clone();
+    let store_detalle = store.clone();
     let store_editar = store.clone();
     let store_eliminar = store;
 
@@ -176,7 +178,7 @@ fn render_fila_movimiento(
         .hover(|s| s.bg(theme.secondary))
         .when(idx > 0, |el| el.border_t_1().border_color(theme.border))
         .on_click(move |_, window, cx| {
-            abrir_dialog_detalle(fila_detalle.clone(), window, cx);
+            abrir_dialog_detalle(store_detalle.clone(), fila_detalle.clone(), window, cx);
         })
         .when(cols.fecha, |el| {
             el.child(
@@ -199,6 +201,17 @@ fn render_fila_movimiento(
                         .text_color(theme.foreground)
                         .child(fila.descripcion),
                 )
+                .when_some(fila.subtitulo_deuda, |el, texto| {
+                    el.child(
+                        div()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .text_xs()
+                            .text_color(theme.muted_foreground)
+                            .child(texto),
+                    )
+                })
                 .when(!cols.fecha, |el| {
                     el.child(
                         div()

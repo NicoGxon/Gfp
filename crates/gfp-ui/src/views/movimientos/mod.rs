@@ -108,24 +108,30 @@ impl Render for MovimientosView {
         let origen = self
             .filtro_mes
             .as_ref()
+            .filter(|f| !f.solo_pendientes)
             .map(|f| store.movimientos_del_periodo(f.mes.periodo))
             .unwrap_or_else(|| store.movimientos());
 
+        let formato_num = store.formato_numero();
         let filas: Vec<FilaMovimiento> = origen
             .iter()
             .rev()
             .filter(|m| self.coincide(m))
-            .map(|m| FilaMovimiento {
-                movimiento: m.clone(),
-                fecha: m.fecha.format(store.formato_fecha().patron()).to_string(),
-                descripcion: if m.descripcion.is_empty() {
-                    "(Sin descripción)".to_string()
-                } else {
-                    m.descripcion.clone()
-                },
-                cuenta: store.nombre_cuenta(m.cuenta_id),
-                categoria: store.categoria_movimiento(m),
-                monto: formatear_dinero(m.monto.monto, &m.monto.moneda, store.formato_numero()),
+            .map(|m| {
+                let subtitulo_deuda = subtitulo_deuda_movimiento(store, m, formato_num);
+                FilaMovimiento {
+                    movimiento: m.clone(),
+                    fecha: m.fecha.format(store.formato_fecha().patron()).to_string(),
+                    descripcion: if m.descripcion.is_empty() {
+                        "(Sin descripción)".to_string()
+                    } else {
+                        m.descripcion.clone()
+                    },
+                    subtitulo_deuda,
+                    cuenta: store.nombre_cuenta(m.cuenta_id),
+                    categoria: store.categoria_movimiento(m),
+                    monto: formatear_dinero(m.monto.monto, &m.monto.moneda, formato_num),
+                }
             })
             .collect();
 
@@ -205,6 +211,44 @@ impl Render for MovimientosView {
     }
 }
 
+fn subtitulo_deuda_movimiento(
+    store: &AppStore,
+    mov: &Movimiento,
+    formato_num: gfp_config::FormatoNumero,
+) -> Option<String> {
+    if let Some(progreso) = store.progreso_deuda(mov) {
+        let avance = match progreso.cuotas_totales {
+            Some(total) => format!("Cuotas {}/{}", progreso.cuotas_pagadas, total),
+            None if progreso.cuotas_pagadas > 0 => format!(
+                "{} {}",
+                progreso.cuotas_pagadas,
+                if progreso.cuotas_pagadas == 1 {
+                    "pago"
+                } else {
+                    "pagos"
+                }
+            ),
+            None => return None,
+        };
+        if progreso.saldada() {
+            return Some(format!("Saldada · {avance}"));
+        }
+        let restante = formatear_dinero(progreso.saldo_pendiente, &mov.monto.moneda, formato_num);
+        return Some(format!("{avance} · Restan {restante}"));
+    }
+
+    if let Some(deuda) = store.deuda_vinculada_de(mov) {
+        let etiqueta = if deuda.descripcion.is_empty() {
+            format!("deuda #{}", deuda.id)
+        } else {
+            format!("deuda #{} · {}", deuda.id, deuda.descripcion)
+        };
+        return Some(format!("Pago de {etiqueta}"));
+    }
+
+    None
+}
+
 #[cfg(all(test, debug_assertions))]
 mod tests {
     use gfp_config::{Configuracion, DirectorioApp};
@@ -251,6 +295,7 @@ mod tests {
                     tipo: DireccionFlujo::Salida,
                     descripcion: "Compra supermercado".into(),
                     estado: EstadoTransaccion::Completado,
+                    cuotas_totales: None,
                 },
                 cx,
             )

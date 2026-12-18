@@ -80,6 +80,7 @@ fn accesos_del_resumen_abren_el_presupuesto_y_solo_los_pendientes_del_mes(cx: &m
                         tipo: DireccionFlujo::Salida,
                         descripcion: String::new(),
                         estado,
+                        cuotas_totales: None,
                     },
                     cx,
                 )
@@ -172,6 +173,7 @@ fn recientes_se_actualizan_por_fecha_y_se_limpian_al_cambiar_de_base(cx: &mut Te
         tipo: DireccionFlujo::Entrada,
         descripcion: format!("Pago del día {dia}"),
         estado: EstadoTransaccion::Completado,
+        cuotas_totales: None,
     };
     cx.update(gpui_kit::init);
     let (app, cx) = cx.add_window_view(|_, cx| GfpApp::new(store.clone(), cx));
@@ -308,6 +310,7 @@ fn navegacion_con_moneda_no_predeterminada_descarte_de_filtros_y_cambio_de_base(
                 tipo: DireccionFlujo::Salida,
                 descripcion: "Pendiente USD".into(),
                 estado: EstadoTransaccion::Pendiente,
+                cuotas_totales: None,
             },
             cx,
         )
@@ -326,6 +329,7 @@ fn navegacion_con_moneda_no_predeterminada_descarte_de_filtros_y_cambio_de_base(
                 tipo: DireccionFlujo::Salida,
                 descripcion: "Completado USD".into(),
                 estado: EstadoTransaccion::Completado,
+                cuotas_totales: None,
             },
             cx,
         )
@@ -344,6 +348,7 @@ fn navegacion_con_moneda_no_predeterminada_descarte_de_filtros_y_cambio_de_base(
                 tipo: DireccionFlujo::Salida,
                 descripcion: "Transf USD".into(),
                 estado: EstadoTransaccion::Pendiente,
+                cuotas_totales: None,
             },
             cx,
         )
@@ -362,6 +367,7 @@ fn navegacion_con_moneda_no_predeterminada_descarte_de_filtros_y_cambio_de_base(
                 tipo: DireccionFlujo::Salida,
                 descripcion: "Pendiente COP".into(),
                 estado: EstadoTransaccion::Pendiente,
+                cuotas_totales: None,
             },
             cx,
         )

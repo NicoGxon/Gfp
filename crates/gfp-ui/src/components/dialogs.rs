@@ -23,6 +23,23 @@ pub trait FormularioDialog: Render + 'static {
     fn establecer_error(&mut self, error: Option<String>, cx: &mut Context<Self>);
 }
 
+fn confirmar_formulario<F: FormularioDialog>(
+    form: &Entity<F>,
+    window: &mut Window,
+    cx: &mut App,
+) -> bool {
+    match form.update(cx, |f, cx| f.guardar(cx)) {
+        Ok(msg) => {
+            window.push_notification(Notification::success(msg), cx);
+            true
+        }
+        Err(err) => {
+            form.update(cx, |f, cx| f.establecer_error(Some(err), cx));
+            false
+        }
+    }
+}
+
 /// Abre un `Dialog` estándar con botones Cancelar / Guardar para cualquier `FormularioDialog`.
 pub fn abrir_dialog_formulario<F: FormularioDialog>(
     titulo: impl Into<SharedString>,
@@ -35,6 +52,7 @@ pub fn abrir_dialog_formulario<F: FormularioDialog>(
     let titulo = titulo.into();
 
     window.open_dialog(cx, move |dialog, window, _cx| {
+        let form_click = form.clone();
         let form_ok = form.clone();
         let ancho_px = ancho.to_pixels(rem_seguro(window.rem_size()));
 
@@ -58,30 +76,17 @@ pub fn abrir_dialog_formulario<F: FormularioDialog>(
                     )
                     .child(
                         Button::new("dialog-form-guardar")
+                            .debug_selector(|| "dialog-form-guardar".into())
                             .primary()
                             .label(accion)
-                            .on_click(|_, window, cx| {
-                                window.dispatch_action(
-                                    Box::new(gpui_kit::component::dialog::Confirm {
-                                        secondary: false,
-                                    }),
-                                    cx,
-                                );
+                            .on_click(move |_, window, cx| {
+                                if confirmar_formulario(&form_click, window, cx) {
+                                    window.close_dialog(cx);
+                                }
                             }),
                     ),
             )
-            .on_ok(
-                move |_, window, cx| match form_ok.update(cx, |f, cx| f.guardar(cx)) {
-                    Ok(msg) => {
-                        window.push_notification(Notification::success(msg), cx);
-                        true
-                    }
-                    Err(err) => {
-                        form_ok.update(cx, |f, cx| f.establecer_error(Some(err), cx));
-                        false
-                    }
-                },
-            )
+            .on_ok(move |_, window, cx| confirmar_formulario(&form_ok, window, cx))
     });
 }
 

@@ -60,6 +60,13 @@ impl CamposOperacion {
         self.error_fecha.is_some() || self.error_monto.is_some()
     }
 
+    pub fn establecer_monto(&mut self, valor: String, window: &mut Window, cx: &mut App) {
+        self.monto.update(cx, |estado, cx| {
+            estado.replace_all(valor, window, cx);
+        });
+        self.error_monto = None;
+    }
+
     pub fn fila(&self, etiqueta_monto: String, cx: &App) -> impl IntoElement {
         let columna = |control: AnyElement, error: Option<String>| {
             v_flex()

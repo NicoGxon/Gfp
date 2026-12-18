@@ -37,9 +37,11 @@ pub trait RepositorioMovimientos {
     fn obtener(&self, id: MovimientoId) -> Result<Option<Movimiento>, ErrorFinanzas>;
     fn listar(&self) -> Result<Vec<Movimiento>, ErrorFinanzas>;
     fn listar_por_cuenta(&self, cuenta_id: CuentaId) -> Result<Vec<Movimiento>, ErrorFinanzas>;
+    fn listar_por_deuda(&self, deuda_id: MovimientoId) -> Result<Vec<Movimiento>, ErrorFinanzas>;
     fn actualizar(&mut self, movimiento: Movimiento) -> Result<Movimiento, ErrorFinanzas>;
     fn eliminar(&mut self, id: MovimientoId) -> Result<Movimiento, ErrorFinanzas>;
     fn existe_con_categoria(&self, categoria_id: CategoriaId) -> Result<bool, ErrorFinanzas>;
+    fn tiene_pagos_vinculados(&self, deuda_id: MovimientoId) -> Result<bool, ErrorFinanzas>;
 }
 
 pub trait RepositorioPresupuestos {

@@ -50,6 +50,8 @@ fn ingreso(fecha: NaiveDate, monto: i64) -> Movimiento {
         descripcion: String::new(),
         estado: EstadoTransaccion::Completado,
         movimiento_asociado_id: None,
+        deuda_id: None,
+        cuotas_totales: None,
     }
 }
 
@@ -854,4 +856,100 @@ fn presupuesto_excedido_excluye_pendientes_del_real_y_conserva_ejecucion_exacta(
         EstadoEjecucionPresupuesto::Excedido
     );
     assert_eq!(pres.movimientos_pendientes_excluidos, 1);
+}
+
+#[test]
+fn deuda_en_cuotas_permanece_visible_en_plazo_estipulado_y_descuenta_abonos() {
+    // Compra en enero 2026 a 3 cuotas -> 3 cuotas por pagar: feb, mar y abr 2026
+    let deuda_3 = Movimiento {
+        id: MovimientoId(9),
+        cuenta_id: CuentaId(4),
+        estado: EstadoTransaccion::Pendiente,
+        cuotas_totales: Some(3),
+        ..gasto(fecha(2026, 1, 15), 300_000, None)
+    };
+    assert_eq!(
+        deuda_3.periodo_inicio_cuotas(),
+        Some(PeriodoMensual::nuevo(2026, 2).unwrap())
+    );
+    assert_eq!(
+        deuda_3.periodo_fin_estipulado(),
+        PeriodoMensual::nuevo(2026, 4).unwrap()
+    );
+    for mes in [1, 2, 3, 4] {
+        assert!(deuda_3.vigente_como_pendiente_en(PeriodoMensual::nuevo(2026, mes).unwrap()));
+    }
+    assert!(!deuda_3.vigente_como_pendiente_en(PeriodoMensual::nuevo(2026, 5).unwrap()));
+
+    // Compra en enero 2026 a 12 cuotas -> 12 cuotas por pagar: feb 2026 .. ene 2027
+    let deuda = Movimiento {
+        id: MovimientoId(10),
+        cuenta_id: CuentaId(4),
+        estado: EstadoTransaccion::Pendiente,
+        cuotas_totales: Some(12),
+        ..gasto(fecha(2026, 1, 15), 1_200_000, None)
+    };
+    let pago_feb = Movimiento {
+        id: MovimientoId(11),
+        cuenta_id: CuentaId(4),
+        transaccion: ClasificacionTransaccion::Transferencia,
+        tipo: DireccionFlujo::Entrada,
+        estado: EstadoTransaccion::Completado,
+        deuda_id: Some(deuda.id),
+        ..ingreso(fecha(2026, 2, 10), 200_000)
+    };
+    let movimientos = [deuda, pago_feb];
+
+    // Antes del inicio (dic 2025): no aparece
+    let dic_2025 = ServicioResumen::calcular(
+        PeriodoMensual::nuevo(2025, 12).unwrap(),
+        fecha(2025, 12, 20),
+        cop(),
+        &[],
+        &[],
+        &movimientos,
+    )
+    .unwrap();
+    assert_eq!(dic_2025.por_pagar, 0);
+    assert_eq!(dic_2025.movimientos_pendientes, 0);
+
+    // Dentro del plazo estipulado, incluso más allá de 6 meses (oct 2026)
+    let oct_2026 = ServicioResumen::calcular(
+        PeriodoMensual::nuevo(2026, 10).unwrap(),
+        fecha(2026, 10, 15),
+        cop(),
+        &[],
+        &[],
+        &movimientos,
+    )
+    .unwrap();
+    assert_eq!(oct_2026.por_pagar, 1_000_000);
+    assert_eq!(oct_2026.movimientos_pendientes, 1);
+    assert_eq!(oct_2026.actividad().gastos, 0);
+
+    // Último mes estipulado (ene 2027 = cuota 12 de 12): sigue visible
+    let ene_2027 = ServicioResumen::calcular(
+        PeriodoMensual::nuevo(2027, 1).unwrap(),
+        fecha(2027, 1, 15),
+        cop(),
+        &[],
+        &[],
+        &movimientos,
+    )
+    .unwrap();
+    assert_eq!(ene_2027.por_pagar, 1_000_000);
+    assert_eq!(ene_2027.movimientos_pendientes, 1);
+
+    // Mes posterior al plazo estipulado (feb 2027): ya no figura en el mes
+    let feb_2027 = ServicioResumen::calcular(
+        PeriodoMensual::nuevo(2027, 2).unwrap(),
+        fecha(2027, 2, 15),
+        cop(),
+        &[],
+        &[],
+        &movimientos,
+    )
+    .unwrap();
+    assert_eq!(feb_2027.por_pagar, 0);
+    assert_eq!(feb_2027.movimientos_pendientes, 0);
 }

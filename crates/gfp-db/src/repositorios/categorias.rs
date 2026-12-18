@@ -232,6 +232,8 @@ mod tests {
                 descripcion: "Renta marzo".to_string(),
                 estado: EstadoTransaccion::Completado,
                 movimiento_asociado_id: None,
+                deuda_id: None,
+                cuotas_totales: None,
             })
             .unwrap();
 

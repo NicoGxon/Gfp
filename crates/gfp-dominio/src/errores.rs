@@ -43,6 +43,15 @@ pub enum ErrorFinanzas {
         monto_requerido: i64,
     },
     MismaCuentaTransferencia(CuentaId),
+    CuotasInvalidas(u16),
+    CuotasSoloEnTarjetaCredito,
+    DeudaNoElegible(MovimientoId),
+    DeudaCuentaIncompatible {
+        deuda_id: MovimientoId,
+        esperada: CuentaId,
+        recibida: CuentaId,
+    },
+    DeudaConPagosVinculados(MovimientoId),
     Persistencia(String),
 }
 
@@ -130,6 +139,34 @@ impl fmt::Display for ErrorFinanzas {
             Self::MismaCuentaTransferencia(id) => {
                 write!(f, "No se puede transferir a la misma cuenta {}", id)
             }
+            Self::CuotasInvalidas(cuotas) => write!(
+                f,
+                "El número de cuotas ({}) es inválido; debe ser mayor que cero",
+                cuotas
+            ),
+            Self::CuotasSoloEnTarjetaCredito => write!(
+                f,
+                "Las cuotas solo se pueden configurar en gastos de tarjetas de crédito"
+            ),
+            Self::DeudaNoElegible(id) => write!(
+                f,
+                "El movimiento {} no es una deuda pendiente de tarjeta de crédito elegible para vincular pagos",
+                id
+            ),
+            Self::DeudaCuentaIncompatible {
+                deuda_id,
+                esperada,
+                recibida,
+            } => write!(
+                f,
+                "La deuda {} pertenece a la cuenta {} y no coincide con la cuenta destino {}",
+                deuda_id, esperada, recibida
+            ),
+            Self::DeudaConPagosVinculados(id) => write!(
+                f,
+                "No se puede modificar la cuenta/tipo ni eliminar la deuda {} porque tiene pagos vinculados",
+                id
+            ),
             Self::Persistencia(detalle) => write!(f, "Error de persistencia: {}", detalle),
         }
     }

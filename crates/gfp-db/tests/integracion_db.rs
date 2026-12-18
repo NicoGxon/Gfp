@@ -124,6 +124,7 @@ fn flujo_completo_end_to_end() {
             tipo: DireccionFlujo::Entrada,
             descripcion: "Salario".to_string(),
             estado: EstadoTransaccion::Completado,
+            cuotas_totales: None,
         },
     )
     .unwrap();
@@ -145,6 +146,7 @@ fn flujo_completo_end_to_end() {
             tipo: DireccionFlujo::Salida,
             descripcion: "Supermercado".to_string(),
             estado: EstadoTransaccion::Completado,
+            cuotas_totales: None,
         },
     )
     .unwrap();
@@ -166,6 +168,7 @@ fn flujo_completo_end_to_end() {
             tipo: DireccionFlujo::Salida,
             descripcion: "Reserva pendiente".to_string(),
             estado: EstadoTransaccion::Pendiente,
+            cuotas_totales: None,
         },
     )
     .unwrap();
@@ -187,6 +190,7 @@ fn flujo_completo_end_to_end() {
             tipo: DireccionFlujo::Salida,
             descripcion: "Pasaje aéreo".to_string(),
             estado: EstadoTransaccion::Completado,
+            cuotas_totales: None,
         },
     )
     .unwrap();
@@ -201,6 +205,7 @@ fn flujo_completo_end_to_end() {
             fecha: fecha(2026, 3, 5),
             monto: 25_000,
             descripcion: "Retiro cajero".to_string(),
+            deuda_id: None,
         },
     )
     .unwrap();
@@ -383,6 +388,7 @@ fn persistencia_entre_sesiones() {
                 tipo: DireccionFlujo::Entrada,
                 descripcion: "Depósito 1".to_string(),
                 estado: EstadoTransaccion::Completado,
+                cuotas_totales: None,
             },
         )
         .unwrap();
@@ -403,6 +409,7 @@ fn persistencia_entre_sesiones() {
                 tipo: DireccionFlujo::Salida,
                 descripcion: "Compra 1".to_string(),
                 estado: EstadoTransaccion::Completado,
+                cuotas_totales: None,
             },
         )
         .unwrap();
@@ -450,6 +457,7 @@ fn persistencia_entre_sesiones() {
                 tipo: DireccionFlujo::Entrada,
                 descripcion: "Depósito en nueva sesión".to_string(),
                 estado: EstadoTransaccion::Completado,
+                cuotas_totales: None,
             },
         )
         .unwrap();
@@ -541,6 +549,7 @@ fn flujos_de_error_sin_corrupcion_de_estado() {
             tipo: DireccionFlujo::Entrada,
             descripcion: "Moneda incorrecta".to_string(),
             estado: EstadoTransaccion::Completado,
+            cuotas_totales: None,
         },
     );
     assert_eq!(
@@ -568,6 +577,7 @@ fn flujos_de_error_sin_corrupcion_de_estado() {
             tipo: DireccionFlujo::Salida,
             descripcion: "Excede saldo".to_string(),
             estado: EstadoTransaccion::Completado,
+            cuotas_totales: None,
         },
     );
     assert_eq!(
@@ -597,6 +607,7 @@ fn flujos_de_error_sin_corrupcion_de_estado() {
             tipo: DireccionFlujo::Entrada,
             descripcion: "Cuenta inexistente".to_string(),
             estado: EstadoTransaccion::Completado,
+            cuotas_totales: None,
         },
     );
     assert_eq!(
@@ -621,6 +632,7 @@ fn flujos_de_error_sin_corrupcion_de_estado() {
             tipo: DireccionFlujo::Entrada,
             descripcion: "Overflow".to_string(),
             estado: EstadoTransaccion::Completado,
+            cuotas_totales: None,
         },
     );
     assert_eq!(err_overflow, Err(ErrorFinanzas::DesbordamientoMonto));
@@ -697,6 +709,7 @@ fn atomicidad_transferencia_commit_exitoso() {
                     fecha: fecha(2026, 3, 20),
                     monto: 15_000,
                     descripcion: "Traspaso atómico".to_string(),
+                    deuda_id: None,
                 },
             )
         })
@@ -777,6 +790,7 @@ fn atomicidad_transferencia_rollback_ante_error_intermedio() {
                 fecha: fecha(2026, 3, 20),
                 monto: 100,
                 descripcion: "Debe hacer rollback completo".to_string(),
+                deuda_id: None,
             },
         )
     });
@@ -858,6 +872,7 @@ fn eliminar_movimiento_de_transferencia_en_sqlite_elimina_par_y_hace_rollback_si
                     fecha: fecha(2026, 3, 21),
                     monto: 20_000,
                     descripcion: "Retiro".to_string(),
+                    deuda_id: None,
                 },
             )
         })
@@ -902,6 +917,7 @@ fn eliminar_movimiento_de_transferencia_en_sqlite_elimina_par_y_hace_rollback_si
                     fecha: fecha(2026, 3, 22),
                     monto: 20_000,
                     descripcion: "Retiro 2".to_string(),
+                    deuda_id: None,
                 },
             )
         })
@@ -923,6 +939,7 @@ fn eliminar_movimiento_de_transferencia_en_sqlite_elimina_par_y_hace_rollback_si
             tipo: DireccionFlujo::Salida,
             descripcion: "Gasto grande".to_string(),
             estado: EstadoTransaccion::Completado,
+            cuotas_totales: None,
         },
     )
     .unwrap();
@@ -1115,6 +1132,7 @@ fn presupuestos_persistencia_copia_resumen_e_integridad_en_sqlite() {
                 tipo: DireccionFlujo::Entrada,
                 descripcion: "Nómina".into(),
                 estado: EstadoTransaccion::Completado,
+                cuotas_totales: None,
             },
         )
         .unwrap();
@@ -1134,6 +1152,7 @@ fn presupuestos_persistencia_copia_resumen_e_integridad_en_sqlite() {
                 tipo: DireccionFlujo::Salida,
                 descripcion: "Mercado".into(),
                 estado: EstadoTransaccion::Completado,
+                cuotas_totales: None,
             },
         )
         .unwrap();
@@ -1153,6 +1172,7 @@ fn presupuestos_persistencia_copia_resumen_e_integridad_en_sqlite() {
                 tipo: DireccionFlujo::Salida,
                 descripcion: "Pendiente".into(),
                 estado: EstadoTransaccion::Pendiente,
+                cuotas_totales: None,
             },
         )
         .unwrap();
@@ -1213,4 +1233,147 @@ fn presupuestos_persistencia_copia_resumen_e_integridad_en_sqlite() {
             .unwrap();
         assert_eq!(p_salario.estado(), EstadoEjecucionPresupuesto::EnRango);
     }
+}
+
+#[test]
+fn persistencia_deuda_tarjeta_cuotas_y_pagos_vinculados_en_sqlite() {
+    let dir = tempfile::tempdir().expect("No se pudo crear carpeta temporal");
+    let ruta = dir.path().join("cuotas.db");
+
+    let (banco_id, visa_id, deuda_id, pago_salida_id) = {
+        let db = BaseDatosSqlite::abrir(&ruta).unwrap();
+        let usd = Moneda {
+            codigo: "USD".into(),
+            decimales: 2,
+        };
+        let mut repo_mon = db.monedas();
+        ServicioMonedas::crear(&mut repo_mon, usd.clone()).unwrap();
+
+        let mut repo_cta = db.cuentas();
+        let banco = ServicioCuentas::crear(
+            &mut repo_cta,
+            &repo_mon,
+            NuevaCuenta {
+                nombre: "Banco".into(),
+                tipo: TipoCuenta::Banco,
+                moneda: usd.clone(),
+                saldo: 100_000,
+            },
+        )
+        .unwrap();
+        let visa = ServicioCuentas::crear(
+            &mut repo_cta,
+            &repo_mon,
+            NuevaCuenta {
+                nombre: "Visa".into(),
+                tipo: TipoCuenta::TarjetaCredito,
+                moneda: usd.clone(),
+                saldo: 0,
+            },
+        )
+        .unwrap();
+
+        let repo_cat = db.categorias();
+        let mut repo_mov = db.movimientos();
+        let deuda = db
+            .ejecutar_en_transaccion(|| {
+                ServicioMovimientos::registrar(
+                    &mut repo_cta,
+                    &repo_cat,
+                    &mut repo_mov,
+                    SolicitudMovimiento {
+                        cuenta_id: visa.id,
+                        categoria_id: None,
+                        fecha: fecha(2026, 1, 20),
+                        monto: Dinero {
+                            monto: 30_000,
+                            moneda: usd.clone(),
+                        },
+                        transaccion: ClasificacionTransaccion::Gasto,
+                        tipo: DireccionFlujo::Salida,
+                        descripcion: "Monitor".into(),
+                        estado: EstadoTransaccion::Pendiente,
+                        cuotas_totales: Some(3),
+                    },
+                )
+            })
+            .unwrap();
+
+        let (sal, ent) = db
+            .ejecutar_en_transaccion(|| {
+                ServicioTransferencias::transferir(
+                    &mut repo_cta,
+                    &mut repo_mov,
+                    SolicitudTransferencia {
+                        origen_id: banco.id,
+                        destino_id: visa.id,
+                        fecha: fecha(2026, 2, 1),
+                        monto: 35_000, // adelanto
+                        descripcion: "Pago con adelanto".into(),
+                        deuda_id: Some(deuda.id),
+                    },
+                )
+            })
+            .unwrap();
+        assert_eq!(ent.deuda_id, Some(deuda.id));
+        (banco.id, visa.id, deuda.id, sal.id)
+    };
+
+    // Reabrir desde disco y validar estado persistido
+    let db = BaseDatosSqlite::abrir_existente(&ruta).unwrap();
+    let mut repo_cta = db.cuentas();
+    let mut repo_mov = db.movimientos();
+
+    let deuda = ServicioMovimientos::obtener(&repo_mov, deuda_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(deuda.estado, EstadoTransaccion::Completado);
+    assert_eq!(deuda.cuotas_totales, Some(3));
+    assert_eq!(
+        ServicioCuentas::obtener(&repo_cta, visa_id)
+            .unwrap()
+            .unwrap()
+            .saldo,
+        5_000
+    );
+    assert_eq!(
+        ServicioMovimientos::listar_por_deuda(&repo_mov, deuda_id)
+            .unwrap()
+            .len(),
+        1
+    );
+
+    // Eliminar la deuda directamente debe fallar mientras tenga pagos vinculados
+    assert_eq!(
+        ServicioMovimientos::eliminar(&mut repo_cta, &mut repo_mov, deuda_id),
+        Err(ErrorFinanzas::DeudaConPagosVinculados(deuda_id))
+    );
+
+    // Eliminar el pago revierte saldos y reabre la deuda a Pendiente
+    db.ejecutar_en_transaccion(|| {
+        ServicioMovimientos::eliminar(&mut repo_cta, &mut repo_mov, pago_salida_id)
+    })
+    .unwrap();
+
+    assert_eq!(
+        ServicioCuentas::obtener(&repo_cta, banco_id)
+            .unwrap()
+            .unwrap()
+            .saldo,
+        100_000
+    );
+    assert_eq!(
+        ServicioCuentas::obtener(&repo_cta, visa_id)
+            .unwrap()
+            .unwrap()
+            .saldo,
+        -30_000
+    );
+    assert_eq!(
+        ServicioMovimientos::obtener(&repo_mov, deuda_id)
+            .unwrap()
+            .unwrap()
+            .estado,
+        EstadoTransaccion::Pendiente
+    );
 }

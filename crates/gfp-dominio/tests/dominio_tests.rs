@@ -185,6 +185,8 @@ impl RepositorioMovimientos for FakeRepoMovimientos {
             descripcion: nuevo.descripcion,
             estado: nuevo.estado,
             movimiento_asociado_id: nuevo.movimiento_asociado_id,
+            deuda_id: nuevo.deuda_id,
+            cuotas_totales: nuevo.cuotas_totales,
         };
         self.movimientos.push(movimiento.clone());
         Ok(movimiento)
@@ -203,6 +205,15 @@ impl RepositorioMovimientos for FakeRepoMovimientos {
             .movimientos
             .iter()
             .filter(|m| m.cuenta_id == cuenta_id)
+            .cloned()
+            .collect())
+    }
+
+    fn listar_por_deuda(&self, deuda_id: MovimientoId) -> Result<Vec<Movimiento>, ErrorFinanzas> {
+        Ok(self
+            .movimientos
+            .iter()
+            .filter(|m| m.deuda_id == Some(deuda_id))
             .cloned()
             .collect())
     }
@@ -227,6 +238,13 @@ impl RepositorioMovimientos for FakeRepoMovimientos {
             .movimientos
             .iter()
             .any(|m| m.categoria_id == Some(categoria_id)))
+    }
+
+    fn tiene_pagos_vinculados(&self, deuda_id: MovimientoId) -> Result<bool, ErrorFinanzas> {
+        Ok(self
+            .movimientos
+            .iter()
+            .any(|m| m.deuda_id == Some(deuda_id)))
     }
 }
 
@@ -600,6 +618,7 @@ fn registrar_movimiento_entrada_y_salida_actualiza_saldo() {
             tipo: DireccionFlujo::Entrada,
             descripcion: "Pago de nómina".to_string(),
             estado: EstadoTransaccion::Completado,
+            cuotas_totales: None,
         },
     )
     .unwrap();
@@ -630,6 +649,7 @@ fn registrar_movimiento_entrada_y_salida_actualiza_saldo() {
             tipo: DireccionFlujo::Salida,
             descripcion: "Supermercado".to_string(),
             estado: EstadoTransaccion::Completado,
+            cuotas_totales: None,
         },
     )
     .unwrap();
@@ -670,6 +690,7 @@ fn registrar_movimiento_pendiente_no_modifica_saldo() {
             tipo: DireccionFlujo::Salida,
             descripcion: "Pago programado de servicios".to_string(),
             estado: EstadoTransaccion::Pendiente,
+            cuotas_totales: None,
         },
     )
     .unwrap();
@@ -708,6 +729,7 @@ fn registrar_movimiento_con_moneda_incompatible_falla() {
             tipo: DireccionFlujo::Salida,
             descripcion: "Compra en otra moneda".to_string(),
             estado: EstadoTransaccion::Completado,
+            cuotas_totales: None,
         },
     );
 
@@ -740,6 +762,7 @@ fn registrar_movimiento_salida_con_saldo_insuficiente_falla() {
             tipo: DireccionFlujo::Salida,
             descripcion: "Compra mayor al saldo".to_string(),
             estado: EstadoTransaccion::Completado,
+            cuotas_totales: None,
         },
     );
 
@@ -791,6 +814,7 @@ fn tarjeta_credito_permite_saldo_negativo() {
             tipo: DireccionFlujo::Salida,
             descripcion: "Cena con tarjeta".to_string(),
             estado: EstadoTransaccion::Completado,
+            cuotas_totales: None,
         },
     )
     .unwrap();
@@ -824,6 +848,7 @@ fn registrar_movimiento_con_monto_invalido_falla() {
             tipo: DireccionFlujo::Entrada,
             descripcion: "Monto cero".to_string(),
             estado: EstadoTransaccion::Completado,
+            cuotas_totales: None,
         },
     );
 
@@ -861,6 +886,7 @@ fn registrar_movimiento_con_desbordamiento_falla() {
             tipo: DireccionFlujo::Entrada,
             descripcion: "Overflow".to_string(),
             estado: EstadoTransaccion::Completado,
+            cuotas_totales: None,
         },
     );
 
@@ -884,6 +910,7 @@ fn transferencia_entre_cuentas_exitosa() {
             fecha: fecha(2026, 12, 10),
             monto: 30_000,
             descripcion: "Retiro en cajero".to_string(),
+            deuda_id: None,
         },
     )
     .unwrap();
@@ -932,6 +959,7 @@ fn transferencia_a_la_misma_cuenta_falla() {
             fecha: fecha(2026, 12, 10),
             monto: 10_000,
             descripcion: "Auto-transferencia".to_string(),
+            deuda_id: None,
         },
     );
 
@@ -967,6 +995,7 @@ fn transferencia_con_monedas_diferentes_falla() {
             fecha: fecha(2026, 12, 10),
             monto: 10_000,
             descripcion: "Intento entre monedas distintas".to_string(),
+            deuda_id: None,
         },
     );
 
@@ -1009,6 +1038,7 @@ fn transferencia_con_saldo_insuficiente_falla() {
             fecha: fecha(2026, 12, 10),
             monto: 50_000,
             descripcion: "Excede saldo".to_string(),
+            deuda_id: None,
         },
     );
 
@@ -1036,6 +1066,7 @@ fn transferencia_con_cuenta_inexistente_falla() {
             fecha: fecha(2026, 12, 10),
             monto: 5_000,
             descripcion: "Destino inexistente".to_string(),
+            deuda_id: None,
         },
     );
 
@@ -1125,6 +1156,7 @@ fn registrar_movimiento_con_categoria_valida_y_proteger_eliminacion() {
             tipo: DireccionFlujo::Entrada,
             descripcion: "Quincena".to_string(),
             estado: EstadoTransaccion::Completado,
+            cuotas_totales: None,
         },
     )
     .unwrap();
@@ -1169,6 +1201,7 @@ fn registrar_movimiento_con_categoria_inexistente_o_incompatible_falla() {
             tipo: DireccionFlujo::Salida,
             descripcion: "Sin categoría válida".to_string(),
             estado: EstadoTransaccion::Completado,
+            cuotas_totales: None,
         },
     );
     assert_eq!(
@@ -1192,6 +1225,7 @@ fn registrar_movimiento_con_categoria_inexistente_o_incompatible_falla() {
             tipo: DireccionFlujo::Salida,
             descripcion: "Gasto con categoría de ingreso".to_string(),
             estado: EstadoTransaccion::Completado,
+            cuotas_totales: None,
         },
     );
     assert_eq!(
@@ -1228,6 +1262,7 @@ fn actualizar_movimiento_recalcula_saldos_y_descripcion() {
             tipo: DireccionFlujo::Salida,
             descripcion: "Cena".to_string(),
             estado: EstadoTransaccion::Completado,
+            cuotas_totales: None,
         },
     )
     .unwrap();
@@ -1259,6 +1294,7 @@ fn actualizar_movimiento_recalcula_saldos_y_descripcion() {
             tipo: DireccionFlujo::Salida,
             descripcion: "Cena corregida".to_string(),
             estado: EstadoTransaccion::Completado,
+            cuotas_totales: None,
         },
     )
     .unwrap();
@@ -1302,6 +1338,7 @@ fn eliminar_movimiento_revierte_saldo_si_completado() {
             tipo: DireccionFlujo::Salida,
             descripcion: "Compra".to_string(),
             estado: EstadoTransaccion::Completado,
+            cuotas_totales: None,
         },
     )
     .unwrap();
@@ -1342,6 +1379,7 @@ fn eliminar_movimiento_de_transferencia_elimina_asociado_y_revierte_ambos_saldos
             fecha: fecha(2026, 12, 11),
             monto: 25_000,
             descripcion: "Retiro ATM".to_string(),
+            deuda_id: None,
         },
     )
     .unwrap();
@@ -1396,6 +1434,7 @@ fn eliminar_movimiento_de_transferencia_elimina_asociado_y_revierte_ambos_saldos
             fecha: fecha(2026, 12, 12),
             monto: 10_000,
             descripcion: "Otro retiro".to_string(),
+            deuda_id: None,
         },
     )
     .unwrap();
@@ -1930,6 +1969,7 @@ fn calcular_resumen_mensual_cruza_ingresos_y_gastos_solo_completados() {
             tipo: DireccionFlujo::Entrada,
             descripcion: "Nómina".into(),
             estado: EstadoTransaccion::Completado,
+            cuotas_totales: None,
         },
     )
     .unwrap();
@@ -1948,6 +1988,7 @@ fn calcular_resumen_mensual_cruza_ingresos_y_gastos_solo_completados() {
             tipo: DireccionFlujo::Salida,
             descripcion: "Supermercado".into(),
             estado: EstadoTransaccion::Completado,
+            cuotas_totales: None,
         },
     )
     .unwrap();
@@ -1966,6 +2007,7 @@ fn calcular_resumen_mensual_cruza_ingresos_y_gastos_solo_completados() {
             tipo: DireccionFlujo::Salida,
             descripcion: "Transporte".into(),
             estado: EstadoTransaccion::Completado,
+            cuotas_totales: None,
         },
     )
     .unwrap();
@@ -1984,6 +2026,7 @@ fn calcular_resumen_mensual_cruza_ingresos_y_gastos_solo_completados() {
             tipo: DireccionFlujo::Salida,
             descripcion: "Cine".into(),
             estado: EstadoTransaccion::Completado,
+            cuotas_totales: None,
         },
     )
     .unwrap();
@@ -2002,6 +2045,7 @@ fn calcular_resumen_mensual_cruza_ingresos_y_gastos_solo_completados() {
             tipo: DireccionFlujo::Salida,
             descripcion: "Varios".into(),
             estado: EstadoTransaccion::Completado,
+            cuotas_totales: None,
         },
     )
     .unwrap();
@@ -2020,6 +2064,7 @@ fn calcular_resumen_mensual_cruza_ingresos_y_gastos_solo_completados() {
             tipo: DireccionFlujo::Salida,
             descripcion: "Pedido pendiente".into(),
             estado: EstadoTransaccion::Pendiente,
+            cuotas_totales: None,
         },
     )
     .unwrap();
@@ -2034,6 +2079,7 @@ fn calcular_resumen_mensual_cruza_ingresos_y_gastos_solo_completados() {
             fecha: fecha(2026, 12, 11),
             monto: 25_000,
             descripcion: "Retiro".into(),
+            deuda_id: None,
         },
     )
     .unwrap();
@@ -2052,6 +2098,7 @@ fn calcular_resumen_mensual_cruza_ingresos_y_gastos_solo_completados() {
             tipo: DireccionFlujo::Salida,
             descripcion: "Noviembre".into(),
             estado: EstadoTransaccion::Completado,
+            cuotas_totales: None,
         },
     )
     .unwrap();
@@ -2068,6 +2115,7 @@ fn calcular_resumen_mensual_cruza_ingresos_y_gastos_solo_completados() {
             tipo: DireccionFlujo::Salida,
             descripcion: "En COP".into(),
             estado: EstadoTransaccion::Completado,
+            cuotas_totales: None,
         },
     )
     .unwrap();
@@ -2212,4 +2260,348 @@ fn presupuestos_protegen_eliminacion_de_categoria_y_moneda() {
     )
     .unwrap();
     ServicioMonedas::eliminar(&mut ctx.monedas, &ctx.cuentas, &ctx.presupuestos, "COP").unwrap();
+}
+
+#[test]
+fn deuda_tarjeta_credito_con_cuotas_pagos_adelanto_y_reapertura() {
+    use gfp_dominio::entidades::ProgresoDeuda;
+
+    let mut ctx = ContextoPrueba::con_cuentas_usd();
+    let visa = ServicioCuentas::crear(
+        &mut ctx.cuentas,
+        &ctx.monedas,
+        NuevaCuenta {
+            nombre: "Visa".into(),
+            tipo: TipoCuenta::TarjetaCredito,
+            moneda: moneda_usd(),
+            saldo: 0,
+        },
+    )
+    .unwrap();
+
+    // 1. Deuda pendiente en TarjetaCredito (Modelo B): descuenta saldo inmediatamente
+    let deuda = ServicioMovimientos::registrar(
+        &mut ctx.cuentas,
+        &ctx.categorias,
+        &mut ctx.movimientos,
+        SolicitudMovimiento {
+            cuenta_id: visa.id,
+            categoria_id: None,
+            fecha: fecha(2026, 1, 15),
+            monto: Dinero {
+                monto: 60_000,
+                moneda: moneda_usd(),
+            },
+            transaccion: ClasificacionTransaccion::Gasto,
+            tipo: DireccionFlujo::Salida,
+            descripcion: "Laptop".into(),
+            estado: EstadoTransaccion::Pendiente,
+            cuotas_totales: Some(3),
+        },
+    )
+    .unwrap();
+
+    assert_eq!(deuda.estado, EstadoTransaccion::Pendiente);
+    assert_eq!(deuda.cuotas_totales, Some(3));
+    assert_eq!(
+        ServicioCuentas::obtener(&ctx.cuentas, visa.id)
+            .unwrap()
+            .unwrap()
+            .saldo,
+        -60_000
+    );
+
+    // 2. Cuota 1 (20_000) vinculada desde Banco hacia Visa
+    let (sal1, ent1) = ServicioTransferencias::transferir(
+        &mut ctx.cuentas,
+        &mut ctx.movimientos,
+        SolicitudTransferencia {
+            origen_id: ctx.cta_banco,
+            destino_id: visa.id,
+            fecha: fecha(2026, 2, 10),
+            monto: 20_000,
+            descripcion: "Cuota 1/3".into(),
+            deuda_id: Some(deuda.id),
+        },
+    )
+    .unwrap();
+
+    assert_eq!(sal1.deuda_id, None);
+    assert_eq!(ent1.deuda_id, Some(deuda.id));
+    assert_eq!(
+        ServicioCuentas::obtener(&ctx.cuentas, ctx.cta_banco)
+            .unwrap()
+            .unwrap()
+            .saldo,
+        80_000
+    );
+    assert_eq!(
+        ServicioCuentas::obtener(&ctx.cuentas, visa.id)
+            .unwrap()
+            .unwrap()
+            .saldo,
+        -40_000
+    );
+
+    let deuda_post_1 = ServicioMovimientos::obtener(&ctx.movimientos, deuda.id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(deuda_post_1.estado, EstadoTransaccion::Pendiente);
+
+    let pagos_1 = ServicioMovimientos::listar_por_deuda(&ctx.movimientos, deuda.id).unwrap();
+    let refs_1: Vec<&Movimiento> = pagos_1.iter().collect();
+    let prog_1 = ProgresoDeuda::calcular(&deuda_post_1, &refs_1);
+    assert_eq!(prog_1.monto_pagado, 20_000);
+    assert_eq!(prog_1.saldo_pendiente, 40_000);
+    assert_eq!(prog_1.excedente, 0);
+    assert_eq!(prog_1.cuotas_pagadas, 1);
+    assert_eq!(prog_1.monto_cuota_sugerido(), 20_000);
+    assert!(!prog_1.saldada());
+
+    // 3. No se puede eliminar ni cambiar de cuenta una deuda con pagos vinculados
+    assert_eq!(
+        ServicioMovimientos::eliminar(&mut ctx.cuentas, &mut ctx.movimientos, deuda.id),
+        Err(ErrorFinanzas::DeudaConPagosVinculados(deuda.id))
+    );
+    assert_eq!(
+        ServicioMovimientos::actualizar(
+            &mut ctx.cuentas,
+            &ctx.categorias,
+            &mut ctx.movimientos,
+            deuda.id,
+            SolicitudMovimiento {
+                cuenta_id: ctx.cta_banco,
+                categoria_id: None,
+                fecha: fecha(2026, 1, 15),
+                monto: Dinero {
+                    monto: 60_000,
+                    moneda: moneda_usd(),
+                },
+                transaccion: ClasificacionTransaccion::Gasto,
+                tipo: DireccionFlujo::Salida,
+                descripcion: "Laptop".into(),
+                estado: EstadoTransaccion::Pendiente,
+                cuotas_totales: None,
+            },
+        ),
+        Err(ErrorFinanzas::DeudaConPagosVinculados(deuda.id))
+    );
+
+    // 4. Adelanto de saldo (50_000, supera el restante de 40_000): permitido y liquida deuda
+    let (sal2, _ent2) = ServicioTransferencias::transferir(
+        &mut ctx.cuentas,
+        &mut ctx.movimientos,
+        SolicitudTransferencia {
+            origen_id: ctx.cta_banco,
+            destino_id: visa.id,
+            fecha: fecha(2026, 3, 5),
+            monto: 50_000,
+            descripcion: "Adelanto total".into(),
+            deuda_id: Some(deuda.id),
+        },
+    )
+    .unwrap();
+
+    // Banco: 80_000 - 50_000 = 30_000; Visa: -40_000 + 50_000 = +10_000 (saldo a favor)
+    assert_eq!(
+        ServicioCuentas::obtener(&ctx.cuentas, ctx.cta_banco)
+            .unwrap()
+            .unwrap()
+            .saldo,
+        30_000
+    );
+    assert_eq!(
+        ServicioCuentas::obtener(&ctx.cuentas, visa.id)
+            .unwrap()
+            .unwrap()
+            .saldo,
+        10_000
+    );
+    let deuda_saldada = ServicioMovimientos::obtener(&ctx.movimientos, deuda.id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(deuda_saldada.estado, EstadoTransaccion::Completado);
+
+    let pagos_2 = ServicioMovimientos::listar_por_deuda(&ctx.movimientos, deuda.id).unwrap();
+    let refs_2: Vec<&Movimiento> = pagos_2.iter().collect();
+    let prog_2 = ProgresoDeuda::calcular(&deuda_saldada, &refs_2);
+    assert_eq!(prog_2.monto_pagado, 70_000);
+    assert_eq!(prog_2.saldo_pendiente, 0);
+    assert_eq!(prog_2.excedente, 10_000);
+    assert_eq!(prog_2.cuotas_pagadas, 2);
+    assert!(prog_2.saldada());
+
+    // 5. Eliminar el segundo pago (desde el lado de salida en Banco) revierte saldos y reabre la deuda
+    ServicioMovimientos::eliminar(&mut ctx.cuentas, &mut ctx.movimientos, sal2.id).unwrap();
+    assert_eq!(
+        ServicioCuentas::obtener(&ctx.cuentas, ctx.cta_banco)
+            .unwrap()
+            .unwrap()
+            .saldo,
+        80_000
+    );
+    assert_eq!(
+        ServicioCuentas::obtener(&ctx.cuentas, visa.id)
+            .unwrap()
+            .unwrap()
+            .saldo,
+        -40_000
+    );
+    let deuda_reabierta = ServicioMovimientos::obtener(&ctx.movimientos, deuda.id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(deuda_reabierta.estado, EstadoTransaccion::Pendiente);
+}
+
+#[test]
+fn validaciones_cuotas_y_vinculacion_solo_tarjetas() {
+    let mut ctx = ContextoPrueba::con_cuentas_usd();
+    let visa = ServicioCuentas::crear(
+        &mut ctx.cuentas,
+        &ctx.monedas,
+        NuevaCuenta {
+            nombre: "Visa".into(),
+            tipo: TipoCuenta::TarjetaCredito,
+            moneda: moneda_usd(),
+            saldo: 0,
+        },
+    )
+    .unwrap();
+    let master = ServicioCuentas::crear(
+        &mut ctx.cuentas,
+        &ctx.monedas,
+        NuevaCuenta {
+            nombre: "Master".into(),
+            tipo: TipoCuenta::TarjetaCredito,
+            moneda: moneda_usd(),
+            saldo: 0,
+        },
+    )
+    .unwrap();
+
+    // Cuotas = 0 falla
+    assert_eq!(
+        ServicioMovimientos::registrar(
+            &mut ctx.cuentas,
+            &ctx.categorias,
+            &mut ctx.movimientos,
+            SolicitudMovimiento {
+                cuenta_id: visa.id,
+                categoria_id: None,
+                fecha: fecha(2026, 1, 10),
+                monto: Dinero {
+                    monto: 10_000,
+                    moneda: moneda_usd(),
+                },
+                transaccion: ClasificacionTransaccion::Gasto,
+                tipo: DireccionFlujo::Salida,
+                descripcion: "Inválido".into(),
+                estado: EstadoTransaccion::Pendiente,
+                cuotas_totales: Some(0),
+            },
+        ),
+        Err(ErrorFinanzas::CuotasInvalidas(0))
+    );
+
+    // Cuotas en Banco falla (solo tarjetas de crédito)
+    assert_eq!(
+        ServicioMovimientos::registrar(
+            &mut ctx.cuentas,
+            &ctx.categorias,
+            &mut ctx.movimientos,
+            SolicitudMovimiento {
+                cuenta_id: ctx.cta_banco,
+                categoria_id: None,
+                fecha: fecha(2026, 1, 10),
+                monto: Dinero {
+                    monto: 10_000,
+                    moneda: moneda_usd(),
+                },
+                transaccion: ClasificacionTransaccion::Gasto,
+                tipo: DireccionFlujo::Salida,
+                descripcion: "En banco".into(),
+                estado: EstadoTransaccion::Pendiente,
+                cuotas_totales: Some(3),
+            },
+        ),
+        Err(ErrorFinanzas::CuotasSoloEnTarjetaCredito)
+    );
+
+    // Gasto pendiente en Efectivo no puede vincularse desde transferencia (solo tarjetas)
+    let gasto_efectivo = ServicioMovimientos::registrar(
+        &mut ctx.cuentas,
+        &ctx.categorias,
+        &mut ctx.movimientos,
+        SolicitudMovimiento {
+            cuenta_id: ctx.cta_efectivo,
+            categoria_id: None,
+            fecha: fecha(2026, 1, 10),
+            monto: Dinero {
+                monto: 5_000,
+                moneda: moneda_usd(),
+            },
+            transaccion: ClasificacionTransaccion::Gasto,
+            tipo: DireccionFlujo::Salida,
+            descripcion: "Pendiente efectivo".into(),
+            estado: EstadoTransaccion::Pendiente,
+            cuotas_totales: None,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        ServicioTransferencias::transferir(
+            &mut ctx.cuentas,
+            &mut ctx.movimientos,
+            SolicitudTransferencia {
+                origen_id: ctx.cta_banco,
+                destino_id: ctx.cta_efectivo,
+                fecha: fecha(2026, 1, 11),
+                monto: 5_000,
+                descripcion: "Intento inválido".into(),
+                deuda_id: Some(gasto_efectivo.id),
+            },
+        ),
+        Err(ErrorFinanzas::DeudaNoElegible(gasto_efectivo.id))
+    );
+
+    // Deuda de Visa no puede pagarse transfiriendo a Master
+    let deuda_visa = ServicioMovimientos::registrar(
+        &mut ctx.cuentas,
+        &ctx.categorias,
+        &mut ctx.movimientos,
+        SolicitudMovimiento {
+            cuenta_id: visa.id,
+            categoria_id: None,
+            fecha: fecha(2026, 1, 12),
+            monto: Dinero {
+                monto: 12_000,
+                moneda: moneda_usd(),
+            },
+            transaccion: ClasificacionTransaccion::Gasto,
+            tipo: DireccionFlujo::Salida,
+            descripcion: "Deuda Visa".into(),
+            estado: EstadoTransaccion::Pendiente,
+            cuotas_totales: Some(2),
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        ServicioTransferencias::transferir(
+            &mut ctx.cuentas,
+            &mut ctx.movimientos,
+            SolicitudTransferencia {
+                origen_id: ctx.cta_banco,
+                destino_id: master.id,
+                fecha: fecha(2026, 1, 15),
+                monto: 6_000,
+                descripcion: "Tarjeta equivocada".into(),
+                deuda_id: Some(deuda_visa.id),
+            },
+        ),
+        Err(ErrorFinanzas::DeudaCuentaIncompatible {
+            deuda_id: deuda_visa.id,
+            esperada: visa.id,
+            recibida: master.id,
+        })
+    );
 }

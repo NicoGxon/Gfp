@@ -3,12 +3,12 @@ use crate::components::form::{desplegable, fila_campos, segmentos};
 use chrono::Local;
 use gfp_dominio::entidades::{
     Categoria, CategoriaId, ClasificacionTransaccion, Cuenta, Dinero, DireccionFlujo,
-    EstadoTransaccion, Movimiento, MovimientoId,
+    EstadoTransaccion, Movimiento, MovimientoId, TipoCuenta,
 };
 use gfp_dominio::servicios::movimiento_servicio::SolicitudMovimiento;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{Input, InputState};
-use gpui_kit::component::v_flex;
+use gpui_kit::component::{ActiveTheme, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
@@ -30,6 +30,7 @@ pub struct MovimientoForm {
     categoria_id: Option<CategoriaId>,
     estado: EstadoTransaccion,
     operacion: CamposOperacion,
+    cuotas_input: Entity<InputState>,
     descripcion_input: Entity<InputState>,
     error: Option<String>,
 }
@@ -75,6 +76,10 @@ impl MovimientoForm {
             .unwrap_or_default();
 
         let descripcion_inicial = inicial.map(|m| m.descripcion.clone()).unwrap_or_default();
+        let cuotas_inicial = inicial
+            .and_then(|m| m.cuotas_totales)
+            .map(|c| c.to_string())
+            .unwrap_or_default();
 
         let operacion = CamposOperacion::new(
             fecha_inicial,
@@ -83,6 +88,14 @@ impl MovimientoForm {
             window,
             cx,
         );
+
+        let cuotas_input = cx.new(|cx| {
+            let mut state = InputState::new(window, cx).placeholder("Ej. 3, 6, 12 (vacío = libre)");
+            if !cuotas_inicial.is_empty() {
+                state = state.default_value(cuotas_inicial);
+            }
+            state
+        });
 
         let descripcion_input = cx.new(|cx| {
             let mut state =
@@ -104,9 +117,19 @@ impl MovimientoForm {
             categoria_id,
             estado,
             operacion,
+            cuotas_input,
             descripcion_input,
             error: None,
         }
+    }
+
+    fn admite_cuotas(&self) -> bool {
+        !self.es_transferencia
+            && self.tipo == DireccionFlujo::Salida
+            && self
+                .cuentas
+                .get(self.cuenta_idx)
+                .is_some_and(|c| c.tipo == TipoCuenta::TarjetaCredito)
     }
 
     fn cambiar_tipo(&mut self, nuevo: DireccionFlujo, cx: &mut Context<Self>) {
@@ -240,6 +263,25 @@ impl FormularioDialog for MovimientoForm {
             }
         };
 
+        let cuotas_totales = if self.admite_cuotas() {
+            let texto = self.cuotas_input.read(cx).value().trim().to_string();
+            if texto.is_empty() {
+                None
+            } else {
+                let valor: u16 = texto.parse().map_err(|_| {
+                    "Las cuotas deben ser un número entero mayor que cero.".to_string()
+                })?;
+                if valor == 0 {
+                    return Err(
+                        "Las cuotas deben ser un número entero mayor que cero.".to_string()
+                    );
+                }
+                Some(valor)
+            }
+        } else {
+            None
+        };
+
         let solicitud = SolicitudMovimiento {
             cuenta_id: cuenta.id,
             categoria_id: self.categoria_id,
@@ -252,6 +294,7 @@ impl FormularioDialog for MovimientoForm {
             tipo,
             descripcion,
             estado: self.estado.clone(),
+            cuotas_totales,
         };
 
         let editar_id = self.editar_id;
@@ -304,6 +347,28 @@ impl Render for MovimientoForm {
                 ),
             ))
             .child(self.operacion.fila(etiqueta_monto, cx))
+            .when(self.admite_cuotas(), |el| {
+                let nota = if self.estado == EstadoTransaccion::Pendiente {
+                    "La deuda impacta el saldo de la tarjeta y seguirá visible en pendientes durante las cuotas estipuladas."
+                } else {
+                    "Opcional: indica a cuántas cuotas se difirió la compra."
+                };
+                el.child(
+                    v_flex()
+                        .gap_1()
+                        .child(form_field(
+                            "Cuotas (opcional)",
+                            Input::new(&self.cuotas_input),
+                            cx,
+                        ))
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .child(nota),
+                        ),
+                )
+            })
             .child(form_field(
                 "Descripción",
                 Input::new(&self.descripcion_input),
@@ -349,18 +414,26 @@ pub fn abrir_dialog_eliminar_movimiento(
 ) {
     let id = movimiento.id;
     let asociado_id = movimiento.movimiento_asociado_id;
+    let deuda_vinculada = store
+        .read(cx)
+        .deuda_vinculada_de(&movimiento)
+        .map(|d| d.id);
     let monto_fmt = formatear_dinero(
         movimiento.monto.monto,
         &movimiento.monto.moneda,
         store.read(cx).formato_numero(),
     );
-    let mensaje = match asociado_id {
-        Some(asoc_id) => format!(
+    let mensaje = match (asociado_id, deuda_vinculada) {
+        (Some(asoc_id), Some(deuda_id)) => format!(
+            "¿Seguro que deseas eliminar el movimiento #{} ({})? También se eliminará el movimiento asociado #{}, se revertirán los saldos de ambas cuentas y se recalculará el estado de la deuda #{}.",
+            id, monto_fmt, asoc_id, deuda_id
+        ),
+        (Some(asoc_id), None) => format!(
             "¿Seguro que deseas eliminar el movimiento #{} ({})? También se eliminará el movimiento asociado #{} y se revertirán automáticamente los saldos de ambas cuentas.",
             id, monto_fmt, asoc_id
         ),
-        None => format!(
-            "¿Seguro que deseas eliminar el movimiento #{} ({})? Si estaba completado, el saldo de la cuenta se revertirá automáticamente.",
+        (None, _) => format!(
+            "¿Seguro que deseas eliminar el movimiento #{} ({})? Si afectaba el saldo de la cuenta, se revertirá automáticamente.",
             id, monto_fmt
         ),
     };

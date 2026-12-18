@@ -29,12 +29,13 @@ impl AppStore {
         periodo: PeriodoMensual,
         moneda: &Moneda,
     ) -> Result<ResumenPresupuestoMensual, ErrorFinanzas> {
+        let movimientos = self.movimientos_para_resumen(periodo, periodo);
         ServicioPresupuestos::calcular_resumen_mensual(
             periodo,
             moneda.clone(),
             &self.categorias,
             &self.presupuestos,
-            self.movimientos_del_periodo(periodo),
+            &movimientos,
         )
     }
 

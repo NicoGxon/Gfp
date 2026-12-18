@@ -73,6 +73,13 @@ impl PeriodoMensual {
         }
     }
 
+    pub fn sumar_meses(self, meses: u32) -> Self {
+        let total = i64::from(self.anio) * 12 + i64::from(self.mes - 1) + i64::from(meses);
+        let anio = total.div_euclid(12) as i32;
+        let mes = (total.rem_euclid(12) + 1) as u8;
+        Self { anio, mes }
+    }
+
     pub fn contiene_fecha(self, fecha: NaiveDate) -> bool {
         fecha.year() == self.anio && fecha.month() as u8 == self.mes
     }

@@ -8,14 +8,16 @@ mod presupuestos;
 #[cfg(test)]
 mod tests;
 
-use std::collections::HashMap;
+use std::borrow::Cow;
+use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 
 use gfp_config::{AparienciaConfig, Configuracion, DirectorioApp, RegistroConfig};
 use gfp_db::BaseDatosSqlite;
 use gfp_dominio::entidades::{
-    Categoria, CategoriaId, Cuenta, CuentaId, Moneda, Movimiento, NaiveDate, PeriodoMensual,
-    Presupuesto, ResumenFinanciero, ResumenPresupuestoMensual,
+    Categoria, CategoriaId, ClasificacionTransaccion, Cuenta, CuentaId, EstadoTransaccion, Moneda,
+    Movimiento, MovimientoId, NaiveDate, PeriodoMensual, Presupuesto, ProgresoDeuda,
+    ResumenFinanciero, ResumenPresupuestoMensual, TipoCuenta,
 };
 use gfp_dominio::errores::ErrorFinanzas;
 use gfp_dominio::servicios::categoria_servicio::ServicioCategorias;
@@ -47,6 +49,9 @@ pub(super) struct DatosCargados {
     cuentas: Vec<Cuenta>,
     cuentas_por_id: HashMap<CuentaId, usize>,
     movimientos: Vec<Movimiento>,
+    movimientos_por_id: HashMap<MovimientoId, usize>,
+    pagos_por_deuda: HashMap<MovimientoId, Vec<usize>>,
+    deudas_pendientes_con_cuotas: Vec<usize>,
     presupuestos: Vec<Presupuesto>,
 }
 
@@ -61,6 +66,9 @@ pub struct AppStore {
     cuentas: Vec<Cuenta>,
     cuentas_por_id: HashMap<CuentaId, usize>,
     movimientos: Vec<Movimiento>,
+    movimientos_por_id: HashMap<MovimientoId, usize>,
+    pagos_por_deuda: HashMap<MovimientoId, Vec<usize>>,
+    deudas_pendientes_con_cuotas: Vec<usize>,
     presupuestos: Vec<Presupuesto>,
     ultimo_error: Option<String>,
     recargador_log: Option<RecargadorNivelLog>,
@@ -88,6 +96,9 @@ impl AppStore {
             cuentas: Vec::new(),
             cuentas_por_id: HashMap::new(),
             movimientos: Vec::new(),
+            movimientos_por_id: HashMap::new(),
+            pagos_por_deuda: HashMap::new(),
+            deudas_pendientes_con_cuotas: Vec::new(),
             presupuestos: Vec::new(),
             ultimo_error: None,
             recargador_log: None,
@@ -147,6 +158,127 @@ impl AppStore {
         self.movimientos_entre(periodo, periodo)
     }
 
+    /// Devuelve los movimientos del rango `[desde, hasta]` junto con las deudas pendientes
+    /// en cuotas vigentes en `hasta` y todos los pagos vinculados a las deudas pendientes en curso.
+    pub(super) fn movimientos_para_resumen(
+        &self,
+        desde: PeriodoMensual,
+        hasta: PeriodoMensual,
+    ) -> Cow<'_, [Movimiento]> {
+        let ventana = self.movimientos_entre(desde, hasta);
+        if self.deudas_pendientes_con_cuotas.is_empty() && self.pagos_por_deuda.is_empty() {
+            return Cow::Borrowed(ventana);
+        }
+
+        let mut incluidos: HashSet<MovimientoId> = ventana.iter().map(|m| m.id).collect();
+        let mut resultado = ventana.to_vec();
+
+        // Incluir deudas pendientes con cuotas cuyo plazo estipulado cubra `hasta`.
+        for &idx in &self.deudas_pendientes_con_cuotas {
+            let mov = &self.movimientos[idx];
+            if mov.vigente_como_pendiente_en(hasta) && incluidos.insert(mov.id) {
+                resultado.push(mov.clone());
+            }
+        }
+
+        // Incluir todos los pagos vinculados a las deudas pendientes presentes en el conjunto.
+        let deudas_pendientes_ids: Vec<MovimientoId> = resultado
+            .iter()
+            .filter(|m| {
+                m.estado == EstadoTransaccion::Pendiente
+                    && self.pagos_por_deuda.contains_key(&m.id)
+            })
+            .map(|m| m.id)
+            .collect();
+        for deuda_id in deudas_pendientes_ids {
+            if let Some(indices) = self.pagos_por_deuda.get(&deuda_id) {
+                for &idx in indices {
+                    let pago = &self.movimientos[idx];
+                    if incluidos.insert(pago.id) {
+                        resultado.push(pago.clone());
+                    }
+                }
+            }
+        }
+
+        Cow::Owned(resultado)
+    }
+
+    pub fn movimiento(&self, id: MovimientoId) -> Option<&Movimiento> {
+        self.movimientos_por_id
+            .get(&id)
+            .and_then(|&idx| self.movimientos.get(idx))
+    }
+
+    pub fn cuenta(&self, id: CuentaId) -> Option<&Cuenta> {
+        self.cuentas_por_id
+            .get(&id)
+            .and_then(|&idx| self.cuentas.get(idx))
+    }
+
+    pub fn pagos_de_deuda(&self, deuda_id: MovimientoId) -> Vec<&Movimiento> {
+        self.pagos_por_deuda
+            .get(&deuda_id)
+            .map(|indices| {
+                indices
+                    .iter()
+                    .filter_map(|&idx| self.movimientos.get(idx))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    pub fn progreso_deuda(&self, deuda: &Movimiento) -> Option<ProgresoDeuda> {
+        let es_tarjeta = self
+            .cuenta(deuda.cuenta_id)
+            .is_some_and(|c| c.tipo == TipoCuenta::TarjetaCredito);
+        if !es_tarjeta || deuda.transaccion != ClasificacionTransaccion::Gasto {
+            return None;
+        }
+        let pagos = self.pagos_de_deuda(deuda.id);
+        if deuda.estado == EstadoTransaccion::Pendiente
+            || deuda.cuotas_totales.is_some()
+            || !pagos.is_empty()
+        {
+            Some(ProgresoDeuda::calcular(deuda, &pagos))
+        } else {
+            None
+        }
+    }
+
+    pub fn deuda_vinculada_de(&self, mov: &Movimiento) -> Option<&Movimiento> {
+        let deuda_id = mov.deuda_id.or_else(|| {
+            mov.movimiento_asociado_id
+                .and_then(|asoc_id| self.movimiento(asoc_id))
+                .and_then(|asoc| asoc.deuda_id)
+        })?;
+        self.movimiento(deuda_id)
+    }
+
+    pub fn deudas_pendientes_tarjeta(
+        &self,
+        cuenta_id: CuentaId,
+    ) -> Vec<(&Movimiento, ProgresoDeuda)> {
+        let Some(cuenta) = self.cuenta(cuenta_id) else {
+            return Vec::new();
+        };
+        if cuenta.tipo != TipoCuenta::TarjetaCredito {
+            return Vec::new();
+        }
+        self.movimientos
+            .iter()
+            .filter(|m| {
+                m.cuenta_id == cuenta_id
+                    && m.transaccion == ClasificacionTransaccion::Gasto
+                    && m.estado == EstadoTransaccion::Pendiente
+            })
+            .map(|m| {
+                let pagos = self.pagos_de_deuda(m.id);
+                (m, ProgresoDeuda::calcular(m, &pagos))
+            })
+            .collect()
+    }
+
     /// Entrega en una sola consulta las cifras financieras, la comparativa presupuestaria
     /// y los movimientos recientes del mes y moneda elegidos.
     pub fn datos_resumen(
@@ -160,7 +292,7 @@ impl AppStore {
         for _ in 0..5 {
             inicio_ventana = inicio_ventana.mes_anterior();
         }
-        let movimientos_ventana = self.movimientos_entre(inicio_ventana, periodo);
+        let movimientos_ventana = self.movimientos_para_resumen(inicio_ventana, periodo);
         let combinado = ServicioResumen::calcular_con_presupuesto(
             periodo,
             hoy,
@@ -168,7 +300,7 @@ impl AppStore {
             &self.cuentas,
             &self.categorias,
             &self.presupuestos,
-            movimientos_ventana,
+            &movimientos_ventana,
         )?;
         let recientes = self
             .movimientos_del_periodo(periodo)
@@ -257,6 +389,18 @@ impl AppStore {
         // Ordenar al cargar, no en cada render. El id desempata los movimientos del mismo día.
         let mut movimientos = ServicioMovimientos::listar(&repo_movimientos)?;
         movimientos.sort_unstable_by_key(|m| (m.fecha, m.id));
+        let mut movimientos_por_id = HashMap::with_capacity(movimientos.len());
+        let mut pagos_por_deuda: HashMap<MovimientoId, Vec<usize>> = HashMap::new();
+        let mut deudas_pendientes_con_cuotas = Vec::new();
+        for (idx, m) in movimientos.iter().enumerate() {
+            movimientos_por_id.insert(m.id, idx);
+            if let Some(deuda_id) = m.deuda_id {
+                pagos_por_deuda.entry(deuda_id).or_default().push(idx);
+            }
+            if m.estado == EstadoTransaccion::Pendiente && m.cuotas_totales.is_some() {
+                deudas_pendientes_con_cuotas.push(idx);
+            }
+        }
         let categorias = ServicioCategorias::listar(&repo_categorias)?;
         let categorias_por_id = categorias
             .iter()
@@ -276,6 +420,9 @@ impl AppStore {
             cuentas,
             cuentas_por_id,
             movimientos,
+            movimientos_por_id,
+            pagos_por_deuda,
+            deudas_pendientes_con_cuotas,
             presupuestos: ServicioPresupuestos::listar(&repo_presupuestos)?,
         })
     }
@@ -287,6 +434,9 @@ impl AppStore {
         self.cuentas = datos.cuentas;
         self.cuentas_por_id = datos.cuentas_por_id;
         self.movimientos = datos.movimientos;
+        self.movimientos_por_id = datos.movimientos_por_id;
+        self.pagos_por_deuda = datos.pagos_por_deuda;
+        self.deudas_pendientes_con_cuotas = datos.deudas_pendientes_con_cuotas;
         self.presupuestos = datos.presupuestos;
         self.ultimo_error = None;
     }
