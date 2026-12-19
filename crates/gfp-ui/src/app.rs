@@ -18,6 +18,9 @@ use crate::views::{
 #[cfg(all(test, debug_assertions))]
 mod tests;
 
+const LOGO_GFP_SVG: &[u8] =
+    include_bytes!("../../../assets/logos/gfp-firma-verde-marfil-simbolo.svg");
+
 fn icono_seccion(seccion: Seccion) -> IconName {
     match seccion {
         Seccion::Resumen => IconName::LayoutDashboard,
@@ -181,7 +184,22 @@ impl Render for GfpApp {
                 .overflow_hidden()
                 .items_center()
                 .gap_2()
-                .child(Icon::new(IconName::Wallet).size_4().flex_shrink_0())
+                .child(
+                    h_flex()
+                        .debug_selector(|| "gfp-logo".into())
+                        .size(px(22.))
+                        .flex_shrink_0()
+                        .items_center()
+                        .justify_center()
+                        .rounded(theme.radius)
+                        .bg(theme.primary)
+                        .child(
+                            Icon::default()
+                                .data(LOGO_GFP_SVG)
+                                .size(px(18.))
+                                .text_color(theme.primary_foreground),
+                        ),
+                )
                 .child(
                     div()
                         .flex_shrink_0()

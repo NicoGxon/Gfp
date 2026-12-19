@@ -493,3 +493,22 @@ fn navegacion_con_moneda_no_predeterminada_descarte_de_filtros_y_cambio_de_base(
         dibujar(cx);
     }
 }
+
+#[gpui_kit::test]
+fn barra_de_titulo_muestra_logo_de_la_aplicacion(cx: &mut TestAppContext) {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = DirectorioApp::desde_raiz(tmp.path().to_owned()).unwrap();
+    let store = AppStore::abrir(dir, Configuracion::default(), ":memory:").unwrap();
+    let store = cx.new(|_| store);
+
+    cx.update(gpui_kit::init);
+    let (_app, cx) = cx.add_window_view(|_, cx| GfpApp::new(store, cx));
+    cx.simulate_resize(size(px(1250.), px(900.)));
+    dibujar(cx);
+
+    let logo = cx
+        .debug_bounds("gfp-logo")
+        .expect("debe renderizar el logo en la barra de título");
+    assert!(logo.size.width > px(0.) && logo.size.height > px(0.));
+    assert!(logo.bottom() <= px(34.));
+}

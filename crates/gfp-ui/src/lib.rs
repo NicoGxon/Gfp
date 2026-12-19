@@ -37,6 +37,7 @@ pub fn ejecutar(
         .with_assets(gpui_kit::assets::AllAssets)
         .run(move |cx| {
             gpui_kit::init(cx);
+            cx.set_app_identity("gfp", "GFP");
 
             apariencia::inicializar(&directorio, &config.apariencia, cx);
 
@@ -71,7 +72,11 @@ pub fn ejecutar(
                     tamano_ventana,
                     cx,
                 ))),
-                titlebar: Some(TitleBar::title_bar_options()),
+                titlebar: Some(TitlebarOptions {
+                    title: Some("GFP - Gestor de Finanzas Personales".into()),
+                    ..TitleBar::title_bar_options()
+                }),
+                app_id: Some("gfp".into()),
                 ..TitleBar::window_options()
             };
 

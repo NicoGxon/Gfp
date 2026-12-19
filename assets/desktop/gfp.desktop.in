@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=GFP
+GenericName=Gestor de Finanzas Personales
+Comment=Gestor de finanzas personales
+Exec=@EXEC@
+Icon=gfp
+Terminal=false
+Categories=Office;Finance;
+StartupNotify=true
+StartupWMClass=gfp
