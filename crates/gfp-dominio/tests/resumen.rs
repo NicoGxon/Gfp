@@ -185,7 +185,7 @@ fn pendientes_del_mes_solo_afectan_la_proyeccion() {
     let r = resumen(hoy, &movimientos);
     assert_eq!(r.actividad().balance(), 1_200);
     assert_eq!(r.actividad().tasa_ahorro(), Some(30.0));
-    assert_eq!(r.gastos_por_categoria[0].monto, 2_800);
+    assert_eq!(r.gastos_por_categoria[0].monto, 3_150);
     assert_eq!((r.por_cobrar, r.por_pagar), (800, 350));
     assert_eq!(r.movimientos_pendientes, 2);
     assert_eq!(r.balance_proyectado, 1_650);
@@ -379,27 +379,41 @@ fn situacion_y_proyeccion_compensan_sumas_intermedias_en_rango_amplio() {
     assert_eq!(r.actividad().balance(), i64::MAX);
     assert_eq!(r.balance_proyectado, i64::MAX);
 
-    // Déficit exacto hasta i64::MIN y desbordamiento al bajar 1 unidad más
+    // Déficit exacto hasta i64::MIN y desbordamiento al bajar 1 unidad más.
+    // Categorías distintas para no desbordar el acumulado combinado de gastos por categoría.
+    let categoria_salida = Categoria {
+        id: CategoriaId(1),
+        nombre: "General".into(),
+        tipo: DireccionFlujo::Salida,
+    };
     let hasta_min = [
-        gasto(hoy, i64::MAX, None),
+        gasto(hoy, i64::MAX, Some(1)),
         Movimiento {
             estado: EstadoTransaccion::Pendiente,
             ..gasto(hoy, 1, None)
         },
     ];
-    let r = resumen(hoy, &hasta_min);
+    let r = ServicioResumen::calcular(
+        periodo,
+        hoy,
+        cop(),
+        &[],
+        &[categoria_salida.clone()],
+        &hasta_min,
+    )
+    .unwrap();
     assert_eq!(r.actividad().balance(), -i64::MAX);
     assert_eq!(r.balance_proyectado, i64::MIN);
 
     let bajo_min = [
-        gasto(hoy, i64::MAX, None),
+        gasto(hoy, i64::MAX, Some(1)),
         Movimiento {
             estado: EstadoTransaccion::Pendiente,
             ..gasto(hoy, 2, None)
         },
     ];
     assert_eq!(
-        ServicioResumen::calcular(periodo, hoy, cop(), &[], &[], &bajo_min),
+        ServicioResumen::calcular(periodo, hoy, cop(), &[], &[categoria_salida], &bajo_min),
         Err(ErrorFinanzas::DesbordamientoMonto)
     );
 }
@@ -754,9 +768,23 @@ fn resumen_y_presupuesto_coinciden_en_escenarios_complejos() {
         Err(ErrorFinanzas::DesbordamientoMonto)
     );
 
-    // Suma de categorías + sin categoría coincide con gasto real
+    // Suma de categorías + sin categoría incluye gastos completados y pendientes del mes
     let suma_categorias: i64 = r.gastos_por_categoria.iter().map(|g| g.monto).sum();
-    assert_eq!(suma_categorias, r.actividad().gastos);
+    assert_eq!(suma_categorias, r.actividad().gastos + r.por_pagar);
+    assert_eq!(
+        r.gastos_por_categoria
+            .iter()
+            .find(|g| g.categoria.as_ref().map(|c| c.id) == Some(CategoriaId(1)))
+            .map(|g| g.monto),
+        Some(950)
+    );
+    assert_eq!(
+        r.gastos_por_categoria
+            .iter()
+            .find(|g| g.categoria.as_ref().map(|c| c.id) == Some(CategoriaId(2)))
+            .map(|g| g.monto),
+        Some(300)
+    );
     assert_eq!(
         r.gastos_por_categoria
             .iter()
@@ -952,4 +980,104 @@ fn deuda_en_cuotas_permanece_visible_en_plazo_estipulado_y_descuenta_abonos() {
     .unwrap();
     assert_eq!(feb_2027.por_pagar, 0);
     assert_eq!(feb_2027.movimientos_pendientes, 0);
+}
+
+#[test]
+fn gastos_por_categoria_incluye_pendientes_del_mes_sin_duplicar_cuotas() {
+    let hoy = fecha(2026, 12, 19);
+    let periodo = PeriodoMensual::desde_fecha(hoy);
+    let cat_a = Categoria {
+        id: CategoriaId(1),
+        nombre: "Renta".into(),
+        tipo: DireccionFlujo::Salida,
+    };
+    let cat_b = Categoria {
+        id: CategoriaId(2),
+        nombre: "Tecnología".into(),
+        tipo: DireccionFlujo::Salida,
+    };
+    let categorias = [cat_a.clone(), cat_b.clone()];
+    let deuda = Movimiento {
+        id: MovimientoId(2),
+        cuenta_id: CuentaId(4),
+        estado: EstadoTransaccion::Pendiente,
+        cuotas_totales: Some(4),
+        ..gasto(fecha(2026, 12, 10), 1_500_000, Some(2))
+    };
+    let movimientos = [
+        gasto(fecha(2026, 12, 5), 350_000, Some(1)),
+        deuda.clone(),
+        Movimiento {
+            id: MovimientoId(3),
+            cuenta_id: CuentaId(4),
+            transaccion: ClasificacionTransaccion::Transferencia,
+            tipo: DireccionFlujo::Entrada,
+            estado: EstadoTransaccion::Completado,
+            deuda_id: Some(deuda.id),
+            categoria_id: Some(CategoriaId(2)),
+            ..ingreso(fecha(2026, 12, 18), 375_000)
+        },
+        Movimiento {
+            id: MovimientoId(4),
+            estado: EstadoTransaccion::Pendiente,
+            ..gasto(fecha(2026, 11, 20), 200_000, Some(1))
+        },
+        Movimiento {
+            id: MovimientoId(5),
+            estado: EstadoTransaccion::Pendiente,
+            ..ingreso(fecha(2026, 12, 15), 500_000)
+        },
+        Movimiento {
+            id: MovimientoId(6),
+            estado: EstadoTransaccion::Pendiente,
+            monto: Dinero {
+                monto: 100,
+                moneda: usd(),
+            },
+            ..gasto(fecha(2026, 12, 12), 100, Some(2))
+        },
+    ];
+
+    let combinado = ServicioResumen::calcular_con_presupuesto(
+        periodo,
+        hoy,
+        cop(),
+        &[],
+        &categorias,
+        &[],
+        &movimientos,
+    )
+    .unwrap();
+    let r = combinado.financiero;
+    let p = combinado.presupuesto.unwrap();
+
+    let distribucion: Vec<_> = r
+        .gastos_por_categoria
+        .iter()
+        .map(|g| (g.categoria.as_ref().map(|c| c.id), g.monto))
+        .collect();
+    assert_eq!(
+        distribucion,
+        [
+            (Some(CategoriaId(2)), 1_500_000),
+            (Some(CategoriaId(1)), 350_000),
+        ]
+    );
+    assert_eq!(r.actividad().gastos, 350_000);
+    assert_eq!(p.gastos.real, 350_000);
+
+    // Mes con únicamente gastos pendientes: actividad real 0, pero la dona refleja la deuda.
+    let solo_pendiente = [deuda];
+    let r_solo_pendiente =
+        ServicioResumen::calcular(periodo, hoy, cop(), &[], &categorias, &solo_pendiente)
+            .unwrap();
+    assert_eq!(r_solo_pendiente.actividad().gastos, 0);
+    assert_eq!(
+        r_solo_pendiente
+            .gastos_por_categoria
+            .iter()
+            .map(|g| (g.categoria.as_ref().map(|c| c.id), g.monto))
+            .collect::<Vec<_>>(),
+        [(Some(CategoriaId(2)), 1_500_000)]
+    );
 }

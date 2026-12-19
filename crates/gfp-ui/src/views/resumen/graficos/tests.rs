@@ -89,6 +89,11 @@ fn graficos_adaptables_comparten_escala_y_responden_a_meses_vacios(
         assert!(dona.right() <= leyenda.left() || dona.bottom() <= leyenda.top());
         if ancho / rem >= 47. {
             assert!(barras.right() <= categorias.left());
+            let proporcion = f32::from(barras.size.width) / f32::from(categorias.size.width);
+            assert!(
+                (proporcion - 2.0).abs() < 0.05,
+                "se esperaba proporción ~2:1 entre barras y dona, obtenido {proporcion}"
+            );
         } else {
             assert!(barras.bottom() <= categorias.top());
         }
@@ -103,8 +108,14 @@ fn graficos_adaptables_comparten_escala_y_responden_a_meses_vacios(
         );
         assert!(gastos.right() <= barras.right() && gastos.bottom() <= barras.bottom());
     }
+    // Mes con solo gastos pendientes: la dona sigue visible aunque el gasto completado sea 0.
     vista.update(cx, |v, cx| {
         v.0.historico[5].gastos = 0;
+        cx.notify();
+    });
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(cx.debug_bounds("resumen-dona").is_some());
+    vista.update(cx, |v, cx| {
         v.0.gastos_por_categoria.clear();
         cx.notify();
     });

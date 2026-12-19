@@ -91,7 +91,7 @@ pub struct ResumenFinanciero {
     pub por_pagar: i64,
     pub movimientos_pendientes: usize,
     pub balance_proyectado: i64,
-    /// Gastos completados del mes seleccionado, de mayor a menor monto.
+    /// Gastos del mes seleccionado (sin filtrar por estado), de mayor a menor monto.
     pub gastos_por_categoria: Vec<GastoPorCategoria>,
 }
 

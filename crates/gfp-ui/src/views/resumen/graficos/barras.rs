@@ -29,7 +29,7 @@ pub(super) fn render(resumen: &ResumenFinanciero, formato: FormatoNumero, cx: &A
         div()
             .debug_selector(move || format!("barra-{serie}-{mes}"))
             .w(relative(0.32))
-            .max_w(rems(1.5))
+            .max_w(rems(2.))
             .h(relative((monto as f64 / maximo as f64) as f32))
             .rounded_t(rems(0.18))
             .bg(color)

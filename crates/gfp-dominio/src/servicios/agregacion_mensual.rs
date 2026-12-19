@@ -24,6 +24,8 @@ pub(crate) struct AgregacionMensual {
     pub(crate) ingresos_sin_categoria: i64,
     pub(crate) gastos_sin_categoria: i64,
     pub(crate) reales_por_categoria: HashMap<CategoriaId, i64>,
+    pub(crate) gastos_totales_por_categoria: HashMap<CategoriaId, i64>,
+    pub(crate) gastos_totales_sin_categoria: i64,
     pub(crate) pendientes: PendientesMensuales,
 }
 
@@ -36,6 +38,8 @@ impl AgregacionMensual {
             ingresos_sin_categoria: 0,
             gastos_sin_categoria: 0,
             reales_por_categoria: HashMap::new(),
+            gastos_totales_por_categoria: HashMap::new(),
+            gastos_totales_sin_categoria: 0,
             pendientes: PendientesMensuales::default(),
         }
     }
@@ -61,6 +65,12 @@ pub(crate) fn agregar_mes(
     let mut mes = AgregacionMensual::nuevo(periodo);
 
     for mov in movimientos {
+        if mov.monto.moneda.codigo == codigo_moneda
+            && mov.transaccion == ClasificacionTransaccion::Gasto
+            && periodo.contiene_fecha(mov.fecha)
+        {
+            acumular_gasto_en_mes(&mut mes, mov, &categorias_por_id)?;
+        }
         let Some(flujo) =
             preparar_movimiento_actividad(&mut mes, mov, codigo_moneda, &pagados_por_deuda)?
         else {
@@ -99,6 +109,12 @@ pub(crate) fn agregar_ventana_resumen(
     let mut mes = AgregacionMensual::nuevo(periodo);
 
     for mov in movimientos {
+        if mov.monto.moneda.codigo == codigo_moneda
+            && mov.transaccion == ClasificacionTransaccion::Gasto
+            && periodo.contiene_fecha(mov.fecha)
+        {
+            acumular_gasto_en_mes(&mut mes, mov, &categorias_por_id)?;
+        }
         let Some(flujo) =
             preparar_movimiento_actividad(&mut mes, mov, codigo_moneda, &pagados_por_deuda)?
         else {
@@ -240,6 +256,28 @@ fn acumular_completado_en_mes(
         },
     }
 
+    Ok(())
+}
+
+fn acumular_gasto_en_mes(
+    mes: &mut AgregacionMensual,
+    mov: &Movimiento,
+    categorias_por_id: &HashMap<CategoriaId, &Categoria>,
+) -> Result<(), ErrorFinanzas> {
+    let monto = mov.monto.monto;
+    match mov.categoria_id {
+        Some(cat_id)
+            if categorias_por_id
+                .get(&cat_id)
+                .is_some_and(|c| c.tipo == DireccionFlujo::Salida) =>
+        {
+            acumular_positivo(
+                mes.gastos_totales_por_categoria.entry(cat_id).or_insert(0),
+                monto,
+            )?;
+        }
+        _ => acumular_positivo(&mut mes.gastos_totales_sin_categoria, monto)?,
+    }
     Ok(())
 }
 

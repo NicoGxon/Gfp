@@ -33,11 +33,12 @@ pub(super) fn render(resumen: &ResumenFinanciero, formato: FormatoNumero, cx: &A
         .items_stretch()
         .gap_4()
         .child(
-            panel("Ingresos y gastos", rango, rems(20.), cx)
+            panel("Ingresos y gastos", rango, rems(30.), cx)
+                .flex_grow(2.)
                 .child(barras::render(resumen, formato, cx)),
         )
         .child(
-            panel("Gastos por categoría", mes, rems(26.), cx)
+            panel("Gastos por categoría", mes, rems(15.), cx)
                 .child(dona::render(resumen, formato, cx)),
         )
 }

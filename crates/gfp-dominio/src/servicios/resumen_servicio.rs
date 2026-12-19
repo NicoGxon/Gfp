@@ -69,7 +69,7 @@ fn construir_resumen_financiero(
         .collect();
     let mut gastos_por_categoria: Vec<GastoPorCategoria> = ventana
         .mes
-        .reales_por_categoria
+        .gastos_totales_por_categoria
         .iter()
         .filter_map(|(id, &monto)| {
             categorias_salida.get(id).map(|cat| GastoPorCategoria {
@@ -78,10 +78,10 @@ fn construir_resumen_financiero(
             })
         })
         .collect();
-    if ventana.mes.gastos_sin_categoria > 0 {
+    if ventana.mes.gastos_totales_sin_categoria > 0 {
         gastos_por_categoria.push(GastoPorCategoria {
             categoria: None,
-            monto: ventana.mes.gastos_sin_categoria,
+            monto: ventana.mes.gastos_totales_sin_categoria,
         });
     }
     gastos_por_categoria.sort_by_key(|g| (Reverse(g.monto), g.categoria.as_ref().map(|c| c.id)));

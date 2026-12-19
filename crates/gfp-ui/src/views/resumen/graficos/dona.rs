@@ -43,9 +43,12 @@ struct Sector {
 }
 
 pub(super) fn render(resumen: &ResumenFinanciero, formato: FormatoNumero, cx: &App) -> Div {
-    let total = resumen.actividad().gastos;
-    if total == 0 {
-        return vacio("Sin gastos completados en el mes seleccionado.", cx);
+    let total: i64 = resumen
+        .gastos_por_categoria
+        .iter()
+        .fold(0i64, |acc, g| acc.saturating_add(g.monto));
+    if total <= 0 {
+        return vacio("Sin gastos en el mes seleccionado.", cx);
     }
     let tema = cx.theme();
     let moneda = &resumen.moneda;
@@ -78,7 +81,7 @@ pub(super) fn render(resumen: &ResumenFinanciero, formato: FormatoNumero, cx: &A
         .debug_selector(|| "leyenda-gastos".into())
         .min_w_0()
         .flex_grow(1.)
-        .flex_basis(rems(11.))
+        .flex_basis(rems(9.5))
         .gap_2()
         .children(sectores.iter().enumerate().map(|(i, sector)| {
             let detalle = format!(
@@ -130,9 +133,9 @@ pub(super) fn render(resumen: &ResumenFinanciero, formato: FormatoNumero, cx: &A
             div()
                 .font_semibold()
                 .font_family(tema.mono_font_family.clone())
-                .when(largo > 11, |el| el.text_sm())
-                .when(largo > 13, |el| el.text_xs())
-                .child(if largo > 15 {
+                .when(largo > 9, |el| el.text_sm())
+                .when(largo > 11, |el| el.text_xs())
+                .child(if largo > 13 {
                     formatear_escala_monetaria(total, moneda.decimales, formato)
                 } else {
                     importe
@@ -166,7 +169,7 @@ pub(super) fn render(resumen: &ResumenFinanciero, formato: FormatoNumero, cx: &A
             div()
                 .debug_selector(|| "resumen-dona".into())
                 .relative()
-                .size(rems(12.5))
+                .size(rems(10.5))
                 .max_w_full()
                 .child(centro)
                 .child(grafico),
