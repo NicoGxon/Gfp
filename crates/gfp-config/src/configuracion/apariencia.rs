@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AparienciaConfig {
-    /// Nombre del tema activo (ej. "Dark", "Light", "Catppuccin Mocha", "Gruvbox Dark", "Neon" o un tema JSON del usuario).
+    /// Nombre del tema activo (ej. "Dark", "Light", "Catppuccin Mocha", "Kanagawa Wave", "One Dark Pro", "Nord" o un tema JSON del usuario).
     pub tema: String,
     /// Una clave ausente en TOML representa la opción «Sistema».
     #[serde(default)]

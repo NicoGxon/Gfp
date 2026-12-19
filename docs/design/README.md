@@ -22,7 +22,7 @@
 | Importes | Fuente monoespaciada del usuario en listados y saldos. Alinear cifras a la derecha en tablas y campos. Mostrar el código de moneda en el valor o la etiqueta. |
 | Superficies | Fondo del tema, borde discreto y `secondary` para destacar saldos o indicar la fila bajo el puntero. Evitar tarjetas anidadas. |
 | Bordes | Usar `theme.radius` en controles y `theme.radius_lg` en contenedores. Pares en px: cuadrado 0/0, sutil 4/6, estándar 6/8 y redondeado 12/16. |
-| Temas | Mantener Catppuccin Latte y Mocha, Gruvbox Light y Dark, y Neon. No fijar colores ni fuentes por vista. |
+| Temas | Catálogo integrado agrupado en Oscuros y Claros (Catppuccin, Gruvbox, Kanagawa, Nord, One, Ayu, Tokyo Night, Dracula, Rosé Pine, Solarized, Everforest, Monokai Pro, Neon y los predeterminados del sistema) más temas JSON del usuario. Definir el set completo de tokens (incluido `chart.5`) y no fijar colores ni fuentes por vista. |
 | Semántica | Ingreso: éxito; gasto: peligro; transferencia: información; pendiente: advertencia. Acompañar el color con texto, no usarlo como única señal. |
 
 ## Componentes e interacción
@@ -53,4 +53,4 @@ Reutilizar `PageHeader`, `StatCard`, `EmptyState`, `RowActions`, `form_field` y 
 4. Cambiar separadores, comprobar que el cambio se aplica al instante en las vistas y verificar que se conserva al cerrar el diálogo con Esc y reiniciar GFP.
 5. Transferir y comparar las dos filas, sus detalles y los saldos. Comprobar que un ingreso sin categoría mantiene su etiqueta.
 6. Definir un presupuesto mensual con categorías de ingreso y gasto, registrar un movimiento completado y otro pendiente, copiar al mes siguiente conservando un ajuste manual y verificar la comparativa en Resumen y Presupuesto.
-7. Revisar notificaciones, errores, nombres largos y montos grandes en ventana estrecha y amplia. Probar los cinco temas, los cuatro bordes y fuente grande. No dar por validada la interfaz visual solo porque compile.
+7. Revisar notificaciones, errores, nombres largos y montos grandes en ventana estrecha y amplia. Probar una muestra de temas oscuros, medios y claros, los cuatro bordes y fuente grande. No dar por validada la interfaz visual solo porque compile.
