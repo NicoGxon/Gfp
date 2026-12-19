@@ -8,9 +8,15 @@ use gpui_kit::component::theme::{ThemeConfig, ThemeRegistry, ThemeSet};
 
 const TEMAS_EMBEBIDOS_JSON: &[&str] = &[
     include_str!("../../../../assets/themes/catppuccin-mocha.json"),
+    include_str!("../../../../assets/themes/catppuccin-macchiato.json"),
+    include_str!("../../../../assets/themes/catppuccin-frappe.json"),
     include_str!("../../../../assets/themes/catppuccin-latte.json"),
     include_str!("../../../../assets/themes/gruvbox-dark.json"),
     include_str!("../../../../assets/themes/gruvbox-light.json"),
+    include_str!("../../../../assets/themes/kanagawa.json"),
+    include_str!("../../../../assets/themes/nord.json"),
+    include_str!("../../../../assets/themes/one.json"),
+    include_str!("../../../../assets/themes/ayu.json"),
     include_str!("../../../../assets/themes/neon.json"),
 ];
 
@@ -221,9 +227,22 @@ mod tests {
             nombres,
             [
                 "Catppuccin Mocha",
+                "Catppuccin Macchiato",
+                "Catppuccin Frappé",
                 "Catppuccin Latte",
                 "Gruvbox Dark",
                 "Gruvbox Light",
+                "Kanagawa Wave",
+                "Kanagawa Dragon",
+                "Kanagawa Lotus",
+                "Nord",
+                "Nord Light",
+                "One Dark",
+                "One Dark Pro",
+                "One Light",
+                "Ayu Dark",
+                "Ayu Mirage",
+                "Ayu Light",
                 "Neon"
             ]
         );
@@ -232,6 +251,10 @@ mod tests {
             "Catppuccin Mocha"
         );
         assert_eq!(resolver(&temas, "neon").unwrap().nombre, "Neon");
+        assert_eq!(
+            resolver(&temas, "one dark pro").unwrap().nombre,
+            "One Dark Pro"
+        );
     }
 
     #[test]
