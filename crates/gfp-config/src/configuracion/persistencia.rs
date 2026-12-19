@@ -69,20 +69,6 @@ impl Configuracion {
         })
     }
 
-    /// Revalida el archivo antes de guardar: la aplicación puede haberse
-    /// iniciado con valores de respaldo o el usuario haber editado el TOML.
-    pub fn guardar_interfaz(
-        &mut self,
-        directorio: &DirectorioApp,
-        apariencia: AparienciaConfig,
-        formato: crate::FormatoConfig,
-    ) -> Result<(), String> {
-        self.actualizar_en_disco(directorio, |nueva| {
-            nueva.apariencia = apariencia;
-            nueva.formato = formato;
-        })
-    }
-
     /// Persiste únicamente `base_datos_activa` preservando el resto de secciones del TOML.
     pub fn guardar_base_datos_activa(
         &mut self,
@@ -198,7 +184,7 @@ mod tests {
         };
         assert!(
             config
-                .guardar_interfaz(&dir, cambio, Default::default())
+                .guardar_preferencias(&dir, cambio, Default::default(), Default::default())
                 .is_err()
         );
         assert_eq!(config, Configuracion::default());
@@ -206,26 +192,6 @@ mod tests {
             fs::read_to_string(dir.archivo_config()).unwrap(),
             "[apariencia"
         );
-        fs::remove_dir_all(dir.raiz()).unwrap();
-    }
-
-    #[test]
-    fn guardar_interfaz_respeta_las_otras_secciones_del_disco() {
-        let dir = dir_temporal("solo_apariencia");
-        let mut config = Configuracion::cargar(&dir).unwrap();
-        let mut editada = config.clone();
-        editada.base_datos_activa = Some("otra.db".into());
-        editada.guardar(&dir).unwrap();
-        editada.formato.vista_inicial = VistaInicial::Cuentas;
-        editada.formato.moneda_predeterminada = Some("COP".into());
-        editada.formato.formato_fecha = FormatoFecha::Latam;
-        editada.formato.formato_numero = FormatoNumero::PuntoDecimal;
-        editada.apariencia.tema = "Neon".into();
-        config
-            .guardar_interfaz(&dir, editada.apariencia.clone(), editada.formato.clone())
-            .unwrap();
-        assert_eq!(config, editada);
-        assert_eq!(Configuracion::cargar(&dir).unwrap(), editada);
         fs::remove_dir_all(dir.raiz()).unwrap();
     }
 
@@ -303,11 +269,16 @@ formato_fecha = "latam"
     fn guardar_preferencias_respeta_base_datos_activa_en_disco() {
         let dir = dir_temporal("preferencias");
         let mut config = Configuracion::cargar(&dir).unwrap();
-        let mut en_disco = config.clone();
-        en_disco.base_datos_activa = Some("personal.db".into());
-        en_disco.guardar(&dir).unwrap();
+        let mut editada = config.clone();
+        editada.base_datos_activa = Some("personal.db".into());
+        editada.guardar(&dir).unwrap();
 
-        let nuevo_registro = RegistroConfig {
+        editada.apariencia.tema = "Neon".into();
+        editada.formato.vista_inicial = VistaInicial::Cuentas;
+        editada.formato.moneda_predeterminada = Some("COP".into());
+        editada.formato.formato_fecha = FormatoFecha::Latam;
+        editada.formato.formato_numero = FormatoNumero::PuntoDecimal;
+        editada.registro = RegistroConfig {
             nivel: NivelLog::Warn,
             archivo_habilitado: false,
             dias_retencion: DiasRetencion::nuevo(7),
@@ -315,36 +286,14 @@ formato_fecha = "latam"
         config
             .guardar_preferencias(
                 &dir,
-                config.apariencia.clone(),
-                config.formato.clone(),
-                nuevo_registro.clone(),
+                editada.apariencia.clone(),
+                editada.formato.clone(),
+                editada.registro.clone(),
             )
             .unwrap();
 
-        assert_eq!(config.registro, nuevo_registro);
-        assert_eq!(config.base_datos_activa.as_deref(), Some("personal.db"));
-        assert_eq!(Configuracion::cargar(&dir).unwrap(), config);
-        fs::remove_dir_all(dir.raiz()).unwrap();
-    }
-
-    #[test]
-    fn guardar_interfaz_preserva_seccion_registro_en_disco() {
-        let dir = dir_temporal("interfaz_preserva_registro");
-        let mut config = Configuracion::cargar(&dir).unwrap();
-        let mut en_disco = config.clone();
-        en_disco.registro.nivel = NivelLog::Trace;
-        en_disco.registro.dias_retencion = DiasRetencion::nuevo(21);
-        en_disco.guardar(&dir).unwrap();
-
-        let mut apariencia = config.apariencia.clone();
-        apariencia.tema = "Neon".into();
-        config
-            .guardar_interfaz(&dir, apariencia, config.formato.clone())
-            .unwrap();
-
-        assert_eq!(config.registro.nivel, NivelLog::Trace);
-        assert_eq!(config.registro.dias_retencion, DiasRetencion::nuevo(21));
-        assert_eq!(Configuracion::cargar(&dir).unwrap(), config);
+        assert_eq!(config, editada);
+        assert_eq!(Configuracion::cargar(&dir).unwrap(), editada);
         fs::remove_dir_all(dir.raiz()).unwrap();
     }
 

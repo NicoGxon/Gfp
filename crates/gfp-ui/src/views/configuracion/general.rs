@@ -12,12 +12,11 @@ use crate::components::escala::{altura_maxima_menu, rem_seguro};
 use crate::store::{AppStore, AppStoreEvent};
 
 use super::campos::{Campos, abrir_carpeta, grupo};
-use super::sesion::SesionConfiguracion;
+use super::sesion::aplicar_preferencia_en_ventana;
 
 pub(super) fn pagina(
     campos: &Campos,
     directorio: &DirectorioApp,
-    store: Entity<AppStore>,
     cx: &mut App,
 ) -> SettingPage {
     let inicio = grupo(
@@ -32,11 +31,13 @@ pub(super) fn pagina(
                     |p, v| p.formato.vista_inicial = v,
                 )
                 .description("Sección que se muestra al abrir la aplicación."),
-            campos.interruptor(
-                "Iniciar con la barra lateral colapsada",
-                |p| p.apariencia.sidebar_colapsada_inicio,
-                |p, v| p.apariencia.sidebar_colapsada_inicio = v,
-            ),
+            campos
+                .interruptor(
+                    "Iniciar con la barra lateral colapsada",
+                    |p| p.apariencia.sidebar_colapsada_inicio,
+                    |p, v| p.apariencia.sidebar_colapsada_inicio = v,
+                )
+                .description("Se aplica al volver a abrir GFP."),
         ],
     );
 
@@ -58,7 +59,7 @@ pub(super) fn pagina(
                     |p, v| p.formato.formato_numero = v,
                 )
                 .description("Separadores de miles y decimales en los importes."),
-            moneda_predeterminada(store, campos.sesion.clone(), cx),
+            moneda_predeterminada(campos.store.clone(), cx),
         ],
     );
 
@@ -73,7 +74,7 @@ pub(super) fn pagina(
                     |p| p.registro.nivel,
                     |p, v| p.registro.nivel = v,
                 )
-                .description("Detalle de eventos registrados. Se aplica de inmediato al guardar."),
+                .description("Detalle de eventos registrados. Se aplica de inmediato."),
             campos
                 .interruptor(
                     "Guardar registros en archivo",
@@ -124,22 +125,15 @@ fn opciones_retencion(actual: DiasRetencion) -> Vec<(DiasRetencion, String)> {
 
 struct SelectorMoneda {
     store: Entity<AppStore>,
-    sesion: Entity<SesionConfiguracion>,
-    _subscriptions: [Subscription; 2],
+    _subscription: Subscription,
 }
 
 impl SelectorMoneda {
-    fn new(
-        store: Entity<AppStore>,
-        sesion: Entity<SesionConfiguracion>,
-        cx: &mut Context<Self>,
-    ) -> Self {
-        let sub_store = cx.subscribe(&store, |_, _, _: &AppStoreEvent, cx| cx.notify());
-        let sub_sesion = cx.observe(&sesion, |_, _, cx| cx.notify());
+    fn new(store: Entity<AppStore>, cx: &mut Context<Self>) -> Self {
+        let subscription = cx.subscribe(&store, |_, _, _: &AppStoreEvent, cx| cx.notify());
         Self {
             store,
-            sesion,
-            _subscriptions: [sub_store, sub_sesion],
+            _subscription: subscription,
         }
     }
 }
@@ -163,16 +157,16 @@ impl Render for SelectorMoneda {
         }
 
         let actual = self
-            .sesion
+            .store
             .read(cx)
-            .borrador()
+            .configuracion()
             .formato
             .moneda_predeterminada
             .clone()
             .filter(|c| monedas.contains(c))
             .or_else(|| monedas.first().cloned())
             .unwrap_or_else(|| "Sin selección".into());
-        let sesion = self.sesion.clone();
+        let store = self.store.clone();
 
         Button::new("cfg-moneda-predeterminada")
             .outline()
@@ -189,17 +183,17 @@ impl Render for SelectorMoneda {
                 for codigo in &monedas {
                     let seleccionado = *codigo == actual;
                     let valor = codigo.clone();
-                    let sesion = sesion.clone();
+                    let store = store.clone();
                     menu = menu.item(
                         PopupMenuItem::new(codigo.clone())
                             .checked(seleccionado)
-                            .on_click(move |_, _, cx| {
-                                sesion.update(cx, |s, cx| {
-                                    s.actualizar(
-                                        |cfg| cfg.formato.moneda_predeterminada = Some(valor.clone()),
-                                        cx,
-                                    );
-                                });
+                            .on_click(move |_, window, cx| {
+                                aplicar_preferencia_en_ventana(
+                                    &store,
+                                    |cfg| cfg.formato.moneda_predeterminada = Some(valor.clone()),
+                                    window,
+                                    cx,
+                                );
                             }),
                     );
                 }
@@ -209,12 +203,8 @@ impl Render for SelectorMoneda {
     }
 }
 
-fn moneda_predeterminada(
-    store: Entity<AppStore>,
-    sesion: Entity<SesionConfiguracion>,
-    cx: &mut App,
-) -> SettingItem {
-    let selector = cx.new(|cx| SelectorMoneda::new(store, sesion, cx));
+fn moneda_predeterminada(store: Entity<AppStore>, cx: &mut App) -> SettingItem {
+    let selector = cx.new(|cx| SelectorMoneda::new(store, cx));
     SettingItem::new(
         "Moneda predeterminada",
         SettingField::render(move |_, _, _| selector.clone()),

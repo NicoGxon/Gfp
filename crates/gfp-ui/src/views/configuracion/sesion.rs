@@ -1,206 +1,184 @@
-use gfp_config::{AparienciaConfig, Configuracion, RegistroConfig};
-use gpui_kit::component::theme::Theme;
-use gpui_kit::{Context, Entity, Subscription};
+use gfp_config::{AparienciaConfig, Configuracion};
+use gpui_kit::component::WindowExt;
+use gpui_kit::component::notification::Notification;
+use gpui_kit::{App, Entity, Window};
 
-use crate::apariencia::aplicar_apariencia;
-use crate::store::{AppStore, AppStoreEvent};
+use crate::apariencia::{CatalogoApariencia, aplicar_apariencia};
+use crate::store::AppStore;
 
-/// El borrador nunca modifica el estado persistente hasta confirmar.
-/// El tema capturado incluye los atributos de GPUI ajenos al archivo TOML.
-pub(super) struct SesionConfiguracion {
-    borrador: Configuracion,
-    tema_anterior: Option<Theme>,
-    _subscription: Option<Subscription>,
+/// Determina si el cambio de apariencia altera la ventana actual.
+/// El estado inicial de la barra lateral solo surte efecto al abrir GFP.
+pub(super) fn cambio_visual(anterior: &AparienciaConfig, nueva: &AparienciaConfig) -> bool {
+    let mut anterior = anterior.clone();
+    anterior.sidebar_colapsada_inicio = nueva.sidebar_colapsada_inicio;
+    anterior != *nueva
 }
 
-impl SesionConfiguracion {
-    pub fn new(mut borrador: Configuracion, monedas: &[String]) -> Self {
-        reconciliar_moneda(&mut borrador, monedas);
-        Self {
-            borrador,
-            tema_anterior: None,
-            _subscription: None,
-        }
+/// Resuelve los recursos de apariencia contra el catálogo cargado si existe.
+pub(super) fn configuracion_visible(config: &Configuracion, cx: &App) -> Configuracion {
+    let mut visible = config.clone();
+    if let Some(catalogo) = cx.try_global::<CatalogoApariencia>() {
+        visible.apariencia = catalogo.resolver(&visible.apariencia);
     }
-
-    pub fn con_store(
-        borrador: Configuracion,
-        store: &Entity<AppStore>,
-        cx: &mut Context<Self>,
-    ) -> Self {
-        let monedas: Vec<_> = store
-            .read(cx)
-            .monedas()
-            .iter()
-            .map(|m| m.codigo.clone())
-            .collect();
-        let mut sesion = Self::new(borrador, &monedas);
-        sesion._subscription = Some(cx.subscribe(
-            store,
-            |this, store, event: &AppStoreEvent, cx| {
-                if *event == AppStoreEvent::BaseDatosCambiada {
-                    let monedas: Vec<_> = store
-                        .read(cx)
-                        .monedas()
-                        .iter()
-                        .map(|m| m.codigo.clone())
-                        .collect();
-                    this.sincronizar_monedas(&monedas, cx);
-                }
-            },
-        ));
-        sesion
-    }
-
-    pub fn sincronizar_monedas(&mut self, monedas: &[String], cx: &mut Context<Self>) {
-        reconciliar_moneda(&mut self.borrador, monedas);
-        cx.notify();
-    }
-
-    pub fn borrador(&self) -> &Configuracion {
-        &self.borrador
-    }
-
-    fn editar(&mut self, cambio: impl FnOnce(&mut Configuracion)) -> bool {
-        let mut anterior = self.borrador.apariencia.clone();
-        cambio(&mut self.borrador);
-        // El estado inicial de la barra no altera la ventana actual.
-        anterior.sidebar_colapsada_inicio = self.borrador.apariencia.sidebar_colapsada_inicio;
-        anterior != self.borrador.apariencia
-    }
-
-    pub fn actualizar(&mut self, cambio: impl FnOnce(&mut Configuracion), cx: &mut Context<Self>) {
-        if self.editar(cambio) {
-            self.tema_anterior
-                .get_or_insert_with(|| Theme::global(cx).clone());
-            aplicar_apariencia(&self.borrador.apariencia, cx);
-        }
-        cx.notify();
-    }
-
-    pub fn guardar(
-        &mut self,
-        persistir: impl FnOnce(
-            AparienciaConfig,
-            gfp_config::FormatoConfig,
-            RegistroConfig,
-        ) -> Result<(), String>,
-    ) -> Result<(), String> {
-        persistir(
-            self.borrador.apariencia.clone(),
-            self.borrador.formato.clone(),
-            self.borrador.registro.clone(),
-        )?;
-        self.tema_anterior = None;
-        Ok(())
-    }
-
-    /// GPUI notifica el cierre tanto al aceptar como al descartar el diálogo.
-    /// Solo una previsualización sin confirmar necesita restauración.
-    pub fn cerrar(&mut self) -> Option<Theme> {
-        self.tema_anterior.take()
-    }
+    visible
 }
 
-fn reconciliar_moneda(borrador: &mut Configuracion, monedas: &[String]) {
-    borrador.formato.moneda_predeterminada = borrador
-        .formato
-        .moneda_predeterminada
-        .take()
-        .filter(|codigo| monedas.contains(codigo))
-        .or_else(|| monedas.first().cloned());
+/// Persiste una preferencia en disco y, solo si hubo cambio real y guardado exitoso,
+/// actualiza la apariencia activa cuando corresponde.
+pub(super) fn aplicar_preferencia(
+    store: &Entity<AppStore>,
+    cambio: impl FnOnce(&mut Configuracion),
+    cx: &mut App,
+) -> Result<bool, String> {
+    let apariencia_anterior = store.read(cx).configuracion().apariencia.clone();
+    let cambio_aplicado = store.update(cx, |datos, cx| datos.actualizar_preferencias(cambio, cx))?;
+    if cambio_aplicado {
+        let nueva_apariencia = store.read(cx).configuracion().apariencia.clone();
+        if cambio_visual(&apariencia_anterior, &nueva_apariencia)
+            && cx.has_global::<CatalogoApariencia>()
+        {
+            aplicar_apariencia(&nueva_apariencia, cx);
+        }
+    }
+    Ok(cambio_aplicado)
+}
+
+/// Aplica una preferencia de inmediato y notifica el error en la ventana activa si falla.
+pub(super) fn aplicar_preferencia_en_ventana(
+    store: &Entity<AppStore>,
+    cambio: impl FnOnce(&mut Configuracion),
+    window: &mut Window,
+    cx: &mut App,
+) -> bool {
+    match aplicar_preferencia(store, cambio, cx) {
+        Ok(aplicado) => aplicado,
+        Err(error) => {
+            window.push_notification(Notification::error(error), cx);
+            false
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gfp_config::{DiasRetencion, FormatoFecha, NivelLog};
+    use gfp_config::{DirectorioApp, EstiloBordes, FormatoFecha, TamanoFuente};
+    use gpui_kit::component::theme::Theme;
+    use gpui_kit::{AppContext, TestAppContext, px};
+    use std::fs;
+    use tempfile::tempdir;
 
     #[test]
-    fn la_moneda_del_borrador_debe_existir_en_el_catalogo() {
-        let mut config = Configuracion::default();
-        config.formato.moneda_predeterminada = Some("EUR".into());
-        let crear = |monedas: &[String]| {
-            SesionConfiguracion::new(config.clone(), monedas)
-                .borrador
-                .formato
-                .moneda_predeterminada
-        };
-        assert_eq!(crear(&[]), None);
-        assert_eq!(crear(&["USD".into(), "COP".into()]).as_deref(), Some("USD"));
-        assert_eq!(crear(&["USD".into(), "EUR".into()]).as_deref(), Some("EUR"));
+    fn solo_los_cambios_visuales_requieren_actualizar_apariencia() {
+        let base = AparienciaConfig::default();
+
+        let mut mismo = base.clone();
+        assert!(!cambio_visual(&base, &mismo));
+
+        mismo.sidebar_colapsada_inicio = !base.sidebar_colapsada_inicio;
+        assert!(!cambio_visual(&base, &mismo));
+
+        let mut tema = base.clone();
+        tema.tema = "Neon".into();
+        assert!(cambio_visual(&base, &tema));
+
+        let mut fuente_ui = base.clone();
+        fuente_ui.fuente_ui = None;
+        assert!(cambio_visual(&base, &fuente_ui));
+
+        let mut fuente_mono = base.clone();
+        fuente_mono.fuente_mono = None;
+        assert!(cambio_visual(&base, &fuente_mono));
+
+        let mut tamano = base.clone();
+        tamano.tamano_fuente = TamanoFuente::nuevo(20);
+        assert!(cambio_visual(&base, &tamano));
+
+        let mut bordes = base.clone();
+        bordes.estilo_bordes = EstiloBordes::Redondeado;
+        assert!(cambio_visual(&base, &bordes));
     }
 
-    #[test]
-    fn solo_los_cambios_visuales_necesitan_previsualizacion() {
-        let mut sesion = SesionConfiguracion::new(Configuracion::default(), &[]);
-        assert!(!sesion.editar(|c| c.formato.formato_fecha = FormatoFecha::Latam));
-        assert!(!sesion.editar(|c| c.apariencia.sidebar_colapsada_inicio = true));
-        assert!(!sesion.editar(|c| c.registro.nivel = NivelLog::Debug));
-        assert!(!sesion.editar(|c| c.registro.archivo_habilitado = false));
-        assert!(sesion.editar(|c| c.apariencia.tema = "Neon".into()));
-        assert!(!sesion.editar(|c| c.apariencia.tema = "Neon".into()));
-        assert!(sesion.editar(|c| c.apariencia.fuente_ui = None));
-    }
+    #[gpui_kit::test]
+    fn aplicar_preferencia_persiste_omite_no_op_y_actualiza_tema_solo_si_corresponde(
+        cx: &mut TestAppContext,
+    ) {
+        let tmp = tempdir().unwrap();
+        let dir = DirectorioApp::desde_raiz(tmp.path().to_owned()).unwrap();
+        let config = Configuracion::cargar(&dir).unwrap();
+        let ruta = dir.db_por_defecto();
 
-    #[test]
-    fn cancelar_devuelve_una_sola_vez_el_tema_original() {
-        let mut sesion = SesionConfiguracion::new(Configuracion::default(), &[]);
-        let mut original = Theme::default();
-        original.font_family = "Minipax".into();
-        sesion.tema_anterior = Some(original);
-        sesion.editar(|c| c.apariencia.fuente_ui = None);
-        assert_eq!(sesion.cerrar().unwrap().font_family, "Minipax");
-        assert!(sesion.cerrar().is_none());
-    }
+        cx.update(gpui_kit::init);
+        cx.update(|cx| crate::apariencia::inicializar(&dir, &config.apariencia, cx));
+        let store =
+            cx.new(|_| AppStore::abrir(dir.clone(), config, ruta.to_str().unwrap()).unwrap());
 
-    #[test]
-    fn al_guardar_se_envian_todas_las_preferencias_generales() {
-        let mut sesion =
-            SesionConfiguracion::new(Configuracion::default(), &["COP".into(), "USD".into()]);
-        sesion.editar(|cfg| {
-            cfg.formato.vista_inicial = gfp_config::VistaInicial::Cuentas;
-            cfg.formato.moneda_predeterminada = Some("USD".into());
-            cfg.formato.formato_fecha = FormatoFecha::Latam;
-            cfg.formato.formato_numero = gfp_config::FormatoNumero::PuntoDecimal;
-            cfg.registro.nivel = NivelLog::Debug;
-            cfg.registro.archivo_habilitado = false;
-            cfg.registro.dias_retencion = DiasRetencion::nuevo(30);
+        // Cambio visual: persiste y actualiza el tema activo.
+        let aplicado = cx.update(|cx| {
+            aplicar_preferencia(
+                &store,
+                |c| c.apariencia.tamano_fuente = TamanoFuente::nuevo(20),
+                cx,
+            )
         });
-        sesion
-            .guardar(|_, formato, registro| {
-                assert_eq!(formato.vista_inicial, gfp_config::VistaInicial::Cuentas);
-                assert_eq!(formato.moneda_predeterminada.as_deref(), Some("USD"));
-                assert_eq!(formato.formato_fecha, FormatoFecha::Latam);
-                assert_eq!(
-                    formato.formato_numero,
-                    gfp_config::FormatoNumero::PuntoDecimal
-                );
-                assert_eq!(registro.nivel, NivelLog::Debug);
-                assert!(!registro.archivo_habilitado);
-                assert_eq!(registro.dias_retencion, DiasRetencion::nuevo(30));
-                Ok(())
-            })
-            .unwrap();
-    }
+        assert_eq!(aplicado, Ok(true));
+        cx.read(|cx| assert_eq!(Theme::global(cx).font_size, px(20.)));
+        assert_eq!(
+            Configuracion::cargar(&dir)
+                .unwrap()
+                .apariencia
+                .tamano_fuente,
+            TamanoFuente::nuevo(20)
+        );
 
-    #[test]
-    fn solo_se_descarta_el_respaldo_al_guardar_con_exito() {
-        let mut sesion = SesionConfiguracion::new(Configuracion::default(), &[]);
-        sesion.tema_anterior = Some(Theme::default());
-        sesion.editar(|c| c.apariencia.tema = "Neon".into());
-        assert!(sesion.guardar(|_, _, _| Err("Disco lleno".into())).is_err());
-        assert!(sesion.tema_anterior.is_some());
-        sesion
-            .guardar(|apariencia, formato, _| {
-                assert_eq!(
-                    formato.formato_numero,
-                    gfp_config::FormatoNumero::ComaDecimal
-                );
-                assert_eq!(apariencia.tema, "Neon");
-                Ok(())
-            })
-            .unwrap();
-        assert!(sesion.cerrar().is_none());
+        // Repetir el mismo valor no escribe ni re-aplica.
+        let repetido = cx.update(|cx| {
+            aplicar_preferencia(
+                &store,
+                |c| c.apariencia.tamano_fuente = TamanoFuente::nuevo(20),
+                cx,
+            )
+        });
+        assert_eq!(repetido, Ok(false));
+
+        // Cambios no visuales: persisten sin alterar el tema activo.
+        let no_visual = cx.update(|cx| {
+            aplicar_preferencia(
+                &store,
+                |c| {
+                    c.formato.formato_fecha = FormatoFecha::Latam;
+                    c.apariencia.sidebar_colapsada_inicio = true;
+                },
+                cx,
+            )
+        });
+        assert_eq!(no_visual, Ok(true));
+        cx.read(|cx| assert_eq!(Theme::global(cx).font_size, px(20.)));
+        let en_disco = Configuracion::cargar(&dir).unwrap();
+        assert_eq!(en_disco.formato.formato_fecha, FormatoFecha::Latam);
+        assert!(en_disco.apariencia.sidebar_colapsada_inicio);
+
+        // Error de disco: conserva intactos memoria, tema visual y archivo corrupto.
+        fs::write(dir.archivo_config(), "[corrupto").unwrap();
+        let fallido = cx.update(|cx| {
+            aplicar_preferencia(
+                &store,
+                |c| {
+                    c.formato.formato_fecha = FormatoFecha::Iso;
+                    c.apariencia.tamano_fuente = TamanoFuente::nuevo(28);
+                },
+                cx,
+            )
+        });
+        assert!(fallido.is_err());
+        cx.read(|cx| assert_eq!(Theme::global(cx).font_size, px(20.)));
+        store.read_with(cx, |s, _| {
+            assert_eq!(s.configuracion().formato.formato_fecha, FormatoFecha::Latam);
+            assert_eq!(
+                s.configuracion().apariencia.tamano_fuente,
+                TamanoFuente::nuevo(20)
+            );
+        });
+        assert_eq!(fs::read_to_string(dir.archivo_config()).unwrap(), "[corrupto");
     }
 }

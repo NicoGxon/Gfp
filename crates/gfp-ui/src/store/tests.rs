@@ -841,8 +841,10 @@ fn resumen_error_seguro_oculta_montos_y_saldos_en_logs() {
 }
 
 #[gpui_kit::test]
-fn guardar_preferencias_persiste_registro_y_recarga_nivel_solo_si_cambia(cx: &mut TestAppContext) {
-    use gfp_config::{DiasRetencion, NivelLog, RegistroConfig};
+fn actualizar_preferencias_omite_no_op_persiste_cambios_y_protege_ante_error(
+    cx: &mut TestAppContext,
+) {
+    use gfp_config::{DiasRetencion, FormatoNumero, NivelLog};
     use std::sync::{Arc, Mutex};
 
     let tmp = tempdir().unwrap();
@@ -852,67 +854,92 @@ fn guardar_preferencias_persiste_registro_y_recarga_nivel_solo_si_cambia(cx: &mu
 
     let recargados: Arc<Mutex<Vec<NivelLog>>> = Arc::new(Mutex::new(Vec::new()));
     let capturador = Arc::clone(&recargados);
-    let store = AppStore::abrir(dir.clone(), config.clone(), ruta.to_str().unwrap())
+    let store = AppStore::abrir(dir.clone(), config, ruta.to_str().unwrap())
         .unwrap()
         .con_recargador_log(Some(Arc::new(move |nivel| {
             capturador.lock().unwrap().push(nivel);
         })));
     let store = cx.new(|_| store);
 
-    // Guardar sin cambiar el nivel no dispara recarga.
-    store.update(cx, |s, cx| {
-        s.guardar_preferencias(
-            config.apariencia.clone(),
-            config.formato.clone(),
-            RegistroConfig {
-                nivel: NivelLog::Info,
-                archivo_habilitado: false,
-                dias_retencion: DiasRetencion::nuevo(30),
-            },
-            cx,
-        )
-        .unwrap();
-    });
+    // Un cambio sin diferencias reales devuelve Ok(false) y no dispara recarga.
+    let noop = store.update(cx, |s, cx| s.actualizar_preferencias(|_| {}, cx));
+    assert_eq!(noop, Ok(false));
     assert!(recargados.lock().unwrap().is_empty());
 
-    // Cambiar el nivel dispara la recarga en caliente y persiste en disco.
-    store.update(cx, |s, cx| {
-        s.guardar_preferencias(
-            config.apariencia.clone(),
-            config.formato.clone(),
-            RegistroConfig {
-                nivel: NivelLog::Debug,
-                archivo_habilitado: true,
-                dias_retencion: DiasRetencion::nuevo(7),
+    // Cambiar apariencia, formato y opciones de archivo de registro sin variar el nivel
+    // persiste de inmediato sin recargar el filtro de log.
+    let cambio_sin_nivel = store.update(cx, |s, cx| {
+        s.actualizar_preferencias(
+            |c| {
+                c.formato.formato_numero = FormatoNumero::PuntoDecimal;
+                c.apariencia.tema = "Neon".into();
+                c.registro.archivo_habilitado = false;
+                c.registro.dias_retencion = DiasRetencion::nuevo(30);
             },
             cx,
         )
-        .unwrap();
     });
-    assert_eq!(*recargados.lock().unwrap(), vec![NivelLog::Debug]);
+    assert_eq!(cambio_sin_nivel, Ok(true));
+    assert!(recargados.lock().unwrap().is_empty());
+    let en_disco = Configuracion::cargar(&dir).unwrap();
+    assert_eq!(en_disco.formato.formato_numero, FormatoNumero::PuntoDecimal);
+    assert_eq!(en_disco.apariencia.tema, "Neon");
+    assert!(!en_disco.registro.archivo_habilitado);
+    assert_eq!(en_disco.registro.dias_retencion, DiasRetencion::nuevo(30));
+    assert_eq!(
+        store.read_with(cx, |s, _| s.configuracion().formato.formato_numero),
+        FormatoNumero::PuntoDecimal
+    );
+    assert_eq!(
+        store.read_with(cx, |s, _| s.configuracion().apariencia.tema.clone()),
+        "Neon"
+    );
 
+    // Cambiar el nivel de registro persiste y recarga el filtro en caliente.
+    let cambio_log = store.update(cx, |s, cx| {
+        s.actualizar_preferencias(
+            |c| {
+                c.registro.nivel = NivelLog::Debug;
+                c.registro.archivo_habilitado = true;
+                c.registro.dias_retencion = DiasRetencion::nuevo(7);
+            },
+            cx,
+        )
+    });
+    assert_eq!(cambio_log, Ok(true));
+    assert_eq!(*recargados.lock().unwrap(), vec![NivelLog::Debug]);
     let en_disco = Configuracion::cargar(&dir).unwrap();
     assert_eq!(en_disco.registro.nivel, NivelLog::Debug);
     assert!(en_disco.registro.archivo_habilitado);
     assert_eq!(en_disco.registro.dias_retencion, DiasRetencion::nuevo(7));
 
-    // Si falla el guardado (TOML corrupto), no dispara recarga.
+    // Con config.toml corrupto, un no-op no toca disco ni devuelve error.
     fs::write(dir.archivo_config(), "[invalido").unwrap();
-    store.update(cx, |s, cx| {
-        assert!(
-            s.guardar_preferencias(
-                config.apariencia.clone(),
-                config.formato.clone(),
-                RegistroConfig {
-                    nivel: NivelLog::Trace,
-                    ..Default::default()
-                },
-                cx,
-            )
-            .is_err()
-        );
-    });
+    let noop_corrupto = store.update(cx, |s, cx| s.actualizar_preferencias(|_| {}, cx));
+    assert_eq!(noop_corrupto, Ok(false));
     assert_eq!(*recargados.lock().unwrap(), vec![NivelLog::Debug]);
+
+    // Con config.toml corrupto, un cambio real falla sin mutar memoria ni recargar log.
+    let fallo = store.update(cx, |s, cx| {
+        s.actualizar_preferencias(
+            |c| {
+                c.formato.formato_numero = FormatoNumero::ComaDecimal;
+                c.registro.nivel = NivelLog::Trace;
+            },
+            cx,
+        )
+    });
+    assert!(fallo.is_err());
+    assert_eq!(*recargados.lock().unwrap(), vec![NivelLog::Debug]);
+    assert_eq!(
+        store.read_with(cx, |s, _| s.configuracion().formato.formato_numero),
+        FormatoNumero::PuntoDecimal
+    );
+    assert_eq!(
+        store.read_with(cx, |s, _| s.configuracion().registro.nivel),
+        NivelLog::Debug
+    );
+    assert_eq!(fs::read_to_string(dir.archivo_config()).unwrap(), "[invalido");
 }
 
 #[gpui_kit::test]

@@ -73,7 +73,7 @@ fn actualizar_archivos<T>(
     }
 }
 
-/// Catálogo compartido por el arranque, el selector y la previsualización.
+/// Catálogo compartido por el arranque, el selector y la aplicación de apariencia.
 pub(crate) struct CatalogoApariencia {
     integrados: Vec<TemaDisponible>,
     archivos_tema: BTreeMap<PathBuf, Archivo<Vec<TemaDisponible>>>,

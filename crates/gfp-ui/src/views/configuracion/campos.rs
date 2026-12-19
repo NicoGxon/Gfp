@@ -7,18 +7,20 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::menu::{DropdownMenu, PopupMenu, PopupMenuItem};
 use gpui_kit::component::setting::{SettingField, SettingGroup, SettingItem};
+use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{Disableable, Sizable};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use crate::components::escala::altura_maxima_menu;
+use crate::store::AppStore;
 
 use super::geometria::GeometriaConfiguracion;
-use super::sesion::SesionConfiguracion;
+use super::sesion::{aplicar_preferencia_en_ventana, configuracion_visible};
 
 type CallbackConfirmar = Box<dyn Fn(&mut Window, &mut App)>;
 
-/// Permite que campos con edición pendiente normalicen su valor justo antes de guardar.
+/// Permite que campos con edición pendiente normalicen y apliquen su valor al cerrar.
 #[derive(Clone, Default)]
 pub(super) struct Confirmadores {
     callbacks: Rc<RefCell<Vec<CallbackConfirmar>>>,
@@ -37,18 +39,18 @@ impl Confirmadores {
     }
 }
 
-/// Los controles comparten una sesión y se restablecen a los valores de apertura.
+/// Los controles operan sobre el store y pueden restablecerse a los valores de apertura.
 pub(super) struct Campos {
     pub inicial: Configuracion,
-    pub sesion: Entity<SesionConfiguracion>,
+    pub store: Entity<AppStore>,
     confirmadores: Confirmadores,
 }
 
 impl Campos {
-    pub fn new(inicial: Configuracion, sesion: Entity<SesionConfiguracion>) -> Self {
+    pub fn new(inicial: Configuracion, store: Entity<AppStore>) -> Self {
         Self {
             inicial,
-            sesion,
+            store,
             confirmadores: Confirmadores::default(),
         }
     }
@@ -64,12 +66,10 @@ impl Campos {
     fn escritor<T: 'static>(
         &self,
         escribir: fn(&mut Configuracion, T),
-    ) -> impl Fn(T, &mut App) + use<T> {
-        let sesion = self.sesion.clone();
-        move |valor, cx| {
-            sesion.update(cx, |s, cx| {
-                s.actualizar(|config| escribir(config, valor), cx)
-            });
+    ) -> impl Fn(T, &mut Window, &mut App) + use<T> {
+        let store = self.store.clone();
+        move |valor, window, cx| {
+            aplicar_preferencia_en_ventana(&store, |config| escribir(config, valor), window, cx);
         }
     }
 
@@ -90,15 +90,16 @@ impl Campos {
         let etiquetas: Vec<_> = entradas.iter().map(|(_, texto)| texto.clone()).collect();
         let valor_inicial = leer(&self.inicial);
 
-        let sesion_render = self.sesion.clone();
-        let sesion_dirty = self.sesion.clone();
+        let store_render = self.store.clone();
+        let store_dirty = self.store.clone();
         let actualizar = Rc::new(self.escritor(escribir));
         let actualizar_reset = Rc::clone(&actualizar);
         let entradas_render = Rc::clone(&entradas);
         let inicial_dirty = valor_inicial.clone();
 
         let campo = SettingField::render(move |options, window, cx| {
-            let actual = leer(sesion_render.read(cx).borrador());
+            let visible = configuracion_visible(store_render.read(cx).configuracion(), cx);
+            let actual = leer(&visible);
             let etiqueta_actual = entradas_render
                 .iter()
                 .find(|(valor, _)| *valor == actual)
@@ -110,6 +111,7 @@ impl Campos {
             let vertical = options.layout() == Axis::Vertical;
 
             Button::new(SharedString::from(format!("cfg-sel-{titulo}")))
+                .debug_selector(move || format!("cfg-sel-{titulo}"))
                 .outline()
                 .with_size(options.size())
                 .disabled(options.is_disabled())
@@ -126,8 +128,11 @@ impl Campos {
                 })
         })
         .on_reset(
-            move |cx| leer(sesion_dirty.read(cx).borrador()) != inicial_dirty,
-            move |_, cx| actualizar_reset(valor_inicial.clone(), cx),
+            move |cx| {
+                let visible = configuracion_visible(store_dirty.read(cx).configuracion(), cx);
+                leer(&visible) != inicial_dirty
+            },
+            move |window, cx| actualizar_reset(valor_inicial.clone(), window, cx),
         );
 
         SettingItem::new(titulo, campo).keywords(etiquetas)
@@ -139,15 +144,30 @@ impl Campos {
         leer: fn(&Configuracion) -> bool,
         escribir: fn(&mut Configuracion, bool),
     ) -> SettingItem {
-        let sesion = self.sesion.clone();
-        SettingItem::new(
-            titulo,
-            SettingField::switch(
-                move |cx| leer(sesion.read(cx).borrador()),
-                self.escritor(escribir),
-            )
-            .default_value(leer(&self.inicial)),
-        )
+        let valor_inicial = leer(&self.inicial);
+        let store_render = self.store.clone();
+        let store_dirty = self.store.clone();
+        let actualizar = Rc::new(self.escritor(escribir));
+        let actualizar_reset = Rc::clone(&actualizar);
+
+        let campo = SettingField::render(move |options, _, cx| {
+            let actual = leer(store_render.read(cx).configuracion());
+            let actualizar_click = Rc::clone(&actualizar);
+            Switch::new(SharedString::from(format!("cfg-sw-{titulo}")))
+                .accessibility_label(titulo)
+                .checked(actual)
+                .disabled(options.is_disabled())
+                .with_size(options.size())
+                .on_click(move |checked, window, cx| {
+                    actualizar_click(*checked, window, cx);
+                })
+        })
+        .on_reset(
+            move |cx| leer(store_dirty.read(cx).configuracion()) != valor_inicial,
+            move |window, cx| actualizar_reset(valor_inicial, window, cx),
+        );
+
+        SettingItem::new(titulo, campo)
     }
 }
 
@@ -156,7 +176,7 @@ fn construir_menu_selector<T: PartialEq + Clone + 'static>(
     window: &Window,
     entradas: &[(T, SharedString)],
     actual: &T,
-    actualizar: &Rc<impl Fn(T, &mut App) + 'static>,
+    actualizar: &Rc<impl Fn(T, &mut Window, &mut App) + 'static>,
 ) -> PopupMenu {
     menu = menu
         .max_h(altura_maxima_menu(window, rems(15.)))
@@ -168,7 +188,7 @@ fn construir_menu_selector<T: PartialEq + Clone + 'static>(
         menu = menu.item(
             PopupMenuItem::new(etiqueta.clone())
                 .checked(seleccionado)
-                .on_click(move |_, _, cx| actualizar(valor.clone(), cx)),
+                .on_click(move |_, window, cx| actualizar(valor.clone(), window, cx)),
         );
     }
     menu

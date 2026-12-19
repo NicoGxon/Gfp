@@ -25,7 +25,7 @@ pub(crate) fn actualizar_catalogo(directorio: &DirectorioApp, cx: &mut App) {
 pub(crate) fn aplicar_apariencia(config: &AparienciaConfig, cx: &mut App) {
     let catalogo = cx.global::<CatalogoApariencia>();
     let config = catalogo.resolver(config);
-    // Cada previsualización parte del sistema, no de la anterior. Así un tema
+    // Cada aplicación de apariencia parte del sistema, no de la anterior. Así un tema
     // parcial no hereda atributos de otro ni deja una fuente personalizada.
     let sistema = &catalogo.sistema;
     let mut tema = sistema.clone();
@@ -48,7 +48,7 @@ pub(crate) fn aplicar_apariencia(config: &AparienciaConfig, cx: &mut App) {
     instalar_tema(tema, cx);
 }
 
-pub(crate) fn instalar_tema(mut nuevo: Theme, cx: &mut App) {
+fn instalar_tema(mut nuevo: Theme, cx: &mut App) {
     Theme::update(cx, |actual| {
         // Al cambiar de modo GPUI recarga la configuración si conserva el
         // mismo Rc. Una copia independiente mantiene los ajustes del usuario.

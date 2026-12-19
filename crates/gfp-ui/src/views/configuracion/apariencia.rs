@@ -6,9 +6,10 @@ use gpui_kit::component::{ActiveTheme, Sizable};
 use gpui_kit::*;
 
 use crate::apariencia::CatalogoApariencia;
+use crate::store::{AppStore, AppStoreEvent};
 
 use super::campos::{Campos, abrir_carpeta, grupo};
-use super::sesion::SesionConfiguracion;
+use super::sesion::aplicar_preferencia_en_ventana;
 
 pub(super) fn pagina(
     campos: &Campos,
@@ -102,9 +103,9 @@ pub(super) fn pagina(
 
 fn campo_tamano_fuente(campos: &Campos, window: &mut Window, cx: &mut App) -> SettingItem {
     let inicial = campos.inicial.apariencia.tamano_fuente;
-    let sesion_dirty = campos.sesion.clone();
-    let sesion_reset = campos.sesion.clone();
-    let control = cx.new(|cx| ControlTamanoFuente::new(campos.sesion.clone(), window, cx));
+    let store_dirty = campos.store.clone();
+    let store_reset = campos.store.clone();
+    let control = cx.new(|cx| ControlTamanoFuente::new(campos.store.clone(), window, cx));
 
     let control_confirmar = control.downgrade();
     campos.al_confirmar(move |window, cx| {
@@ -114,11 +115,14 @@ fn campo_tamano_fuente(campos: &Campos, window: &mut Window, cx: &mut App) -> Se
     SettingItem::new(
         "Tamaño de fuente",
         SettingField::render(move |_, _, _| control.clone()).on_reset(
-            move |cx| sesion_dirty.read(cx).borrador().apariencia.tamano_fuente != inicial,
-            move |_, cx| {
-                sesion_reset.update(cx, |s, cx| {
-                    s.actualizar(|cfg| cfg.apariencia.tamano_fuente = inicial, cx);
-                });
+            move |cx| store_dirty.read(cx).configuracion().apariencia.tamano_fuente != inicial,
+            move |window, cx| {
+                aplicar_preferencia_en_ventana(
+                    &store_reset,
+                    |cfg| cfg.apariencia.tamano_fuente = inicial,
+                    window,
+                    cx,
+                );
             },
         ),
     )
@@ -131,7 +135,7 @@ fn campo_tamano_fuente(campos: &Campos, window: &mut Window, cx: &mut App) -> Se
 }
 
 struct ControlTamanoFuente {
-    sesion: Entity<SesionConfiguracion>,
+    store: Entity<AppStore>,
     input: Entity<InputState>,
     ultimo_valor: TamanoFuente,
     _subscriptions: [Subscription; 2],
@@ -139,11 +143,11 @@ struct ControlTamanoFuente {
 
 impl ControlTamanoFuente {
     fn new(
-        sesion: Entity<SesionConfiguracion>,
+        store: Entity<AppStore>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let actual = sesion.read(cx).borrador().apariencia.tamano_fuente;
+        let actual = store.read(cx).configuracion().apariencia.tamano_fuente;
         let input = cx.new(|cx| {
             InputState::new(window, cx)
                 .default_value(actual.valor().to_string())
@@ -156,47 +160,67 @@ impl ControlTamanoFuente {
             &input,
             window,
             |this, _, event: &InputEvent, window, cx| match event {
-                InputEvent::Change => this.previsualizar_si_valido(cx),
+                InputEvent::Change => this.aplicar_si_valido(window, cx),
                 InputEvent::Blur | InputEvent::PressEnter { .. } => {
                     this.confirmar_entrada(window, cx);
                 }
                 _ => {}
             },
         );
-        let sub_sesion = cx.observe(&sesion, |_, _, cx| cx.notify());
+        let sub_store = cx.subscribe(&store, |_, _, _: &AppStoreEvent, cx| cx.notify());
 
         Self {
-            sesion,
+            store,
             input,
             ultimo_valor: actual,
-            _subscriptions: [sub_input, sub_sesion],
+            _subscriptions: [sub_input, sub_store],
         }
     }
 
-    fn aplicar(&mut self, nuevo: TamanoFuente, cx: &mut Context<Self>) {
-        if self.ultimo_valor == nuevo {
-            return;
+    fn aplicar(
+        &mut self,
+        nuevo: TamanoFuente,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let actual = self.store.read(cx).configuracion().apariencia.tamano_fuente;
+        if actual == nuevo {
+            self.ultimo_valor = actual;
+            return true;
         }
-        self.ultimo_valor = nuevo;
-        self.sesion.update(cx, |s, cx| {
-            s.actualizar(|cfg| cfg.apariencia.tamano_fuente = nuevo, cx);
-        });
+        if aplicar_preferencia_en_ventana(
+            &self.store,
+            |cfg| cfg.apariencia.tamano_fuente = nuevo,
+            window,
+            cx,
+        ) {
+            self.ultimo_valor = nuevo;
+            true
+        } else {
+            self.ultimo_valor = actual;
+            false
+        }
     }
 
-    fn previsualizar_si_valido(&mut self, cx: &mut Context<Self>) {
+    fn aplicar_si_valido(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let texto = self.input.read(cx).value();
-        if let Some(nuevo) = TamanoFuente::desde_texto_en_vivo(&texto) {
-            self.aplicar(nuevo, cx);
+        if let Some(nuevo) = TamanoFuente::desde_texto_en_vivo(&texto)
+            && !self.aplicar(nuevo, window, cx)
+        {
+            let restaurado = self.ultimo_valor.valor().to_string();
+            self.input
+                .update(cx, |input, cx| input.set_value(restaurado, window, cx));
         }
     }
 
     fn confirmar_entrada(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let texto = self.input.read(cx).value().to_string();
-        let resuelto = TamanoFuente::desde_texto(&texto)
-            .unwrap_or_else(|| self.sesion.read(cx).borrador().apariencia.tamano_fuente);
+        let actual = self.store.read(cx).configuracion().apariencia.tamano_fuente;
+        let resuelto = TamanoFuente::desde_texto(&texto).unwrap_or(actual);
 
-        self.aplicar(resuelto, cx);
-        let normalizado = resuelto.valor().to_string();
+        self.aplicar(resuelto, window, cx);
+        let persistido = self.store.read(cx).configuracion().apariencia.tamano_fuente;
+        let normalizado = persistido.valor().to_string();
         if texto != normalizado {
             self.input
                 .update(cx, |input, cx| input.set_value(normalizado, window, cx));
@@ -206,7 +230,7 @@ impl ControlTamanoFuente {
 
 impl Render for ControlTamanoFuente {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let actual = self.sesion.read(cx).borrador().apariencia.tamano_fuente;
+        let actual = self.store.read(cx).configuracion().apariencia.tamano_fuente;
         if actual != self.ultimo_valor {
             self.ultimo_valor = actual;
             self.input.update(cx, |input, cx| {

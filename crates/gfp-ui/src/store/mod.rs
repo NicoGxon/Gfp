@@ -11,7 +11,7 @@ mod tests;
 use std::collections::HashMap;
 use std::time::Instant;
 
-use gfp_config::{AparienciaConfig, Configuracion, DirectorioApp, RegistroConfig};
+use gfp_config::{Configuracion, DirectorioApp};
 use gfp_db::BaseDatosSqlite;
 use gfp_dominio::entidades::{
     Categoria, CategoriaId, Cuenta, CuentaId, EstadoTransaccion, Moneda, Movimiento, MovimientoId,
@@ -237,18 +237,25 @@ impl AppStore {
         self.ultimo_error.as_deref()
     }
 
-    pub fn guardar_preferencias(
+    pub fn actualizar_preferencias(
         &mut self,
-        apariencia: AparienciaConfig,
-        formato: gfp_config::FormatoConfig,
-        registro: RegistroConfig,
+        modificar: impl FnOnce(&mut Configuracion),
         cx: &mut Context<Self>,
-    ) -> Result<(), String> {
+    ) -> Result<bool, String> {
+        let mut candidata = self.config.clone();
+        modificar(&mut candidata);
+        if candidata.apariencia == self.config.apariencia
+            && candidata.formato == self.config.formato
+            && candidata.registro == self.config.registro
+        {
+            return Ok(false);
+        }
         let nivel_anterior = self.config.registro.nivel;
+        let registro = candidata.registro;
         if let Err(err) = self.config.guardar_preferencias(
             &self.directorio,
-            apariencia,
-            formato,
+            candidata.apariencia,
+            candidata.formato,
             registro.clone(),
         ) {
             tracing::error!(error = %err, "Error al guardar preferencias");
@@ -267,7 +274,7 @@ impl AppStore {
         );
         cx.emit(AppStoreEvent::Actualizado);
         cx.notify();
-        Ok(())
+        Ok(true)
     }
 
     pub(super) fn db(&self) -> Result<&BaseDatosSqlite, ErrorFinanzas> {

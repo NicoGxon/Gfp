@@ -10,7 +10,7 @@
 - **Presupuesto:** planificación mensual independiente por categoría y moneda, con navegación por mes, copia del mes anterior conservando ajustes manuales y desglose en Gastos e Ingresos. Comparar siempre contra movimientos completados (excluyendo transferencias), mostrar categorías con actividad sin presupuesto y «Sin categoría», y acompañar las barras de progreso con porcentaje y texto de estado.
 - **Cuentas:** nombre y tipo a la izquierda, saldo y acciones a la derecha. Si el nombre es largo, preservar el espacio del saldo.
 - **Catálogos:** pestañas con recuentos y una acción de creación que corresponda a la pestaña. Filas compactas con acciones a la derecha.
-- **Configuración:** agrupar por finalidad, explicar el alcance de Guardar y restaurar la apariencia anterior al cancelar. Los formatos de fecha y número se aplican al guardar. La moneda predeterminada se usa al crear cuentas; la vista y el estado de la barra se aplican al iniciar GFP.
+- **Configuración:** agrupar por finalidad y aplicar y persistir cada cambio al instante, sin botones de Confirmar ni Cancelar (manteniendo el deshacer por página al estado de apertura). La apariencia, los formatos de fecha y número y el nivel de registro surten efecto de inmediato; la moneda predeterminada se usa al crear cuentas; la vista inicial, el estado de la barra y la escritura/retención de archivos de registro se aplican al volver a abrir GFP.
 
 ## Sistema visual
 
@@ -49,7 +49,7 @@ Reutilizar `PageHeader`, `StatCard`, `EmptyState`, `RowActions`, `form_field` y 
 1. Ejecutar `cargo test --workspace`. Probar también con una base temporal y dos cuentas de la misma moneda.
 2. Alternar la barra sin mover el puntero. Comprobar navegación, foco visible, orden de tabulación y cierre de modales.
 3. Escribir `10000000`, insertar y borrar cifras en medio, pegar una cantidad agrupada y otra inválida. Probar saldo inicial negativo, moneda sin decimales y moneda con dos. Guardar y volver a editar.
-4. Cambiar separadores, reiniciar y comprobar que solo cambia la representación. Verificar que Cancelar no cambia el formato.
+4. Cambiar separadores, comprobar que el cambio se aplica al instante en las vistas y verificar que se conserva al cerrar el diálogo con Esc y reiniciar GFP.
 5. Transferir y comparar las dos filas, sus detalles y los saldos. Comprobar que un ingreso sin categoría mantiene su etiqueta.
 6. Definir un presupuesto mensual con categorías de ingreso y gasto, registrar un movimiento completado y otro pendiente, copiar al mes siguiente conservando un ajuste manual y verificar la comparativa en Resumen y Presupuesto.
 7. Revisar notificaciones, errores, nombres largos y montos grandes en ventana estrecha y amplia. Probar los cinco temas, los cuatro bordes y fuente grande. No dar por validada la interfaz visual solo porque compile.

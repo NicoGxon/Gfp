@@ -5,36 +5,27 @@ mod general;
 mod geometria;
 mod sesion;
 
-use gpui_kit::assets::IconName;
-use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::dialog::{Cancel, Confirm};
 use gpui_kit::component::group_box::GroupBoxVariant;
-use gpui_kit::component::notification::Notification;
 use gpui_kit::component::setting::Settings;
-use gpui_kit::component::{ActiveTheme, Icon, Sizable, WindowExt, h_flex};
+use gpui_kit::component::{ActiveTheme, Sizable, WindowExt};
 use gpui_kit::*;
 
-use crate::apariencia::{CatalogoApariencia, actualizar_catalogo, instalar_tema};
+use crate::apariencia::actualizar_catalogo;
 use crate::store::AppStore;
 
 use campos::Campos;
 use geometria::GeometriaConfiguracion;
-use sesion::SesionConfiguracion;
+use sesion::configuracion_visible;
 
 pub fn abrir_dialog_configuracion(store: Entity<AppStore>, window: &mut Window, cx: &mut App) {
     let directorio = store.read(cx).directorio().clone();
     actualizar_catalogo(&directorio, cx);
 
-    let datos = store.read(cx);
-    let mut inicial = datos.configuracion().clone();
-    inicial.apariencia = cx
-        .global::<CatalogoApariencia>()
-        .resolver(&inicial.apariencia);
-    let sesion = cx.new(|cx| SesionConfiguracion::con_store(inicial, &store, cx));
-    let campos = Campos::new(sesion.read(cx).borrador().clone(), sesion.clone());
+    let inicial = configuracion_visible(store.read(cx).configuracion(), cx);
+    let campos = Campos::new(inicial, store.clone());
     let paginas = [
         apariencia::pagina(&campos, &directorio, window, cx),
-        general::pagina(&campos, &directorio, store.clone(), cx),
+        general::pagina(&campos, &directorio, cx),
         bases_de_datos::pagina(store.clone(), window, cx),
     ];
     let confirmadores = campos.confirmadores();
@@ -49,10 +40,7 @@ pub fn abrir_dialog_configuracion(store: Entity<AppStore>, window: &mut Window, 
             .small()
             .pages(paginas.clone());
 
-        let guardar = sesion.clone();
-        let cerrar = sesion.clone();
-        let confirmadores = confirmadores.clone();
-        let store = store.clone();
+        let confirmadores_close = confirmadores.clone();
         dialog
             .title("Configuración")
             .centered()
@@ -67,77 +55,107 @@ pub fn abrir_dialog_configuracion(store: Entity<AppStore>, window: &mut Window, 
                     .overflow_hidden()
                     .child(panel),
             )
-            .footer(pie(cx))
-            .on_ok(move |_, window, cx| {
-                confirmadores.confirmar_todos(window, cx);
-                let resultado = guardar.update(cx, |s, cx| {
-                    s.guardar(|apariencia, formato, registro| {
-                        store.update(cx, |datos, cx| {
-                            datos.guardar_preferencias(apariencia, formato, registro, cx)
-                        })
-                    })
-                });
-                match resultado {
-                    Ok(()) => {
-                        window.push_notification(
-                            Notification::success("Preferencias guardadas."),
-                            cx,
-                        );
-                        true
-                    }
-                    Err(error) => {
-                        window.push_notification(Notification::error(error), cx);
-                        false
-                    }
-                }
-            })
-            .on_close(move |_, _, cx| {
-                if let Some(tema) = cerrar.update(cx, |s, _| s.cerrar()) {
-                    instalar_tema(tema, cx);
-                }
+            .on_ok(|_, _, _| false)
+            .on_close(move |_, window, cx| {
+                confirmadores_close.confirmar_todos(window, cx);
             })
     });
 }
 
-/// Los botones usan las mismas acciones que el teclado y los cierres nativos.
-fn pie(cx: &App) -> impl IntoElement + use<> {
-    h_flex()
-        .w_full()
-        .items_center()
-        .gap_2()
-        .child(
-            Icon::new(IconName::Info)
-                .size_4()
-                .flex_shrink_0()
-                .text_color(cx.theme().muted_foreground),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .text_sm()
-                .text_color(cx.theme().muted_foreground)
-                .child(
-                    "La vista, la barra de inicio y el archivo de registros se aplican al volver a abrir GFP.",
-                ),
-        )
-        .child(
-            h_flex()
-                .flex_shrink_0()
-                .gap_2()
-                .child(
-                    Button::new("cfg-cancelar")
-                        .outline()
-                        .label("Cancelar")
-                        .on_click(|_, window, cx| window.dispatch_action(Box::new(Cancel), cx)),
-                )
-                .child(
-                    Button::new("cfg-guardar")
-                        .primary()
-                        .label("Guardar")
-                        .on_click(|_, window, cx| {
-                            window.dispatch_action(Box::new(Confirm { secondary: false }), cx)
-                        }),
-                ),
-        )
+#[cfg(all(test, debug_assertions))]
+mod tests {
+    use gfp_config::{Configuracion, DirectorioApp, EstiloBordes};
+    use gpui_kit::component::theme::Theme;
+    use gpui_kit::component::{Root, WindowExt};
+    use gpui_kit::{AppContext, Modifiers, TestAppContext, VisualTestContext, px, size};
+    use tempfile::tempdir;
+
+    use super::abrir_dialog_configuracion;
+    use crate::store::AppStore;
+
+    fn dibujar(cx: &mut VisualTestContext) {
+        cx.update(|window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+            window.simulate_next_frame(cx);
+            window.draw(cx).clear(cx);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn dialogo_configuracion_aplica_cambios_al_instante_sin_confirmar_ni_cancelar(
+        cx: &mut TestAppContext,
+    ) {
+        let tmp = tempdir().unwrap();
+        let dir = DirectorioApp::desde_raiz(tmp.path().to_owned()).unwrap();
+        let config = Configuracion::cargar(&dir).unwrap();
+        let ruta = dir.db_por_defecto();
+        let store =
+            cx.new(|_| AppStore::abrir(dir.clone(), config.clone(), ruta.to_str().unwrap()).unwrap());
+
+        cx.update(gpui_kit::init);
+        cx.update(|cx| crate::apariencia::inicializar(&dir, &config.apariencia, cx));
+        let (_root, cx) = cx.add_window_view(|window, cx| {
+            let vista = cx.new(|_| gpui_kit::Empty);
+            Root::new(vista, window, cx)
+        });
+        cx.simulate_resize(size(px(1200.), px(900.)));
+
+        let store_dialog = store.clone();
+        cx.update(|window, cx| {
+            abrir_dialog_configuracion(store_dialog, window, cx);
+        });
+        dibujar(cx);
+
+        cx.update(|window, cx| assert!(window.has_active_dialog(cx)));
+        assert!(cx.debug_bounds("dialog-0").is_some());
+        assert!(cx.debug_bounds("cfg-guardar").is_none());
+        assert!(cx.debug_bounds("cfg-cancelar").is_none());
+
+        let selector = cx
+            .debug_bounds("cfg-sel-Estilo de bordes")
+            .expect("Debe renderizar el selector de estilo de bordes");
+        cx.simulate_click(selector.center(), Modifiers::default());
+        dibujar(cx);
+        cx.simulate_keystrokes("down");
+        dibujar(cx);
+        cx.simulate_keystrokes("enter");
+        dibujar(cx);
+
+        assert_eq!(
+            store.read_with(cx, |s, _| s.configuracion().apariencia.estilo_bordes),
+            EstiloBordes::Cuadrado
+        );
+        assert_eq!(
+            Configuracion::cargar(&dir)
+                .unwrap()
+                .apariencia
+                .estilo_bordes,
+            EstiloBordes::Cuadrado
+        );
+        cx.read(|cx| assert_eq!(Theme::global(cx).radius, px(0.)));
+        cx.update(|window, cx| assert!(window.has_active_dialog(cx)));
+
+        // Enter no debe cerrar el diálogo cuando no hay acción de confirmación.
+        cx.simulate_keystrokes("enter");
+        dibujar(cx);
+        cx.update(|window, cx| assert!(window.has_active_dialog(cx)));
+
+        // Escape cierra el diálogo conservando el cambio ya aplicado y persistido.
+        cx.simulate_keystrokes("escape");
+        dibujar(cx);
+        cx.update(|window, cx| assert!(!window.has_active_dialog(cx)));
+        assert_eq!(
+            store.read_with(cx, |s, _| s.configuracion().apariencia.estilo_bordes),
+            EstiloBordes::Cuadrado
+        );
+        assert_eq!(
+            Configuracion::cargar(&dir)
+                .unwrap()
+                .apariencia
+                .estilo_bordes,
+            EstiloBordes::Cuadrado
+        );
+        cx.read(|cx| assert_eq!(Theme::global(cx).radius, px(0.)));
+    }
 }

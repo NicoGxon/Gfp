@@ -53,8 +53,8 @@ impl GeometriaConfiguracion {
             sidebar_max,
         );
 
-        // Reserva espacio proporcional para título, pie y márgenes del diálogo.
-        let reserva_vertical = px(72.) + rem * 7.5;
+        // Reserva espacio proporcional para título y márgenes del diálogo.
+        let reserva_vertical = px(56.) + rem * 4.5;
         let alto_disponible = (viewport_h - reserva_vertical).max(viewport_h.min(px(180.)));
         let alto_ideal = Self::ALTO_IDEAL_REMS.to_pixels(rem).max(px(360.));
         let alto_panel = alto_disponible.min(alto_ideal).max(px(1.));
@@ -85,7 +85,7 @@ mod tests {
         assert_eq!(g.ancho_dialogo, px(912.));
         assert_eq!(g.sidebar_ancho, px(216.));
         assert_eq!(g.sidebar_rango, px(176.)..px(300.));
-        assert!(g.alto_panel <= px(528.));
+        assert_eq!(g.alto_panel, px(592.));
         assert!(g.max_ancho_selector <= px(256.));
     }
 
