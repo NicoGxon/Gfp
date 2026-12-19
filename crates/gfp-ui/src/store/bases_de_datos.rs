@@ -7,9 +7,41 @@ use gpui_kit::Context;
 
 use super::{AppStore, AppStoreEvent};
 
+/// Extrae un nombre legible de la base de datos a partir de su ruta.
+/// Omite la carpeta y la extensión `.db` (insensible a mayúsculas).
+pub fn nombre_base_datos(ruta: &str) -> String {
+    let limpio = ruta.trim();
+    if limpio.is_empty() {
+        return String::new();
+    }
+    if limpio.eq_ignore_ascii_case(":memory:") {
+        return "Memoria".to_owned();
+    }
+
+    let path = Path::new(limpio);
+    let tiene_ext_db = path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("db"));
+    let segmento = if tiene_ext_db {
+        path.file_stem()
+    } else {
+        path.file_name()
+    };
+
+    segmento
+        .map(|s| s.to_string_lossy().into_owned())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| limpio.to_owned())
+}
+
 impl AppStore {
     pub fn ruta_db(&self) -> &str {
         &self.ruta_db
+    }
+
+    pub fn nombre_db(&self) -> String {
+        nombre_base_datos(&self.ruta_db)
     }
 
     pub fn es_base_datos_activa(&self, ruta: &Path) -> bool {

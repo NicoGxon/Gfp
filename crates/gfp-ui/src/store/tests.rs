@@ -1054,3 +1054,54 @@ fn store_gestiona_deudas_en_cuotas_y_resumen_mas_alla_de_seis_meses(cx: &mut Tes
         assert_eq!(pres.movimientos_pendientes_excluidos, 1);
     });
 }
+
+#[test]
+fn nombre_base_datos_extrae_nombre_legible_para_cada_caso() {
+    use super::bases_de_datos::nombre_base_datos;
+
+    assert_eq!(
+        nombre_base_datos("/home/user/.local/share/gfp/databases/principal.db"),
+        "principal"
+    );
+    assert_eq!(
+        nombre_base_datos(".gfp-dev/databases/negocio.DB"),
+        "negocio"
+    );
+    assert_eq!(nombre_base_datos("personal.db"), "personal");
+    assert_eq!(
+        nombre_base_datos("/tmp/finanzas.sqlite"),
+        "finanzas.sqlite"
+    );
+    assert_eq!(nombre_base_datos(":memory:"), "Memoria");
+    assert_eq!(nombre_base_datos(":MEMORY:"), "Memoria");
+    assert_eq!(nombre_base_datos("   "), "");
+    assert_eq!(nombre_base_datos(""), "");
+}
+
+#[gpui_kit::test]
+fn nombre_db_en_store_se_actualiza_al_crear_renombrar_y_cambiar(cx: &mut TestAppContext) {
+    let tmp = tempdir().unwrap();
+    let (dir, store) = abrir_store(tmp.path(), cx);
+    let ruta_principal = dir.db_por_defecto();
+
+    store.read_with(cx, |s, _| {
+        assert_eq!(s.nombre_db(), "principal");
+    });
+
+    let ruta_negocio = store
+        .update(cx, |s, cx| {
+            let ruta = s.crear_base_datos("negocio", cx).unwrap();
+            assert_eq!(s.nombre_db(), "negocio");
+            ruta
+        });
+
+    store.update(cx, |s, cx| {
+        s.renombrar_base_datos(&ruta_negocio, "empresa", cx).unwrap();
+        assert_eq!(s.nombre_db(), "empresa");
+    });
+
+    store.update(cx, |s, cx| {
+        s.cambiar_base_datos(ruta_principal, cx).unwrap();
+        assert_eq!(s.nombre_db(), "principal");
+    });
+}

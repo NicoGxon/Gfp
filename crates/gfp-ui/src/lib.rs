@@ -59,6 +59,8 @@ pub fn ejecutar(
             };
 
             let store = cx.new(|_| store_inicial);
+            let titulo_inicial =
+                crate::components::title_bar::titulo_ventana(&store.read(cx).nombre_db());
 
             tracing::debug!(
                 ancho_px = f32::from(tamano_ventana.width),
@@ -73,7 +75,7 @@ pub fn ejecutar(
                     cx,
                 ))),
                 titlebar: Some(TitlebarOptions {
-                    title: Some("GFP - Gestor de Finanzas Personales".into()),
+                    title: Some(titulo_inicial.into()),
                     ..TitleBar::title_bar_options()
                 }),
                 app_id: Some("gfp".into()),

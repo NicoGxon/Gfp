@@ -8,7 +8,9 @@ pub mod list;
 pub mod money_input;
 pub mod page_header;
 pub mod stat_card;
+pub mod title_bar;
 
 pub use list::{EmptyState, RowActions};
 pub use page_header::PageHeader;
 pub use stat_card::StatCard;
+pub use title_bar::GfpTitleBar;

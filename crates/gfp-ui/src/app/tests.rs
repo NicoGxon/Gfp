@@ -502,13 +502,44 @@ fn barra_de_titulo_muestra_logo_de_la_aplicacion(cx: &mut TestAppContext) {
     let store = cx.new(|_| store);
 
     cx.update(gpui_kit::init);
-    let (_app, cx) = cx.add_window_view(|_, cx| GfpApp::new(store, cx));
+    let (app, cx) = cx.add_window_view(|_, cx| GfpApp::new(store.clone(), cx));
     cx.simulate_resize(size(px(1250.), px(900.)));
     dibujar(cx);
 
+    let altura = crate::components::title_bar::altura_barra_titulo(px(16.));
     let logo = cx
         .debug_bounds("gfp-logo")
         .expect("debe renderizar el logo en la barra de título");
+    let nombre_db = cx
+        .debug_bounds("title-bar-db-name")
+        .expect("debe renderizar el nombre de la base de datos");
     assert!(logo.size.width > px(0.) && logo.size.height > px(0.));
-    assert!(logo.bottom() <= px(34.));
+    assert!(logo.bottom() <= altura);
+    assert!(nombre_db.size.width > px(0.) && nombre_db.size.height > px(0.));
+    assert!(nombre_db.bottom() <= altura);
+    assert_eq!(
+        app.read_with(cx, |a, _| a.titulo_ventana_actual.clone()),
+        "GFP · Memoria"
+    );
+
+    let ruta_negocio = store.update(cx, |s, cx| s.crear_base_datos("negocio", cx).unwrap());
+    dibujar(cx);
+    assert_eq!(
+        app.read_with(cx, |a, _| a.titulo_ventana_actual.clone()),
+        "GFP · negocio"
+    );
+    assert!(cx.debug_bounds("gfp-logo").is_some());
+    assert!(cx.debug_bounds("title-bar-db-name").is_some());
+
+    store.update(cx, |s, cx| {
+        s.renombrar_base_datos(&ruta_negocio, "empresa", cx)
+            .unwrap()
+    });
+    dibujar(cx);
+    assert_eq!(
+        app.read_with(cx, |a, _| a.titulo_ventana_actual.clone()),
+        "GFP · empresa"
+    );
+    assert!(cx.debug_bounds("gfp-logo").is_some());
+    assert!(cx.debug_bounds("title-bar-db-name").is_some());
 }

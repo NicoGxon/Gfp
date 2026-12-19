@@ -3,12 +3,14 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::sidebar::{
     Sidebar, SidebarGroup, SidebarItem, SidebarMenu, SidebarMenuItem,
 };
-use gpui_kit::component::{ActiveTheme, Icon, StyledExt, TitleBar, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
+use crate::components::GfpTitleBar;
 use crate::components::escala::{limite_en_viewport, rem_seguro};
 use crate::components::form::error_banner;
+use crate::components::title_bar::titulo_ventana;
 use crate::store::{AppStore, AppStoreEvent};
 use crate::views::{
     CatalogosView, CuentasView, MovimientosView, PresupuestoView, ResumenEvent, ResumenView,
@@ -17,9 +19,6 @@ use crate::views::{
 
 #[cfg(all(test, debug_assertions))]
 mod tests;
-
-const LOGO_GFP_SVG: &[u8] =
-    include_bytes!("../../../assets/logos/gfp-firma-verde-marfil-simbolo.svg");
 
 fn icono_seccion(seccion: Seccion) -> IconName {
     match seccion {
@@ -35,6 +34,7 @@ pub struct GfpApp {
     store: Entity<AppStore>,
     seccion_activa: Seccion,
     sidebar_collapsed: bool,
+    titulo_ventana_actual: String,
     resumen: Entity<ResumenView>,
     movimientos: Entity<MovimientosView>,
     presupuesto: Entity<PresupuestoView>,
@@ -88,6 +88,7 @@ impl GfpApp {
             .configuracion()
             .apariencia
             .sidebar_colapsada_inicio;
+        let titulo_ventana_actual = titulo_ventana(&store.read(cx).nombre_db());
 
         tracing::debug!(
             seccion_inicial = ?seccion_activa,
@@ -99,6 +100,7 @@ impl GfpApp {
             store,
             seccion_activa,
             sidebar_collapsed,
+            titulo_ventana_actual,
             resumen,
             movimientos,
             presupuesto,
@@ -131,7 +133,13 @@ impl GfpApp {
 impl Render for GfpApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let ultimo_error = self.store.read(cx).ultimo_error().map(str::to_string);
+        let nombre_db = self.store.read(cx).nombre_db();
         let ruta_db = self.store.read(cx).ruta_db().to_string();
+        let titulo = titulo_ventana(&nombre_db);
+        if self.titulo_ventana_actual != titulo {
+            window.set_window_title(&titulo);
+            self.titulo_ventana_actual = titulo;
+        }
         let store_cfg = self.store.clone();
 
         let (etiqueta, icono) = if self.sidebar_collapsed {
@@ -177,46 +185,7 @@ impl Render for GfpApp {
             .footer(configuracion);
 
         let theme = cx.theme();
-        let title_bar = TitleBar::new().child(
-            h_flex()
-                .flex_1()
-                .min_w_0()
-                .overflow_hidden()
-                .items_center()
-                .gap_2()
-                .child(
-                    h_flex()
-                        .debug_selector(|| "gfp-logo".into())
-                        .size(px(22.))
-                        .flex_shrink_0()
-                        .items_center()
-                        .justify_center()
-                        .rounded(theme.radius)
-                        .bg(theme.primary)
-                        .child(
-                            Icon::default()
-                                .data(LOGO_GFP_SVG)
-                                .size(px(18.))
-                                .text_color(theme.primary_foreground),
-                        ),
-                )
-                .child(
-                    div()
-                        .flex_shrink_0()
-                        .text_sm()
-                        .font_semibold()
-                        .text_color(theme.foreground)
-                        .child("GFP - Gestor de Finanzas Personales"),
-                )
-                .child(
-                    div()
-                        .min_w_0()
-                        .truncate()
-                        .text_xs()
-                        .text_color(theme.muted_foreground)
-                        .child(format!("({})", ruta_db)),
-                ),
-        );
+        let title_bar = GfpTitleBar::new(nombre_db, ruta_db);
 
         v_flex()
             .size_full()
