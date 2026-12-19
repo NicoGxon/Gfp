@@ -17,6 +17,12 @@ const TEMAS_EMBEBIDOS_JSON: &[&str] = &[
     include_str!("../../../../assets/themes/nord.json"),
     include_str!("../../../../assets/themes/one.json"),
     include_str!("../../../../assets/themes/ayu.json"),
+    include_str!("../../../../assets/themes/tokyo-night.json"),
+    include_str!("../../../../assets/themes/dracula.json"),
+    include_str!("../../../../assets/themes/rose-pine.json"),
+    include_str!("../../../../assets/themes/solarized.json"),
+    include_str!("../../../../assets/themes/everforest.json"),
+    include_str!("../../../../assets/themes/monokai.json"),
     include_str!("../../../../assets/themes/neon.json"),
 ];
 
@@ -243,6 +249,16 @@ mod tests {
                 "Ayu Dark",
                 "Ayu Mirage",
                 "Ayu Light",
+                "Tokyo Night",
+                "Tokyo Night Light",
+                "Dracula",
+                "Rosé Pine",
+                "Rosé Pine Dawn",
+                "Solarized Dark",
+                "Solarized Light",
+                "Everforest Dark",
+                "Everforest Light",
+                "Monokai Pro",
                 "Neon"
             ]
         );
