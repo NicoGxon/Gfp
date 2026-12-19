@@ -5,11 +5,36 @@ use gpui_kit::component::setting::{SettingField, SettingItem, SettingPage};
 use gpui_kit::component::{ActiveTheme, Sizable};
 use gpui_kit::*;
 
-use crate::apariencia::CatalogoApariencia;
+use crate::apariencia::{CatalogoApariencia, TemaDisponible};
 use crate::store::{AppStore, AppStoreEvent};
 
 use super::campos::{Campos, abrir_carpeta, grupo};
 use super::sesion::aplicar_preferencia_en_ventana;
+
+fn agrupar_temas(temas: &[TemaDisponible]) -> Vec<(&'static str, Vec<(String, String)>)> {
+    let mut oscuros = Vec::new();
+    let mut claros = Vec::new();
+    let mut personalizados = Vec::new();
+
+    for tema in temas {
+        if tema.es_usuario {
+            personalizados.push((tema.nombre.clone(), format!("{} (usuario)", tema.nombre)));
+        } else if tema.es_oscuro() {
+            oscuros.push((tema.nombre.clone(), tema.nombre.clone()));
+        } else {
+            claros.push((tema.nombre.clone(), tema.nombre.clone()));
+        }
+    }
+
+    [
+        ("Oscuros", oscuros),
+        ("Claros", claros),
+        ("Personalizados", personalizados),
+    ]
+    .into_iter()
+    .filter(|(_, opciones)| !opciones.is_empty())
+    .collect()
+}
 
 pub(super) fn pagina(
     campos: &Campos,
@@ -17,21 +42,13 @@ pub(super) fn pagina(
     window: &mut Window,
     cx: &mut App,
 ) -> SettingPage {
-    let (opciones_temas, fuentes_ui, fuentes_mono) = {
+    let (grupos_temas, fuentes_ui, fuentes_mono) = {
         let catalogo = cx.global::<CatalogoApariencia>();
-        let temas = catalogo
-            .temas
-            .iter()
-            .map(|t| {
-                let etiqueta = if t.es_usuario {
-                    format!("{} (usuario)", t.nombre)
-                } else {
-                    t.nombre.clone()
-                };
-                (t.nombre.clone(), etiqueta)
-            })
-            .collect::<Vec<_>>();
-        (temas, catalogo.fuentes_ui.clone(), catalogo.fuentes_mono.clone())
+        (
+            agrupar_temas(&catalogo.temas),
+            catalogo.fuentes_ui.clone(),
+            catalogo.fuentes_mono.clone(),
+        )
     };
 
     let opciones_fuente = |familias: &[String]| {
@@ -49,9 +66,9 @@ pub(super) fn pagina(
         &["Apariencia"],
         [
             campos
-                .selector(
+                .selector_agrupado(
                     "Tema de color",
-                    opciones_temas,
+                    grupos_temas,
                     |p| p.apariencia.tema.clone(),
                     |p, v| p.apariencia.tema = v,
                 )
@@ -248,5 +265,65 @@ impl Render for ControlTamanoFuente {
                     .text_color(cx.theme().muted_foreground)
                     .child("px"),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::rc::Rc;
+
+    use gpui_kit::component::theme::{ThemeConfig, ThemeMode};
+
+    use super::agrupar_temas;
+    use crate::apariencia::TemaDisponible;
+
+    fn tema_prueba(nombre: &str, mode: ThemeMode, es_usuario: bool) -> TemaDisponible {
+        let mut config = ThemeConfig::default();
+        config.name = nombre.to_string().into();
+        config.mode = mode;
+        TemaDisponible {
+            nombre: nombre.to_string(),
+            es_usuario,
+            config: Rc::new(config),
+        }
+    }
+
+    #[test]
+    fn agrupa_temas_por_modo_y_personalizados() {
+        let temas = vec![
+            tema_prueba("Light", ThemeMode::Light, false),
+            tema_prueba("Dark", ThemeMode::Dark, false),
+            tema_prueba("Catppuccin Mocha", ThemeMode::Dark, false),
+            tema_prueba("Catppuccin Latte", ThemeMode::Light, false),
+        ];
+
+        let grupos = agrupar_temas(&temas);
+        assert_eq!(grupos.len(), 2);
+        assert_eq!(grupos[0].0, "Oscuros");
+        assert_eq!(
+            grupos[0].1,
+            vec![
+                ("Dark".into(), "Dark".into()),
+                ("Catppuccin Mocha".into(), "Catppuccin Mocha".into()),
+            ]
+        );
+        assert_eq!(grupos[1].0, "Claros");
+        assert_eq!(
+            grupos[1].1,
+            vec![
+                ("Light".into(), "Light".into()),
+                ("Catppuccin Latte".into(), "Catppuccin Latte".into()),
+            ]
+        );
+
+        let mut con_usuario = temas;
+        con_usuario.push(tema_prueba("Mi Tema", ThemeMode::Dark, true));
+        let grupos = agrupar_temas(&con_usuario);
+        assert_eq!(grupos.len(), 3);
+        assert_eq!(grupos[2].0, "Personalizados");
+        assert_eq!(
+            grupos[2].1,
+            vec![("Mi Tema".into(), "Mi Tema (usuario)".into())]
+        );
     }
 }

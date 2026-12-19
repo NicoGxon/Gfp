@@ -9,6 +9,7 @@ use gpui_kit::component::theme::Theme;
 use gpui_kit::{App, BorrowAppContext, px};
 
 pub(crate) use catalogo::CatalogoApariencia;
+pub(crate) use temas::TemaDisponible;
 
 pub(crate) fn inicializar(directorio: &DirectorioApp, config: &AparienciaConfig, cx: &mut App) {
     fuentes::registrar_fuentes_embebidas(cx);

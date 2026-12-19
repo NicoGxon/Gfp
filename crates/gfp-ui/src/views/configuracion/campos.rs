@@ -39,6 +39,11 @@ impl Confirmadores {
     }
 }
 
+struct GrupoSelector<T> {
+    titulo: Option<SharedString>,
+    entradas: Vec<(T, SharedString)>,
+}
+
 /// Los controles operan sobre el store y pueden restablecerse a los valores de apertura.
 pub(super) struct Campos {
     pub inicial: Configuracion,
@@ -80,33 +85,86 @@ impl Campos {
         leer: fn(&Configuracion) -> T,
         escribir: fn(&mut Configuracion, T),
     ) -> SettingItem {
+        let entradas = opciones
+            .into_iter()
+            .map(|(valor, etiqueta)| (valor, etiqueta.into()))
+            .collect();
+        self.selector_con_grupos(
+            titulo,
+            vec![GrupoSelector {
+                titulo: None,
+                entradas,
+            }],
+            leer,
+            escribir,
+        )
+    }
+
+    pub fn selector_agrupado<T, E, G>(
+        &self,
+        titulo: &'static str,
+        grupos: G,
+        leer: fn(&Configuracion) -> T,
+        escribir: fn(&mut Configuracion, T),
+    ) -> SettingItem
+    where
+        T: PartialEq + Clone + 'static,
+        E: Into<SharedString>,
+        G: IntoIterator<Item = (&'static str, Vec<(T, E)>)>,
+    {
+        let grupos = grupos
+            .into_iter()
+            .filter(|(_, opciones)| !opciones.is_empty())
+            .map(|(encabezado, opciones)| GrupoSelector {
+                titulo: Some(encabezado.into()),
+                entradas: opciones
+                    .into_iter()
+                    .map(|(valor, etiqueta)| (valor, etiqueta.into()))
+                    .collect(),
+            })
+            .collect();
+        self.selector_con_grupos(titulo, grupos, leer, escribir)
+    }
+
+    fn selector_con_grupos<T: PartialEq + Clone + 'static>(
+        &self,
+        titulo: &'static str,
+        grupos: Vec<GrupoSelector<T>>,
+        leer: fn(&Configuracion) -> T,
+        escribir: fn(&mut Configuracion, T),
+    ) -> SettingItem {
         // Las opciones se comparan por valor, no por etiqueta visible.
-        let entradas: Rc<Vec<(T, SharedString)>> = Rc::new(
-            opciones
-                .into_iter()
-                .map(|(valor, etiqueta)| (valor, etiqueta.into()))
-                .collect(),
-        );
-        let etiquetas: Vec<_> = entradas.iter().map(|(_, texto)| texto.clone()).collect();
+        let grupos: Rc<Vec<GrupoSelector<T>>> = Rc::new(grupos);
+        let etiquetas: Vec<_> = grupos
+            .iter()
+            .flat_map(|grupo| {
+                grupo
+                    .titulo
+                    .iter()
+                    .cloned()
+                    .chain(grupo.entradas.iter().map(|(_, texto)| texto.clone()))
+            })
+            .collect();
         let valor_inicial = leer(&self.inicial);
 
         let store_render = self.store.clone();
         let store_dirty = self.store.clone();
         let actualizar = Rc::new(self.escritor(escribir));
         let actualizar_reset = Rc::clone(&actualizar);
-        let entradas_render = Rc::clone(&entradas);
+        let grupos_render = Rc::clone(&grupos);
         let inicial_dirty = valor_inicial.clone();
 
         let campo = SettingField::render(move |options, window, cx| {
             let visible = configuracion_visible(store_render.read(cx).configuracion(), cx);
             let actual = leer(&visible);
-            let etiqueta_actual = entradas_render
+            let etiqueta_actual = grupos_render
                 .iter()
+                .flat_map(|grupo| grupo.entradas.iter())
                 .find(|(valor, _)| *valor == actual)
                 .map(|(_, texto)| texto.clone())
                 .unwrap_or_else(|| "Sin selección".into());
 
-            let entradas_menu = Rc::clone(&entradas_render);
+            let grupos_menu = Rc::clone(&grupos_render);
             let actualizar_menu = Rc::clone(&actualizar);
             let vertical = options.layout() == Axis::Vertical;
 
@@ -124,7 +182,7 @@ impl Campos {
                 .label(etiqueta_actual)
                 .dropdown_caret(true)
                 .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, window, _| {
-                    construir_menu_selector(menu, window, &entradas_menu, &actual, &actualizar_menu)
+                    construir_menu_selector(menu, window, &grupos_menu, &actual, &actualizar_menu)
                 })
         })
         .on_reset(
@@ -174,22 +232,35 @@ impl Campos {
 fn construir_menu_selector<T: PartialEq + Clone + 'static>(
     mut menu: PopupMenu,
     window: &Window,
-    entradas: &[(T, SharedString)],
+    grupos: &[GrupoSelector<T>],
     actual: &T,
     actualizar: &Rc<impl Fn(T, &mut Window, &mut App) + 'static>,
 ) -> PopupMenu {
+    let tope = if grupos.len() > 1 {
+        rems(18.)
+    } else {
+        rems(15.)
+    };
     menu = menu
-        .max_h(altura_maxima_menu(window, rems(15.)))
+        .max_h(altura_maxima_menu(window, tope))
         .scrollable(true);
-    for (valor, etiqueta) in entradas {
-        let seleccionado = valor == actual;
-        let valor = valor.clone();
-        let actualizar = Rc::clone(actualizar);
-        menu = menu.item(
-            PopupMenuItem::new(etiqueta.clone())
-                .checked(seleccionado)
-                .on_click(move |_, window, cx| actualizar(valor.clone(), window, cx)),
-        );
+    for (indice, grupo) in grupos.iter().enumerate() {
+        if indice > 0 {
+            menu = menu.separator();
+        }
+        if let Some(titulo) = &grupo.titulo {
+            menu = menu.label(titulo.clone());
+        }
+        for (valor, etiqueta) in &grupo.entradas {
+            let seleccionado = valor == actual;
+            let valor = valor.clone();
+            let actualizar = Rc::clone(actualizar);
+            menu = menu.item(
+                PopupMenuItem::new(etiqueta.clone())
+                    .checked(seleccionado)
+                    .on_click(move |_, window, cx| actualizar(valor.clone(), window, cx)),
+            );
+        }
     }
     menu
 }

@@ -53,6 +53,7 @@
     "warning.active.background": "#e6b84d",
     "warning.foreground": "#090b12",
     "info.background": "#38bdf8",
-    "info.foreground": "#090b12"
+    "info.foreground": "#090b12",
+    "chart.5": "#c084fc"
   }
 }
