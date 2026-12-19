@@ -398,7 +398,7 @@ fn situacion_y_proyeccion_compensan_sumas_intermedias_en_rango_amplio() {
         hoy,
         cop(),
         &[],
-        &[categoria_salida.clone()],
+        std::slice::from_ref(&categoria_salida),
         &hasta_min,
     )
     .unwrap();
