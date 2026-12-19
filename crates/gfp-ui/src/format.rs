@@ -2,7 +2,8 @@ use chrono::Local;
 use gfp_config::FormatoNumero;
 use gfp_dominio::entidades::{
     ClasificacionTransaccion, DireccionFlujo, EstadoEjecucionPresupuesto, EstadoTransaccion,
-    Moneda, NaiveDate, PeriodoMensual, TipoCuenta, TotalesFlujoPresupuesto,
+    Moneda, Movimiento, NaiveDate, PeriodoMensual, ProgresoDeuda, TipoCuenta,
+    TotalesFlujoPresupuesto,
 };
 
 pub fn formatear_dinero(monto: i64, moneda: &Moneda, formato: FormatoNumero) -> String {
@@ -318,6 +319,86 @@ pub fn mensaje_pendientes_excluidos(cantidad: usize, compacto: bool) -> Option<S
     })
 }
 
+pub fn etiqueta_conteo_pagos(cuotas_pagadas: u16) -> String {
+    if cuotas_pagadas == 1 {
+        "1 pago".to_string()
+    } else {
+        format!("{cuotas_pagadas} pagos")
+    }
+}
+
+pub fn formatear_plazo_cuotas(mov: &Movimiento) -> Option<String> {
+    mov.periodo_inicio_cuotas().map(|inicio| {
+        let fin = mov.periodo_fin_estipulado();
+        if inicio == fin {
+            formatear_periodo(inicio)
+        } else {
+            format!("{} – {}", formatear_periodo(inicio), formatear_periodo(fin))
+        }
+    })
+}
+
+pub fn etiqueta_deuda_vinculada(deuda: &Movimiento) -> String {
+    if deuda.descripcion.is_empty() {
+        format!("Deuda #{}", deuda.id)
+    } else {
+        format!("#{} · {}", deuda.id, deuda.descripcion)
+    }
+}
+
+pub fn etiqueta_pago_deuda(deuda: &Movimiento) -> String {
+    if deuda.descripcion.is_empty() {
+        format!("Pago de deuda #{}", deuda.id)
+    } else {
+        format!("Pago de deuda #{} · {}", deuda.id, deuda.descripcion)
+    }
+}
+
+pub fn subtitulo_progreso_deuda(
+    progreso: &ProgresoDeuda,
+    moneda: &Moneda,
+    formato: FormatoNumero,
+) -> Option<String> {
+    let avance = match progreso.cuotas_totales {
+        Some(total) => format!("Cuotas {}/{}", progreso.cuotas_pagadas, total),
+        None if progreso.cuotas_pagadas > 0 => etiqueta_conteo_pagos(progreso.cuotas_pagadas),
+        None => return None,
+    };
+    if progreso.saldada() {
+        return Some(format!("Saldada · {avance}"));
+    }
+    let restante = formatear_dinero(progreso.saldo_pendiente, moneda, formato);
+    Some(format!("{avance} · Restan {restante}"))
+}
+
+pub fn sugerir_descripcion_pago(deuda: &Movimiento, progreso: Option<ProgresoDeuda>) -> String {
+    let base = if deuda.descripcion.is_empty() {
+        format!("deuda #{}", deuda.id)
+    } else {
+        deuda.descripcion.clone()
+    };
+    match progreso.and_then(|p| {
+        p.cuotas_totales
+            .map(|total| (p.cuotas_pagadas.saturating_add(1), total))
+    }) {
+        Some((siguiente, total)) => format!("Cuota {siguiente}/{total} · {base}"),
+        None => format!("Pago · {base}"),
+    }
+}
+
+pub fn parsear_cuotas_opcional(texto: &str) -> Result<Option<u16>, &'static str> {
+    let limpio = texto.trim();
+    if limpio.is_empty() {
+        return Ok(None);
+    }
+    let valor: u16 = limpio
+        .parse()
+        .ok()
+        .filter(|&v| v > 0)
+        .ok_or("Las cuotas deben ser un número entero mayor que cero.")?;
+    Ok(Some(valor))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -502,5 +583,129 @@ mod tests {
         assert_eq!(formatear_escala_monetaria(1_200_000, 0, ComaDecimal), "1,2 M");
         assert_eq!(formatear_escala_monetaria(1_200_000, 2, ComaDecimal), "12 mil");
         assert_eq!(formatear_escala_monetaria(1, 2, PuntoDecimal), "0.01");
+    }
+
+    #[test]
+    fn helpers_de_deudas_y_cuotas() {
+        use gfp_dominio::entidades::{CuentaId, Dinero, MovimientoId};
+
+        let cop = Moneda {
+            codigo: "COP".into(),
+            decimales: 0,
+        };
+        let mut deuda = Movimiento {
+            id: MovimientoId(7),
+            fecha: NaiveDate::from_ymd_opt(2026, 1, 15).unwrap(),
+            monto: Dinero {
+                monto: 300_000,
+                moneda: cop.clone(),
+            },
+            cuenta_id: CuentaId(1),
+            categoria_id: None,
+            transaccion: ClasificacionTransaccion::Gasto,
+            tipo: DireccionFlujo::Salida,
+            descripcion: String::new(),
+            estado: EstadoTransaccion::Pendiente,
+            movimiento_asociado_id: None,
+            deuda_id: None,
+            cuotas_totales: None,
+        };
+
+        assert_eq!(etiqueta_conteo_pagos(0), "0 pagos");
+        assert_eq!(etiqueta_conteo_pagos(1), "1 pago");
+        assert_eq!(etiqueta_conteo_pagos(3), "3 pagos");
+
+        assert_eq!(formatear_plazo_cuotas(&deuda), None);
+        deuda.cuotas_totales = Some(1);
+        assert_eq!(
+            formatear_plazo_cuotas(&deuda).as_deref(),
+            Some("Febrero 2026")
+        );
+        deuda.cuotas_totales = Some(3);
+        assert_eq!(
+            formatear_plazo_cuotas(&deuda).as_deref(),
+            Some("Febrero 2026 – Abril 2026")
+        );
+
+        assert_eq!(etiqueta_deuda_vinculada(&deuda), "Deuda #7");
+        assert_eq!(etiqueta_pago_deuda(&deuda), "Pago de deuda #7");
+        assert_eq!(sugerir_descripcion_pago(&deuda, None), "Pago · deuda #7");
+
+        deuda.descripcion = "Portátil".into();
+        assert_eq!(etiqueta_deuda_vinculada(&deuda), "#7 · Portátil");
+        assert_eq!(etiqueta_pago_deuda(&deuda), "Pago de deuda #7 · Portátil");
+
+        let prog_libre_sin_pagos = ProgresoDeuda {
+            monto_total: 300_000,
+            monto_pagado: 0,
+            saldo_pendiente: 300_000,
+            excedente: 0,
+            cuotas_pagadas: 0,
+            cuotas_totales: None,
+        };
+        assert_eq!(
+            subtitulo_progreso_deuda(&prog_libre_sin_pagos, &cop, ComaDecimal),
+            None
+        );
+
+        let prog_libre_un_pago = ProgresoDeuda {
+            monto_pagado: 100_000,
+            saldo_pendiente: 200_000,
+            cuotas_pagadas: 1,
+            ..prog_libre_sin_pagos
+        };
+        assert_eq!(
+            subtitulo_progreso_deuda(&prog_libre_un_pago, &cop, ComaDecimal).as_deref(),
+            Some("1 pago · Restan 200.000 COP")
+        );
+
+        let prog_cuotas = ProgresoDeuda {
+            monto_pagado: 100_000,
+            saldo_pendiente: 200_000,
+            cuotas_pagadas: 1,
+            cuotas_totales: Some(3),
+            ..prog_libre_sin_pagos
+        };
+        assert_eq!(
+            subtitulo_progreso_deuda(&prog_cuotas, &cop, ComaDecimal).as_deref(),
+            Some("Cuotas 1/3 · Restan 200.000 COP")
+        );
+        assert_eq!(
+            sugerir_descripcion_pago(&deuda, Some(prog_cuotas)),
+            "Cuota 2/3 · Portátil"
+        );
+
+        let prog_saldada = ProgresoDeuda {
+            monto_pagado: 300_000,
+            saldo_pendiente: 0,
+            cuotas_pagadas: 3,
+            cuotas_totales: Some(3),
+            ..prog_libre_sin_pagos
+        };
+        assert_eq!(
+            subtitulo_progreso_deuda(&prog_saldada, &cop, ComaDecimal).as_deref(),
+            Some("Saldada · Cuotas 3/3")
+        );
+
+        let prog_max = ProgresoDeuda {
+            cuotas_pagadas: u16::MAX,
+            cuotas_totales: Some(u16::MAX),
+            ..prog_saldada
+        };
+        assert_eq!(
+            sugerir_descripcion_pago(&deuda, Some(prog_max)),
+            "Cuota 65535/65535 · Portátil"
+        );
+
+        assert_eq!(parsear_cuotas_opcional(""), Ok(None));
+        assert_eq!(parsear_cuotas_opcional("   "), Ok(None));
+        assert_eq!(parsear_cuotas_opcional(" 12 "), Ok(Some(12)));
+        for invalido in ["0", "-1", "abc", "70000"] {
+            assert_eq!(
+                parsear_cuotas_opcional(invalido),
+                Err("Las cuotas deben ser un número entero mayor que cero."),
+                "valor={invalido}"
+            );
+        }
     }
 }

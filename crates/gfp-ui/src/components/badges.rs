@@ -71,21 +71,9 @@ pub fn color_diferencia_presupuesto(diferencia: i64, neutro: Hsla, cx: &App) -> 
     }
 }
 
-pub fn barra_progreso_presupuesto(
-    porcentaje: Option<f64>,
-    estado: EstadoEjecucionPresupuesto,
-    cx: &App,
-) -> Div {
+pub fn barra_progreso(porcentaje: f64, color: Hsla, cx: &App) -> Div {
     let theme = cx.theme();
-    let fraccion = porcentaje
-        .map(|p| (p / 100.0).clamp(0.0, 1.0) as f32)
-        .unwrap_or(0.0);
-    let color = match estado {
-        EstadoEjecucionPresupuesto::EnRango => theme.success,
-        EstadoEjecucionPresupuesto::Atencion => theme.warning,
-        EstadoEjecucionPresupuesto::Excedido => theme.danger,
-        EstadoEjecucionPresupuesto::SinPresupuesto => theme.muted_foreground,
-    };
+    let fraccion = (porcentaje / 100.0).clamp(0.0, 1.0) as f32;
 
     div()
         .h(rems(0.375))
@@ -100,4 +88,20 @@ pub fn barra_progreso_presupuesto(
                 .rounded(theme.radius)
                 .bg(color),
         )
+}
+
+pub fn barra_progreso_presupuesto(
+    porcentaje: Option<f64>,
+    estado: EstadoEjecucionPresupuesto,
+    cx: &App,
+) -> Div {
+    let theme = cx.theme();
+    let color = match estado {
+        EstadoEjecucionPresupuesto::EnRango => theme.success,
+        EstadoEjecucionPresupuesto::Atencion => theme.warning,
+        EstadoEjecucionPresupuesto::Excedido => theme.danger,
+        EstadoEjecucionPresupuesto::SinPresupuesto => theme.muted_foreground,
+    };
+
+    barra_progreso(porcentaje.unwrap_or(0.0), color, cx)
 }

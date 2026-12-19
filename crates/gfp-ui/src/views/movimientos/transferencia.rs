@@ -1,5 +1,6 @@
 use super::campos::CamposOperacion;
 use chrono::Local;
+use gfp_config::FormatoNumero;
 use gfp_dominio::entidades::{Cuenta, Movimiento, MovimientoId, ProgresoDeuda, TipoCuenta};
 use gfp_dominio::servicios::transferencia_servicio::SolicitudTransferencia;
 use gpui_kit::component::input::{Input, InputState};
@@ -9,7 +10,9 @@ use gpui_kit::*;
 
 use crate::components::dialogs::{ANCHO_FORMULARIO, FormularioDialog, abrir_dialog_formulario};
 use crate::components::form::{desplegable, error_banner, fila_campos, form_field};
-use crate::format::{formatear_dinero, formatear_monto_editable};
+use crate::format::{
+    etiqueta_conteo_pagos, formatear_dinero, formatear_monto_editable, sugerir_descripcion_pago,
+};
 use crate::store::AppStore;
 
 pub struct TransferenciaForm {
@@ -41,35 +44,10 @@ impl TransferenciaForm {
             let formato_cfg = s.configuracion().formato.clone();
 
             if let Some(deuda) = deuda_inicial {
-                let destino_idx = cuentas
-                    .iter()
-                    .position(|c| c.id == deuda.cuenta_id)
-                    .unwrap_or(0);
-                // Preferir una cuenta líquida (Banco/Efectivo) de la misma moneda como origen.
-                let origen_idx = cuentas
-                    .iter()
-                    .position(|c| {
-                        c.id != deuda.cuenta_id
-                            && c.moneda == deuda.monto.moneda
-                            && c.tipo != TipoCuenta::TarjetaCredito
-                    })
-                    .or_else(|| {
-                        cuentas
-                            .iter()
-                            .position(|c| c.id != deuda.cuenta_id && c.moneda == deuda.monto.moneda)
-                    })
-                    .unwrap_or(0);
+                let (origen_idx, destino_idx) = seleccionar_cuentas_para_deuda(&cuentas, deuda);
                 let progreso = s.progreso_deuda(deuda);
-                let monto_str = progreso
-                    .map(|p| {
-                        formatear_monto_editable(
-                            p.monto_cuota_sugerido(),
-                            deuda.monto.moneda.decimales,
-                            formato_cfg.formato_numero,
-                        )
-                    })
-                    .unwrap_or_default();
-                let desc_str = sugerir_descripcion_pago(deuda, progreso);
+                let (monto_str, desc_str) =
+                    sugerencia_pago_deuda(deuda, progreso, formato_cfg.formato_numero);
                 (
                     cuentas,
                     formato_cfg,
@@ -80,20 +58,13 @@ impl TransferenciaForm {
                     Some(deuda.id),
                 )
             } else {
-                let destino_idx = cuentas
-                    .first()
-                    .and_then(|origen| {
-                        cuentas
-                            .iter()
-                            .position(|c| c.id != origen.id && c.moneda == origen.moneda)
-                    })
-                    .unwrap_or(usize::from(cuentas.len() > 1));
+                let (origen_idx, destino_idx) = seleccionar_cuentas_por_defecto(&cuentas);
                 (
                     cuentas,
                     formato_cfg,
                     String::new(),
                     String::new(),
-                    0,
+                    origen_idx,
                     destino_idx,
                     None,
                 )
@@ -130,18 +101,21 @@ impl TransferenciaForm {
         }
     }
 
-    fn aplicar_prellenado_deuda(&mut self, deuda_id: MovimientoId, window: &mut Window, cx: &mut Context<Self>) {
+    fn aplicar_prellenado_deuda(
+        &mut self,
+        deuda_id: MovimientoId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let datos = {
             let s = self.store.read(cx);
             s.movimiento(deuda_id).and_then(|deuda| {
                 let progreso = s.progreso_deuda(deuda)?;
-                let monto_str = formatear_monto_editable(
-                    progreso.monto_cuota_sugerido(),
-                    deuda.monto.moneda.decimales,
+                Some(sugerencia_pago_deuda(
+                    deuda,
+                    Some(progreso),
                     s.formato_numero(),
-                );
-                let desc_str = sugerir_descripcion_pago(deuda, Some(progreso));
-                Some((monto_str, desc_str))
+                ))
             })
         };
         if let Some((monto_str, desc_str)) = datos {
@@ -204,50 +178,23 @@ impl TransferenciaForm {
             .deuda_id
             .filter(|id| deudas.iter().any(|(d, _)| d.id == *id));
 
-        let opciones: Vec<(Option<MovimientoId>, String)> =
-            std::iter::once((None, "Sin vincular (abono general a la tarjeta)".to_string()))
-                .chain(deudas.iter().map(|(deuda, progreso)| {
-                    let nombre = if deuda.descripcion.is_empty() {
-                        format!("Deuda #{}", deuda.id)
-                    } else {
-                        deuda.descripcion.clone()
-                    };
-                    let avance = match progreso.cuotas_totales {
-                        Some(total) => format!("{}/{} cuotas", progreso.cuotas_pagadas, total),
-                        None => format!(
-                            "{} {}",
-                            progreso.cuotas_pagadas,
-                            if progreso.cuotas_pagadas == 1 {
-                                "pago"
-                            } else {
-                                "pagos"
-                            }
-                        ),
-                    };
-                    let restante =
-                        formatear_dinero(progreso.saldo_pendiente, &deuda.monto.moneda, formato);
-                    (
-                        Some(deuda.id),
-                        format!("{nombre} · {avance} · Restan {restante}"),
-                    )
-                }))
-                .collect();
+        let opciones: Vec<(Option<MovimientoId>, String)> = std::iter::once((
+            None,
+            "Sin vincular (abono general a la tarjeta)".to_string(),
+        ))
+        .chain(deudas.iter().map(|(deuda, progreso)| {
+            (
+                Some(deuda.id),
+                formatear_opcion_deuda(deuda, progreso, formato),
+            )
+        }))
+        .collect();
 
         let detalle_seleccion = seleccion_valida.and_then(|id| {
             deudas
                 .iter()
                 .find(|(d, _)| d.id == id)
-                .map(|(deuda, progreso)| {
-                    let restante =
-                        formatear_dinero(progreso.saldo_pendiente, &deuda.monto.moneda, formato);
-                    let cuotas_txt = match progreso.cuotas_totales {
-                        Some(total) => format!("Cuotas: {}/{} · ", progreso.cuotas_pagadas, total),
-                        None => String::new(),
-                    };
-                    format!(
-                        "{cuotas_txt}Restante: {restante} · Puedes abonar más para adelantar saldo."
-                    )
-                })
+                .map(|(deuda, progreso)| formatear_ayuda_deuda(deuda, progreso, formato))
         });
 
         Some(
@@ -282,16 +229,87 @@ impl TransferenciaForm {
     }
 }
 
-fn sugerir_descripcion_pago(deuda: &Movimiento, progreso: Option<ProgresoDeuda>) -> String {
-    let base = if deuda.descripcion.is_empty() {
-        format!("deuda #{}", deuda.id)
+fn seleccionar_cuentas_para_deuda(cuentas: &[Cuenta], deuda: &Movimiento) -> (usize, usize) {
+    let destino_idx = cuentas
+        .iter()
+        .position(|c| c.id == deuda.cuenta_id)
+        .unwrap_or(0);
+    // Preferir una cuenta líquida (Banco/Efectivo) de la misma moneda como origen.
+    let origen_idx = cuentas
+        .iter()
+        .position(|c| {
+            c.id != deuda.cuenta_id
+                && c.moneda == deuda.monto.moneda
+                && c.tipo != TipoCuenta::TarjetaCredito
+        })
+        .or_else(|| {
+            cuentas
+                .iter()
+                .position(|c| c.id != deuda.cuenta_id && c.moneda == deuda.monto.moneda)
+        })
+        .unwrap_or(0);
+    (origen_idx, destino_idx)
+}
+
+fn seleccionar_cuentas_por_defecto(cuentas: &[Cuenta]) -> (usize, usize) {
+    let destino_idx = cuentas
+        .first()
+        .and_then(|origen| {
+            cuentas
+                .iter()
+                .position(|c| c.id != origen.id && c.moneda == origen.moneda)
+        })
+        .unwrap_or(usize::from(cuentas.len() > 1));
+    (0, destino_idx)
+}
+
+fn sugerencia_pago_deuda(
+    deuda: &Movimiento,
+    progreso: Option<ProgresoDeuda>,
+    formato: FormatoNumero,
+) -> (String, String) {
+    let monto_str = progreso
+        .map(|p| {
+            formatear_monto_editable(
+                p.monto_cuota_sugerido(),
+                deuda.monto.moneda.decimales,
+                formato,
+            )
+        })
+        .unwrap_or_default();
+    let desc_str = sugerir_descripcion_pago(deuda, progreso);
+    (monto_str, desc_str)
+}
+
+fn formatear_opcion_deuda(
+    deuda: &Movimiento,
+    progreso: &ProgresoDeuda,
+    formato: FormatoNumero,
+) -> String {
+    let nombre = if deuda.descripcion.is_empty() {
+        format!("Deuda #{}", deuda.id)
     } else {
         deuda.descripcion.clone()
     };
-    match progreso.and_then(|p| p.cuotas_totales.map(|total| (p.cuotas_pagadas + 1, total))) {
-        Some((siguiente, total)) => format!("Cuota {siguiente}/{total} · {base}"),
-        None => format!("Pago · {base}"),
-    }
+    let avance = match progreso.cuotas_totales {
+        Some(total) => format!("{}/{} cuotas", progreso.cuotas_pagadas, total),
+        None => etiqueta_conteo_pagos(progreso.cuotas_pagadas),
+    };
+    let restante = formatear_dinero(progreso.saldo_pendiente, &deuda.monto.moneda, formato);
+    format!("{nombre} · {avance} · Restan {restante}")
+}
+
+fn formatear_ayuda_deuda(
+    deuda: &Movimiento,
+    progreso: &ProgresoDeuda,
+    formato: FormatoNumero,
+) -> String {
+    let restante = formatear_dinero(progreso.saldo_pendiente, &deuda.monto.moneda, formato);
+    let cuotas_txt = match progreso.cuotas_totales {
+        Some(total) => format!("Cuotas: {}/{} · ", progreso.cuotas_pagadas, total),
+        None => String::new(),
+    };
+    format!("{cuotas_txt}Restante: {restante} · Puedes abonar más para adelantar saldo.")
 }
 
 impl FormularioDialog for TransferenciaForm {
@@ -458,8 +476,79 @@ mod tests {
     use gpui_kit::component::Root;
     use gpui_kit::{AppContext, Modifiers, TestAppContext, px, size};
 
-    use super::abrir_dialog_pago_deuda;
+    use super::{
+        abrir_dialog_pago_deuda, seleccionar_cuentas_para_deuda, seleccionar_cuentas_por_defecto,
+    };
     use crate::store::AppStore;
+
+    #[test]
+    fn seleccionar_cuentas_prioriza_cuenta_liquida_de_misma_moneda() {
+        use gfp_dominio::entidades::{Cuenta, CuentaId, Moneda, Movimiento, MovimientoId};
+
+        let cop = Moneda {
+            codigo: "COP".into(),
+            decimales: 0,
+        };
+        let usd = Moneda {
+            codigo: "USD".into(),
+            decimales: 2,
+        };
+        let cuenta = |id, nombre: &str, tipo, moneda: &Moneda| Cuenta {
+            id: CuentaId(id),
+            nombre: nombre.into(),
+            tipo,
+            moneda: moneda.clone(),
+            saldo: 0,
+        };
+        let deuda = Movimiento {
+            id: MovimientoId(10),
+            fecha: NaiveDate::from_ymd_opt(2026, 12, 1).unwrap(),
+            monto: Dinero {
+                monto: 100_000,
+                moneda: cop.clone(),
+            },
+            cuenta_id: CuentaId(2),
+            categoria_id: None,
+            transaccion: ClasificacionTransaccion::Gasto,
+            tipo: DireccionFlujo::Salida,
+            descripcion: "Compra".into(),
+            estado: EstadoTransaccion::Pendiente,
+            movimiento_asociado_id: None,
+            deuda_id: None,
+            cuotas_totales: Some(2),
+        };
+
+        // Prefiere Banco/Efectivo de la misma moneda sobre otra tarjeta de crédito.
+        let cuentas_con_banco = vec![
+            cuenta(1, "Master", TipoCuenta::TarjetaCredito, &cop),
+            cuenta(2, "Visa", TipoCuenta::TarjetaCredito, &cop),
+            cuenta(3, "Ahorros USD", TipoCuenta::Banco, &usd),
+            cuenta(4, "Banco COP", TipoCuenta::Banco, &cop),
+        ];
+        assert_eq!(
+            seleccionar_cuentas_para_deuda(&cuentas_con_banco, &deuda),
+            (3, 1)
+        );
+
+        // Si no hay cuenta líquida de la misma moneda, cae a otra tarjeta compatible.
+        let cuentas_solo_tarjetas = vec![
+            cuenta(1, "Master", TipoCuenta::TarjetaCredito, &cop),
+            cuenta(2, "Visa", TipoCuenta::TarjetaCredito, &cop),
+            cuenta(3, "Ahorros USD", TipoCuenta::Banco, &usd),
+        ];
+        assert_eq!(
+            seleccionar_cuentas_para_deuda(&cuentas_solo_tarjetas, &deuda),
+            (0, 1)
+        );
+
+        // Selección por defecto empareja la primera cuenta con la siguiente de su misma moneda.
+        let cuentas_mixtas = vec![
+            cuenta(1, "Banco COP", TipoCuenta::Banco, &cop),
+            cuenta(2, "Banco USD", TipoCuenta::Banco, &usd),
+            cuenta(3, "Efectivo COP", TipoCuenta::Efectivo, &cop),
+        ];
+        assert_eq!(seleccionar_cuentas_por_defecto(&cuentas_mixtas), (0, 2));
+    }
 
     #[gpui_kit::test]
     fn confirmar_pago_deuda_funciona_al_primer_clic_sin_enfocar_campos(cx: &mut TestAppContext) {

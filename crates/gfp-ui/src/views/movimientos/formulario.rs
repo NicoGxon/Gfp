@@ -16,7 +16,7 @@ use crate::components::dialogs::{
     ANCHO_FORMULARIO, FormularioDialog, abrir_dialog_confirmar, abrir_dialog_formulario,
 };
 use crate::components::form::{error_banner, form_field, toggle_button};
-use crate::format::{formatear_dinero, formatear_monto_editable};
+use crate::format::{formatear_dinero, formatear_monto_editable, parsear_cuotas_opcional};
 use crate::store::AppStore;
 
 pub struct MovimientoForm {
@@ -42,9 +42,13 @@ impl MovimientoForm {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let (cuentas, categorias) = {
+        let (cuentas, categorias, formato_cfg) = {
             let s = store.read(cx);
-            (s.cuentas().to_vec(), s.categorias().to_vec())
+            (
+                s.cuentas().to_vec(),
+                s.categorias().to_vec(),
+                s.configuracion().formato.clone(),
+            )
         };
 
         let editar_id = inicial.map(|m| m.id);
@@ -70,7 +74,7 @@ impl MovimientoForm {
                 formatear_monto_editable(
                     m.monto.monto,
                     m.monto.moneda.decimales,
-                    store.read(cx).formato_numero(),
+                    formato_cfg.formato_numero,
                 )
             })
             .unwrap_or_default();
@@ -81,13 +85,7 @@ impl MovimientoForm {
             .map(|c| c.to_string())
             .unwrap_or_default();
 
-        let operacion = CamposOperacion::new(
-            fecha_inicial,
-            monto_inicial,
-            store.read(cx).configuracion().formato.clone(),
-            window,
-            cx,
-        );
+        let operacion = CamposOperacion::new(fecha_inicial, monto_inicial, formato_cfg, window, cx);
 
         let cuotas_input = cx.new(|cx| {
             let mut state = InputState::new(window, cx).placeholder("Ej. 3, 6, 12 (vacío = libre)");
@@ -210,6 +208,27 @@ impl MovimientoForm {
         )
     }
 
+    fn render_campo_cuotas(&self, cx: &Context<Self>) -> impl IntoElement {
+        let nota = if self.estado == EstadoTransaccion::Pendiente {
+            "La deuda impacta el saldo de la tarjeta y seguirá visible en pendientes durante las cuotas estipuladas."
+        } else {
+            "Opcional: indica a cuántas cuotas se difirió la compra."
+        };
+        v_flex()
+            .gap_1()
+            .child(form_field(
+                "Cuotas (opcional)",
+                Input::new(&self.cuotas_input),
+                cx,
+            ))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(nota),
+            )
+    }
+
     fn render_selector_estado(&self, cx: &Context<Self>) -> impl IntoElement {
         let completado = self.estado == EstadoTransaccion::Completado;
         let pendiente = self.estado == EstadoTransaccion::Pendiente;
@@ -264,20 +283,7 @@ impl FormularioDialog for MovimientoForm {
         };
 
         let cuotas_totales = if self.admite_cuotas() {
-            let texto = self.cuotas_input.read(cx).value().trim().to_string();
-            if texto.is_empty() {
-                None
-            } else {
-                let valor: u16 = texto.parse().map_err(|_| {
-                    "Las cuotas deben ser un número entero mayor que cero.".to_string()
-                })?;
-                if valor == 0 {
-                    return Err(
-                        "Las cuotas deben ser un número entero mayor que cero.".to_string()
-                    );
-                }
-                Some(valor)
-            }
+            parsear_cuotas_opcional(&self.cuotas_input.read(cx).value()).map_err(str::to_string)?
         } else {
             None
         };
@@ -348,26 +354,7 @@ impl Render for MovimientoForm {
             ))
             .child(self.operacion.fila(etiqueta_monto, cx))
             .when(self.admite_cuotas(), |el| {
-                let nota = if self.estado == EstadoTransaccion::Pendiente {
-                    "La deuda impacta el saldo de la tarjeta y seguirá visible en pendientes durante las cuotas estipuladas."
-                } else {
-                    "Opcional: indica a cuántas cuotas se difirió la compra."
-                };
-                el.child(
-                    v_flex()
-                        .gap_1()
-                        .child(form_field(
-                            "Cuotas (opcional)",
-                            Input::new(&self.cuotas_input),
-                            cx,
-                        ))
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(cx.theme().muted_foreground)
-                                .child(nota),
-                        ),
-                )
+                el.child(self.render_campo_cuotas(cx))
             })
             .child(form_field(
                 "Descripción",
@@ -414,14 +401,17 @@ pub fn abrir_dialog_eliminar_movimiento(
 ) {
     let id = movimiento.id;
     let asociado_id = movimiento.movimiento_asociado_id;
-    let deuda_vinculada = store
-        .read(cx)
-        .deuda_vinculada_de(&movimiento)
-        .map(|d| d.id);
+    let (deuda_vinculada, formato_num) = {
+        let s = store.read(cx);
+        (
+            s.deuda_vinculada_de(&movimiento).map(|d| d.id),
+            s.formato_numero(),
+        )
+    };
     let monto_fmt = formatear_dinero(
         movimiento.monto.monto,
         &movimiento.monto.moneda,
-        store.read(cx).formato_numero(),
+        formato_num,
     );
     let mensaje = match (asociado_id, deuda_vinculada) {
         (Some(asoc_id), Some(deuda_id)) => format!(

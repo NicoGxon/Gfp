@@ -15,7 +15,7 @@ use gpui_kit::*;
 
 use crate::components::escala::sincronizar_por_ancho_util;
 use crate::components::{EmptyState, PageHeader};
-use crate::format::formatear_dinero;
+use crate::format::{etiqueta_pago_deuda, formatear_dinero, subtitulo_progreso_deuda};
 use crate::store::{AppStore, AppStoreEvent};
 
 use self::formulario::abrir_dialog_movimiento;
@@ -217,36 +217,10 @@ fn subtitulo_deuda_movimiento(
     formato_num: gfp_config::FormatoNumero,
 ) -> Option<String> {
     if let Some(progreso) = store.progreso_deuda(mov) {
-        let avance = match progreso.cuotas_totales {
-            Some(total) => format!("Cuotas {}/{}", progreso.cuotas_pagadas, total),
-            None if progreso.cuotas_pagadas > 0 => format!(
-                "{} {}",
-                progreso.cuotas_pagadas,
-                if progreso.cuotas_pagadas == 1 {
-                    "pago"
-                } else {
-                    "pagos"
-                }
-            ),
-            None => return None,
-        };
-        if progreso.saldada() {
-            return Some(format!("Saldada · {avance}"));
-        }
-        let restante = formatear_dinero(progreso.saldo_pendiente, &mov.monto.moneda, formato_num);
-        return Some(format!("{avance} · Restan {restante}"));
+        return subtitulo_progreso_deuda(&progreso, &mov.monto.moneda, formato_num);
     }
 
-    if let Some(deuda) = store.deuda_vinculada_de(mov) {
-        let etiqueta = if deuda.descripcion.is_empty() {
-            format!("deuda #{}", deuda.id)
-        } else {
-            format!("deuda #{} · {}", deuda.id, deuda.descripcion)
-        };
-        return Some(format!("Pago de {etiqueta}"));
-    }
-
-    None
+    store.deuda_vinculada_de(mov).map(etiqueta_pago_deuda)
 }
 
 #[cfg(all(test, debug_assertions))]

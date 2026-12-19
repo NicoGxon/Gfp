@@ -1,20 +1,254 @@
-use gfp_dominio::entidades::{ClasificacionTransaccion, EstadoTransaccion};
+use gfp_config::FormatoNumero;
+use gfp_dominio::entidades::{
+    ClasificacionTransaccion, EstadoTransaccion, Moneda, Movimiento, ProgresoDeuda,
+};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::{ActiveTheme, StyledExt, WindowExt, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
+use crate::components::badges::barra_progreso;
 use crate::components::dialogs::ANCHO_DETALLE;
 use crate::components::escala::rem_seguro;
 use crate::format::{
-    etiqueta_clasificacion, etiqueta_estado, etiqueta_flujo, formatear_dinero, formatear_periodo,
-    formatear_porcentaje,
+    etiqueta_clasificacion, etiqueta_conteo_pagos, etiqueta_deuda_vinculada, etiqueta_estado,
+    etiqueta_flujo, formatear_dinero, formatear_plazo_cuotas, formatear_porcentaje,
 };
 use crate::store::AppStore;
 
 use super::tabla::FilaMovimiento;
 use super::transferencia::abrir_dialog_pago_deuda;
+
+struct PagoDetalle {
+    fecha: String,
+    origen: String,
+    monto: String,
+}
+
+struct DetalleDeuda {
+    progreso: ProgresoDeuda,
+    pagos: Vec<PagoDetalle>,
+    plazo: Option<String>,
+    puede_pagar: bool,
+}
+
+struct ContextoDetalle {
+    formato_num: FormatoNumero,
+    deuda_vinculada: Option<String>,
+    detalle_deuda: Option<DetalleDeuda>,
+}
+
+fn preparar_contexto_detalle(store: &AppStore, mov: &Movimiento) -> ContextoDetalle {
+    let formato_num = store.formato_numero();
+    let formato_fecha = store.formato_fecha();
+
+    let detalle_deuda = store.progreso_deuda(mov).map(|progreso| {
+        let pagos = store
+            .pagos_de_deuda(mov.id)
+            .into_iter()
+            .map(|pago| {
+                let fecha = pago.fecha.format(formato_fecha.patron()).to_string();
+                let monto = formatear_dinero(pago.monto.monto, &pago.monto.moneda, formato_num);
+                let origen = pago
+                    .movimiento_asociado_id
+                    .and_then(|asoc_id| store.movimiento(asoc_id))
+                    .map(|salida| store.nombre_cuenta(salida.cuenta_id))
+                    .unwrap_or_else(|| store.nombre_cuenta(pago.cuenta_id));
+                PagoDetalle {
+                    fecha,
+                    origen,
+                    monto,
+                }
+            })
+            .collect();
+        let puede_pagar = mov.estado == EstadoTransaccion::Pendiente
+            && store
+                .cuentas()
+                .iter()
+                .any(|c| c.id != mov.cuenta_id && c.moneda == mov.monto.moneda);
+        DetalleDeuda {
+            progreso,
+            pagos,
+            plazo: formatear_plazo_cuotas(mov),
+            puede_pagar,
+        }
+    });
+
+    ContextoDetalle {
+        formato_num,
+        deuda_vinculada: store.deuda_vinculada_de(mov).map(etiqueta_deuda_vinculada),
+        detalle_deuda,
+    }
+}
+
+fn render_linea_detalle(etiqueta: &'static str, valor: String, cx: &App) -> Div {
+    let theme = cx.theme();
+    h_flex()
+        .w_full()
+        .justify_between()
+        .gap_4()
+        .py_1()
+        .child(
+            div()
+                .flex_shrink_0()
+                .text_sm()
+                .text_color(theme.muted_foreground)
+                .child(etiqueta),
+        )
+        .child(
+            div()
+                .min_w_0()
+                .text_right()
+                .text_sm()
+                .font_medium()
+                .text_color(theme.foreground)
+                .child(valor),
+        )
+}
+
+fn render_pagos_vinculados(pagos: &[PagoDetalle], cx: &App) -> Div {
+    let theme = cx.theme();
+    v_flex()
+        .gap_1()
+        .pt_1()
+        .child(
+            div()
+                .text_xs()
+                .font_semibold()
+                .text_color(theme.muted_foreground)
+                .child("Pagos vinculados"),
+        )
+        .children(pagos.iter().map(|pago| {
+            h_flex()
+                .w_full()
+                .justify_between()
+                .gap_2()
+                .text_xs()
+                .child(
+                    div()
+                        .text_color(theme.muted_foreground)
+                        .child(format!("{} · {}", pago.fecha, pago.origen)),
+                )
+                .child(
+                    div()
+                        .font_medium()
+                        .font_family(theme.mono_font_family.clone())
+                        .text_color(theme.foreground)
+                        .child(pago.monto.clone()),
+                )
+        }))
+}
+
+fn render_seccion_deuda(
+    detalle: &DetalleDeuda,
+    moneda: &Moneda,
+    formato_num: FormatoNumero,
+    cx: &App,
+) -> Div {
+    let theme = cx.theme();
+    let prog = detalle.progreso;
+    let pct = prog.porcentaje_pagado();
+    let color_barra = if prog.saldada() {
+        theme.success
+    } else {
+        theme.warning
+    };
+    let cuotas_texto = match prog.cuotas_totales {
+        Some(total) => format!("{} / {}", prog.cuotas_pagadas, total),
+        None => etiqueta_conteo_pagos(prog.cuotas_pagadas),
+    };
+    let fila_saldo = if prog.excedente > 0 {
+        render_linea_detalle(
+            "Saldo adelantado",
+            formatear_dinero(prog.excedente, moneda, formato_num),
+            cx,
+        )
+    } else {
+        render_linea_detalle(
+            "Restante",
+            formatear_dinero(prog.saldo_pendiente, moneda, formato_num),
+            cx,
+        )
+    };
+
+    v_flex()
+        .gap_2()
+        .pt_2()
+        .border_t_1()
+        .border_color(theme.border)
+        .child(
+            h_flex()
+                .w_full()
+                .justify_between()
+                .items_center()
+                .child(
+                    div()
+                        .text_xs()
+                        .font_semibold()
+                        .text_color(theme.muted_foreground)
+                        .child("Seguimiento de deuda"),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .font_medium()
+                        .font_family(theme.mono_font_family.clone())
+                        .text_color(color_barra)
+                        .child(formatear_porcentaje(pct)),
+                ),
+        )
+        .child(barra_progreso(pct, color_barra, cx))
+        .child(render_linea_detalle(
+            "Pagado",
+            formatear_dinero(prog.monto_pagado, moneda, formato_num),
+            cx,
+        ))
+        .child(fila_saldo)
+        .child(render_linea_detalle("Cuotas", cuotas_texto, cx))
+        .when_some(detalle.plazo.clone(), |el, plazo| {
+            el.child(render_linea_detalle("Plazo estipulado", plazo, cx))
+        })
+        .when(!detalle.pagos.is_empty(), |el| {
+            el.child(render_pagos_vinculados(&detalle.pagos, cx))
+        })
+}
+
+fn render_footer_detalle(puede_pagar: bool, store: Entity<AppStore>, mov: Movimiento) -> Div {
+    if puede_pagar {
+        h_flex()
+            .w_full()
+            .justify_end()
+            .gap_2()
+            .child(
+                Button::new("mov-detalle-cerrar")
+                    .outline()
+                    .label("Cerrar")
+                    .on_click(|_, window, cx| {
+                        window.close_dialog(cx);
+                    }),
+            )
+            .child(
+                Button::new("mov-detalle-pagar")
+                    .primary()
+                    .icon(IconName::ArrowLeftRight)
+                    .label("Registrar pago")
+                    .on_click(move |_, window, cx| {
+                        window.close_dialog(cx);
+                        abrir_dialog_pago_deuda(store.clone(), mov.clone(), window, cx);
+                    }),
+            )
+    } else {
+        h_flex().w_full().justify_end().child(
+            Button::new("mov-detalle-cerrar")
+                .primary()
+                .label("Cerrar")
+                .on_click(|_, window, cx| {
+                    window.close_dialog(cx);
+                }),
+        )
+    }
+}
 
 pub(super) fn abrir_dialog_detalle(
     store: Entity<AppStore>,
@@ -22,205 +256,32 @@ pub(super) fn abrir_dialog_detalle(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let (progreso, pagos_detalle, deuda_vinculada_texto, puede_pagar) = {
-        let s = store.read(cx);
-        let formato_num = s.formato_numero();
-        let formato_fecha = s.formato_fecha();
-        let mov = &fila.movimiento;
-
-        let progreso = s.progreso_deuda(mov);
-        let pagos_detalle: Vec<(String, String, String)> = if progreso.is_some() {
-            s.pagos_de_deuda(mov.id)
-                .into_iter()
-                .map(|pago| {
-                    let fecha = pago.fecha.format(formato_fecha.patron()).to_string();
-                    let monto = formatear_dinero(pago.monto.monto, &pago.monto.moneda, formato_num);
-                    let origen = pago
-                        .movimiento_asociado_id
-                        .and_then(|asoc_id| s.movimiento(asoc_id))
-                        .map(|salida| s.nombre_cuenta(salida.cuenta_id))
-                        .unwrap_or_else(|| s.nombre_cuenta(pago.cuenta_id));
-                    (fecha, origen, monto)
-                })
-                .collect()
-        } else {
-            Vec::new()
-        };
-
-        let deuda_vinculada_texto = s.deuda_vinculada_de(mov).map(|deuda| {
-            if deuda.descripcion.is_empty() {
-                format!("Deuda #{}", deuda.id)
-            } else {
-                format!("#{} · {}", deuda.id, deuda.descripcion)
-            }
-        });
-
-        let puede_pagar = progreso.is_some()
-            && mov.estado == EstadoTransaccion::Pendiente
-            && s.cuentas()
-                .iter()
-                .any(|c| c.id != mov.cuenta_id && c.moneda == mov.monto.moneda);
-
-        (progreso, pagos_detalle, deuda_vinculada_texto, puede_pagar)
-    };
-
-    let formato_num = store.read(cx).formato_numero();
+    let contexto = preparar_contexto_detalle(store.read(cx), &fila.movimiento);
+    let puede_pagar = contexto
+        .detalle_deuda
+        .as_ref()
+        .is_some_and(|d| d.puede_pagar);
     let mov_para_pago = fila.movimiento.clone();
     let store_para_pago = store.clone();
 
     window.open_dialog(cx, move |dialog, window, cx| {
         let theme = cx.theme();
-        let linea = |etiqueta: &'static str, valor: String| {
-            h_flex()
-                .w_full()
-                .justify_between()
-                .gap_4()
-                .py_1()
-                .child(
-                    div()
-                        .flex_shrink_0()
-                        .text_sm()
-                        .text_color(theme.muted_foreground)
-                        .child(etiqueta),
-                )
-                .child(
-                    div()
-                        .min_w_0()
-                        .text_right()
-                        .text_sm()
-                        .font_medium()
-                        .text_color(theme.foreground)
-                        .child(valor),
-                )
-        };
-
-        let seccion_deuda = progreso.map(|prog| {
-            let moneda = &fila.movimiento.monto.moneda;
-            let pct = prog.porcentaje_pagado();
-            let fraccion = (pct / 100.0).clamp(0.0, 1.0) as f32;
-            let color_barra = if prog.saldada() {
-                theme.success
-            } else {
-                theme.warning
-            };
-            let cuotas_texto = match prog.cuotas_totales {
-                Some(total) => format!("{} / {}", prog.cuotas_pagadas, total),
-                None => format!(
-                    "{} {}",
-                    prog.cuotas_pagadas,
-                    if prog.cuotas_pagadas == 1 {
-                        "pago"
-                    } else {
-                        "pagos"
-                    }
-                ),
-            };
-            let plazo_texto = fila.movimiento.periodo_inicio_cuotas().map(|inicio| {
-                let fin = fila.movimiento.periodo_fin_estipulado();
-                if inicio == fin {
-                    formatear_periodo(inicio)
-                } else {
-                    format!("{} – {}", formatear_periodo(inicio), formatear_periodo(fin))
-                }
-            });
-
-            v_flex()
-                .gap_2()
-                .pt_2()
-                .border_t_1()
-                .border_color(theme.border)
-                .child(
-                    h_flex()
-                        .w_full()
-                        .justify_between()
-                        .items_center()
-                        .child(
-                            div()
-                                .text_xs()
-                                .font_semibold()
-                                .text_color(theme.muted_foreground)
-                                .child("Seguimiento de deuda"),
-                        )
-                        .child(
-                            div()
-                                .text_xs()
-                                .font_medium()
-                                .font_family(theme.mono_font_family.clone())
-                                .text_color(color_barra)
-                                .child(formatear_porcentaje(pct)),
-                        ),
-                )
-                .child(
-                    div()
-                        .h(rems(0.375))
-                        .w_full()
-                        .rounded(theme.radius)
-                        .bg(theme.secondary)
-                        .overflow_hidden()
-                        .child(
-                            div()
-                                .h_full()
-                                .w(relative(fraccion))
-                                .rounded(theme.radius)
-                                .bg(color_barra),
-                        ),
-                )
-                .child(linea(
-                    "Pagado",
-                    formatear_dinero(prog.monto_pagado, moneda, formato_num),
-                ))
-                .child(if prog.excedente > 0 {
-                    linea(
-                        "Saldo adelantado",
-                        formatear_dinero(prog.excedente, moneda, formato_num),
-                    )
-                } else {
-                    linea(
-                        "Restante",
-                        formatear_dinero(prog.saldo_pendiente, moneda, formato_num),
-                    )
-                })
-                .child(linea("Cuotas", cuotas_texto))
-                .when_some(plazo_texto, |el, plazo| {
-                    el.child(linea("Plazo estipulado", plazo))
-                })
-                .when(!pagos_detalle.is_empty(), |el| {
-                    el.child(
-                        v_flex()
-                            .gap_1()
-                            .pt_1()
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .font_semibold()
-                                    .text_color(theme.muted_foreground)
-                                    .child("Pagos vinculados"),
-                            )
-                            .children(pagos_detalle.iter().map(|(fecha, origen, monto)| {
-                                h_flex()
-                                    .w_full()
-                                    .justify_between()
-                                    .gap_2()
-                                    .text_xs()
-                                    .child(
-                                        div()
-                                            .text_color(theme.muted_foreground)
-                                            .child(format!("{fecha} · {origen}")),
-                                    )
-                                    .child(
-                                        div()
-                                            .font_medium()
-                                            .font_family(theme.mono_font_family.clone())
-                                            .text_color(theme.foreground)
-                                            .child(monto.clone()),
-                                    )
-                            })),
-                    )
-                })
+        let seccion_deuda = contexto.detalle_deuda.as_ref().map(|detalle| {
+            render_seccion_deuda(
+                detalle,
+                &fila.movimiento.monto.moneda,
+                contexto.formato_num,
+                cx,
+            )
         });
-
-        let mov_pago = mov_para_pago.clone();
-        let store_pago = store_para_pago.clone();
+        let categoria = if matches!(
+            fila.movimiento.transaccion,
+            ClasificacionTransaccion::Transferencia
+        ) {
+            "Movimiento entre cuentas".into()
+        } else {
+            fila.categoria.clone()
+        };
 
         dialog
             .centered()
@@ -230,34 +291,27 @@ pub(super) fn abrir_dialog_detalle(
                 v_flex()
                     .gap_2()
                     .py_2()
-                    .child(linea("Fecha", fila.fecha.clone()))
-                    .child(linea("Cuenta", fila.cuenta.clone()))
-                    .child(linea(
-                        "Categoría",
-                        if matches!(
-                            fila.movimiento.transaccion,
-                            ClasificacionTransaccion::Transferencia
-                        ) {
-                            "Movimiento entre cuentas".into()
-                        } else {
-                            fila.categoria.clone()
-                        },
-                    ))
-                    .child(linea(
+                    .child(render_linea_detalle("Fecha", fila.fecha.clone(), cx))
+                    .child(render_linea_detalle("Cuenta", fila.cuenta.clone(), cx))
+                    .child(render_linea_detalle("Categoría", categoria, cx))
+                    .child(render_linea_detalle(
                         "Tipo",
                         etiqueta_clasificacion(&fila.movimiento.transaccion).to_string(),
+                        cx,
                     ))
-                    .child(linea(
+                    .child(render_linea_detalle(
                         "Estado",
                         etiqueta_estado(&fila.movimiento.estado).to_string(),
+                        cx,
                     ))
-                    .child(linea(
+                    .child(render_linea_detalle(
                         "Flujo",
                         etiqueta_flujo(&fila.movimiento.tipo).into(),
+                        cx,
                     ))
-                    .child(linea("Monto", fila.monto.clone()))
-                    .when_some(deuda_vinculada_texto.clone(), |el, texto| {
-                        el.child(linea("Deuda vinculada", texto))
+                    .child(render_linea_detalle("Monto", fila.monto.clone(), cx))
+                    .when_some(contexto.deuda_vinculada.clone(), |el, texto| {
+                        el.child(render_linea_detalle("Deuda vinculada", texto, cx))
                     })
                     .when_some(seccion_deuda, |el, seccion| el.child(seccion))
                     .child(
@@ -281,43 +335,10 @@ pub(super) fn abrir_dialog_detalle(
                             ),
                     ),
             )
-            .footer(if puede_pagar {
-                h_flex()
-                    .w_full()
-                    .justify_end()
-                    .gap_2()
-                    .child(
-                        Button::new("mov-detalle-cerrar")
-                            .outline()
-                            .label("Cerrar")
-                            .on_click(|_, window, cx| {
-                                window.close_dialog(cx);
-                            }),
-                    )
-                    .child(
-                        Button::new("mov-detalle-pagar")
-                            .primary()
-                            .icon(IconName::ArrowLeftRight)
-                            .label("Registrar pago")
-                            .on_click(move |_, window, cx| {
-                                window.close_dialog(cx);
-                                abrir_dialog_pago_deuda(
-                                    store_pago.clone(),
-                                    mov_pago.clone(),
-                                    window,
-                                    cx,
-                                );
-                            }),
-                    )
-            } else {
-                h_flex().w_full().justify_end().child(
-                    Button::new("mov-detalle-cerrar")
-                        .primary()
-                        .label("Cerrar")
-                        .on_click(|_, window, cx| {
-                            window.close_dialog(cx);
-                        }),
-                )
-            })
+            .footer(render_footer_detalle(
+                puede_pagar,
+                store_para_pago.clone(),
+                mov_para_pago.clone(),
+            ))
     });
 }
