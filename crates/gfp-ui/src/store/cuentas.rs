@@ -14,10 +14,14 @@ impl AppStore {
         self.cuentas_por_id.contains_key(&id)
     }
 
-    pub fn nombre_cuenta(&self, id: CuentaId) -> String {
+    pub fn cuenta(&self, id: CuentaId) -> Option<&Cuenta> {
         self.cuentas_por_id
             .get(&id)
             .and_then(|&idx| self.cuentas.get(idx))
+    }
+
+    pub fn nombre_cuenta(&self, id: CuentaId) -> String {
+        self.cuenta(id)
             .map(|c| c.nombre.clone())
             .unwrap_or_else(|| format!("Cuenta #{}", id))
     }
