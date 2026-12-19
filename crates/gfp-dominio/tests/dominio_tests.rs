@@ -2349,8 +2349,7 @@ fn deuda_tarjeta_credito_con_cuotas_pagos_adelanto_y_reapertura() {
     assert_eq!(deuda_post_1.estado, EstadoTransaccion::Pendiente);
 
     let pagos_1 = ServicioMovimientos::listar_por_deuda(&ctx.movimientos, deuda.id).unwrap();
-    let refs_1: Vec<&Movimiento> = pagos_1.iter().collect();
-    let prog_1 = ProgresoDeuda::calcular(&deuda_post_1, &refs_1);
+    let prog_1 = ProgresoDeuda::calcular(&deuda_post_1, &pagos_1);
     assert_eq!(prog_1.monto_pagado, 20_000);
     assert_eq!(prog_1.saldo_pendiente, 40_000);
     assert_eq!(prog_1.excedente, 0);
@@ -2423,8 +2422,7 @@ fn deuda_tarjeta_credito_con_cuotas_pagos_adelanto_y_reapertura() {
     assert_eq!(deuda_saldada.estado, EstadoTransaccion::Completado);
 
     let pagos_2 = ServicioMovimientos::listar_por_deuda(&ctx.movimientos, deuda.id).unwrap();
-    let refs_2: Vec<&Movimiento> = pagos_2.iter().collect();
-    let prog_2 = ProgresoDeuda::calcular(&deuda_saldada, &refs_2);
+    let prog_2 = ProgresoDeuda::calcular(&deuda_saldada, &pagos_2);
     assert_eq!(prog_2.monto_pagado, 70_000);
     assert_eq!(prog_2.saldo_pendiente, 0);
     assert_eq!(prog_2.excedente, 10_000);

@@ -61,18 +61,11 @@ pub(crate) fn agregar_mes(
     let mut mes = AgregacionMensual::nuevo(periodo);
 
     for mov in movimientos {
-        if mov.monto.moneda.codigo != codigo_moneda {
-            continue;
-        }
-        let Some(flujo) = flujo_actividad(&mov.transaccion) else {
+        let Some(flujo) =
+            preparar_movimiento_actividad(&mut mes, mov, codigo_moneda, &pagados_por_deuda)?
+        else {
             continue;
         };
-        if mov.estado != EstadoTransaccion::Completado {
-            if mov.vigente_como_pendiente_en(periodo) {
-                acumular_pendiente(&mut mes.pendientes, mov, &flujo, &pagados_por_deuda)?;
-            }
-            continue;
-        }
         if !periodo.contiene_fecha(mov.fecha) {
             continue;
         }
@@ -106,18 +99,11 @@ pub(crate) fn agregar_ventana_resumen(
     let mut mes = AgregacionMensual::nuevo(periodo);
 
     for mov in movimientos {
-        if mov.monto.moneda.codigo != codigo_moneda {
-            continue;
-        }
-        let Some(flujo) = flujo_actividad(&mov.transaccion) else {
+        let Some(flujo) =
+            preparar_movimiento_actividad(&mut mes, mov, codigo_moneda, &pagados_por_deuda)?
+        else {
             continue;
         };
-        if mov.estado != EstadoTransaccion::Completado {
-            if mov.vigente_como_pendiente_en(periodo) {
-                acumular_pendiente(&mut mes.pendientes, mov, &flujo, &pagados_por_deuda)?;
-            }
-            continue;
-        }
         let periodo_mov = PeriodoMensual::desde_fecha(mov.fecha);
         let Some(idx) = indice_en_ventana(periodo, periodo_mov) else {
             continue;
@@ -150,6 +136,29 @@ pub(crate) fn agregar_ventana_resumen(
         comparacion,
         mes,
     })
+}
+
+/// Filtra por moneda y tipo de actividad; acumula pendientes vigentes en `mes` y
+/// devuelve `Some(flujo)` únicamente para los movimientos completados.
+fn preparar_movimiento_actividad(
+    mes: &mut AgregacionMensual,
+    mov: &Movimiento,
+    codigo_moneda: &str,
+    pagados_por_deuda: &HashMap<MovimientoId, i128>,
+) -> Result<Option<DireccionFlujo>, ErrorFinanzas> {
+    if mov.monto.moneda.codigo != codigo_moneda {
+        return Ok(None);
+    }
+    let Some(flujo) = flujo_actividad(&mov.transaccion) else {
+        return Ok(None);
+    };
+    if mov.estado != EstadoTransaccion::Completado {
+        if mov.vigente_como_pendiente_en(mes.periodo) {
+            acumular_pendiente(&mut mes.pendientes, mov, &flujo, pagados_por_deuda)?;
+        }
+        return Ok(None);
+    }
+    Ok(Some(flujo))
 }
 
 fn sumar_pagos_por_deuda(

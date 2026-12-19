@@ -1,6 +1,6 @@
 use crate::entidades::{
-    ClasificacionTransaccion, CuentaId, Dinero, DireccionFlujo, EstadoTransaccion, Movimiento,
-    MovimientoId, NaiveDate, TipoCuenta,
+    ClasificacionTransaccion, Cuenta, CuentaId, Dinero, DireccionFlujo, EstadoTransaccion,
+    Movimiento, MovimientoId, NaiveDate, TipoCuenta,
 };
 use crate::errores::ErrorFinanzas;
 use crate::repositorios::{RepositorioCuentas, RepositorioMovimientos};
@@ -50,26 +50,7 @@ impl ServicioTransferencias {
         }
 
         if let Some(deuda_id) = solicitud.deuda_id {
-            if destino.tipo != TipoCuenta::TarjetaCredito {
-                return Err(ErrorFinanzas::DeudaNoElegible(deuda_id));
-            }
-            let deuda = repo_movimientos
-                .obtener(deuda_id)?
-                .ok_or(ErrorFinanzas::MovimientoNoEncontrado(deuda_id))?;
-            if deuda.cuenta_id != destino.id {
-                return Err(ErrorFinanzas::DeudaCuentaIncompatible {
-                    deuda_id,
-                    esperada: deuda.cuenta_id,
-                    recibida: destino.id,
-                });
-            }
-            if deuda.transaccion != ClasificacionTransaccion::Gasto
-                || deuda.tipo != DireccionFlujo::Salida
-                || deuda.estado != EstadoTransaccion::Pendiente
-                || deuda.deuda_id.is_some()
-            {
-                return Err(ErrorFinanzas::DeudaNoElegible(deuda_id));
-            }
+            validar_deuda_destino(repo_movimientos, &destino, deuda_id)?;
         }
 
         let descripcion_limpia = solicitud.descripcion.trim();
@@ -135,4 +116,28 @@ impl ServicioTransferencias {
 
         Ok((mov_salida, mov_entrada))
     }
+}
+
+fn validar_deuda_destino<M: RepositorioMovimientos>(
+    repo_movimientos: &M,
+    destino: &Cuenta,
+    deuda_id: MovimientoId,
+) -> Result<(), ErrorFinanzas> {
+    if destino.tipo != TipoCuenta::TarjetaCredito {
+        return Err(ErrorFinanzas::DeudaNoElegible(deuda_id));
+    }
+    let deuda = repo_movimientos
+        .obtener(deuda_id)?
+        .ok_or(ErrorFinanzas::MovimientoNoEncontrado(deuda_id))?;
+    if deuda.cuenta_id != destino.id {
+        return Err(ErrorFinanzas::DeudaCuentaIncompatible {
+            deuda_id,
+            esperada: deuda.cuenta_id,
+            recibida: destino.id,
+        });
+    }
+    if !deuda.es_deuda_pendiente_elegible() {
+        return Err(ErrorFinanzas::DeudaNoElegible(deuda_id));
+    }
+    Ok(())
 }

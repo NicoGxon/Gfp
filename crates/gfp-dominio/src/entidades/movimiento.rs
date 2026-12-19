@@ -88,6 +88,20 @@ impl Movimiento {
         let inicio = PeriodoMensual::desde_fecha(self.fecha);
         periodo >= inicio && periodo <= self.periodo_fin_estipulado()
     }
+
+    /// Indica si el movimiento cumple las condiciones de una deuda pendiente elegible
+    /// para recibir pagos vinculados (gasto de salida pendiente sin deuda padre).
+    /// Quien invoca debe validar adicionalmente que la cuenta sea `TarjetaCredito`.
+    pub fn es_deuda_pendiente_elegible(&self) -> bool {
+        self.transaccion == ClasificacionTransaccion::Gasto
+            && self.tipo == DireccionFlujo::Salida
+            && self.estado == EstadoTransaccion::Pendiente
+            && self.deuda_id.is_none()
+    }
+}
+
+fn acotar_i64_no_negativo(valor: i128) -> i64 {
+    valor.clamp(0, i128::from(i64::MAX)) as i64
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -101,7 +115,10 @@ pub struct ProgresoDeuda {
 }
 
 impl ProgresoDeuda {
-    pub fn calcular(deuda: &Movimiento, pagos: &[&Movimiento]) -> Self {
+    pub fn calcular<'a>(
+        deuda: &Movimiento,
+        pagos: impl IntoIterator<Item = &'a Movimiento>,
+    ) -> Self {
         let mut pagado_i128: i128 = 0;
         let mut cuotas_pagadas: u16 = 0;
         for pago in pagos {
@@ -111,13 +128,9 @@ impl ProgresoDeuda {
             }
         }
         let total_i128 = i128::from(deuda.monto.monto.max(0));
-        let saldo_pendiente = (total_i128 - pagado_i128)
-            .max(0)
-            .min(i128::from(i64::MAX)) as i64;
-        let excedente = (pagado_i128 - total_i128)
-            .max(0)
-            .min(i128::from(i64::MAX)) as i64;
-        let monto_pagado = pagado_i128.min(i128::from(i64::MAX)) as i64;
+        let saldo_pendiente = acotar_i64_no_negativo(total_i128 - pagado_i128);
+        let excedente = acotar_i64_no_negativo(pagado_i128 - total_i128);
+        let monto_pagado = acotar_i64_no_negativo(pagado_i128);
 
         Self {
             monto_total: deuda.monto.monto,

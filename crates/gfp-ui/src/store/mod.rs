@@ -240,7 +240,7 @@ impl AppStore {
             || deuda.cuotas_totales.is_some()
             || !pagos.is_empty()
         {
-            Some(ProgresoDeuda::calcular(deuda, &pagos))
+            Some(ProgresoDeuda::calcular(deuda, pagos))
         } else {
             None
         }
@@ -274,7 +274,7 @@ impl AppStore {
             })
             .map(|m| {
                 let pagos = self.pagos_de_deuda(m.id);
-                (m, ProgresoDeuda::calcular(m, &pagos))
+                (m, ProgresoDeuda::calcular(m, pagos))
             })
             .collect()
     }
