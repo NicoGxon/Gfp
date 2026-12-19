@@ -6,12 +6,27 @@ use gfp_dominio::entidades::{
 };
 use gfp_dominio::errores::ErrorFinanzas;
 use gfp_dominio::repositorios::RepositorioMovimientos;
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::mapeo::{
     clasificacion_a_str, direccion_a_str, estado_a_str, fecha_a_str, str_a_clasificacion,
     str_a_direccion, str_a_estado, str_a_fecha,
 };
+
+macro_rules! select_movimientos {
+    ($sufijo:expr) => {
+        concat!(
+            "SELECT mv.id, mv.fecha, mv.monto, mo.codigo, mo.decimales,
+                    mv.cuenta_id, mv.categoria_id, mv.transaccion, mv.tipo,
+                    mv.descripcion, mv.estado, mv.movimiento_asociado_id,
+                    mv.deuda_id, mv.cuotas_totales
+             FROM movimientos mv
+             INNER JOIN monedas mo ON mo.codigo = mv.moneda_codigo
+             ",
+            $sufijo
+        )
+    };
+}
 
 pub struct SqliteRepoMovimientos {
     conn: Rc<RefCell<Connection>>,
@@ -20,6 +35,24 @@ pub struct SqliteRepoMovimientos {
 impl SqliteRepoMovimientos {
     pub(crate) fn nuevo(conn: Rc<RefCell<Connection>>) -> Self {
         Self { conn }
+    }
+
+    fn listar_con_consulta(
+        &self,
+        sql: &str,
+        params: impl rusqlite::Params,
+    ) -> Result<Vec<Movimiento>, ErrorFinanzas> {
+        let conn = self.conn.borrow();
+        let mut stmt = conn.prepare(sql).map_err(error_persistencia)?;
+        let filas = stmt
+            .query_map(params, extraer_fila)
+            .map_err(error_persistencia)?;
+
+        let mut resultado = Vec::new();
+        for fila in filas {
+            resultado.push(fila_a_movimiento(fila.map_err(error_persistencia)?)?);
+        }
+        Ok(resultado)
     }
 }
 
@@ -64,7 +97,7 @@ fn fila_a_movimiento(fila: FilaMovimiento) -> Result<Movimiento, ErrorFinanzas> 
 
     let cuotas_totales = cuotas_totales
         .map(|v| {
-            u16::try_from(v).map_err(|_| {
+            u16::try_from(v).ok().filter(|&n| n > 0).ok_or_else(|| {
                 ErrorFinanzas::Persistencia(format!("Número de cuotas inválido en BD: {v}"))
             })
         })
@@ -167,13 +200,7 @@ impl RepositorioMovimientos for SqliteRepoMovimientos {
         let conn = self.conn.borrow();
         let fila = conn
             .query_row(
-                "SELECT mv.id, mv.fecha, mv.monto, mo.codigo, mo.decimales,
-                        mv.cuenta_id, mv.categoria_id, mv.transaccion, mv.tipo,
-                        mv.descripcion, mv.estado, mv.movimiento_asociado_id,
-                        mv.deuda_id, mv.cuotas_totales
-                 FROM movimientos mv
-                 INNER JOIN monedas mo ON mo.codigo = mv.moneda_codigo
-                 WHERE mv.id = ?1",
+                select_movimientos!("WHERE mv.id = ?1"),
                 params![id.0],
                 extraer_fila,
             )
@@ -184,77 +211,21 @@ impl RepositorioMovimientos for SqliteRepoMovimientos {
     }
 
     fn listar(&self) -> Result<Vec<Movimiento>, ErrorFinanzas> {
-        let conn = self.conn.borrow();
-        let mut stmt = conn
-            .prepare(
-                "SELECT mv.id, mv.fecha, mv.monto, mo.codigo, mo.decimales,
-                        mv.cuenta_id, mv.categoria_id, mv.transaccion, mv.tipo,
-                        mv.descripcion, mv.estado, mv.movimiento_asociado_id,
-                        mv.deuda_id, mv.cuotas_totales
-                 FROM movimientos mv
-                 INNER JOIN monedas mo ON mo.codigo = mv.moneda_codigo
-                 ORDER BY mv.id",
-            )
-            .map_err(error_persistencia)?;
-        let filas = stmt
-            .query_map([], extraer_fila)
-            .map_err(error_persistencia)?;
-
-        let mut resultado = Vec::new();
-        for fila in filas {
-            resultado.push(fila_a_movimiento(fila.map_err(error_persistencia)?)?);
-        }
-        Ok(resultado)
+        self.listar_con_consulta(select_movimientos!("ORDER BY mv.id"), [])
     }
 
     fn listar_por_cuenta(&self, cuenta_id: CuentaId) -> Result<Vec<Movimiento>, ErrorFinanzas> {
-        let conn = self.conn.borrow();
-        let mut stmt = conn
-            .prepare(
-                "SELECT mv.id, mv.fecha, mv.monto, mo.codigo, mo.decimales,
-                        mv.cuenta_id, mv.categoria_id, mv.transaccion, mv.tipo,
-                        mv.descripcion, mv.estado, mv.movimiento_asociado_id,
-                        mv.deuda_id, mv.cuotas_totales
-                 FROM movimientos mv
-                 INNER JOIN monedas mo ON mo.codigo = mv.moneda_codigo
-                 WHERE mv.cuenta_id = ?1
-                 ORDER BY mv.id",
-            )
-            .map_err(error_persistencia)?;
-        let filas = stmt
-            .query_map(params![cuenta_id.0], extraer_fila)
-            .map_err(error_persistencia)?;
-
-        let mut resultado = Vec::new();
-        for fila in filas {
-            resultado.push(fila_a_movimiento(fila.map_err(error_persistencia)?)?);
-        }
-        Ok(resultado)
+        self.listar_con_consulta(
+            select_movimientos!("WHERE mv.cuenta_id = ?1 ORDER BY mv.id"),
+            params![cuenta_id.0],
+        )
     }
 
     fn listar_por_deuda(&self, deuda_id: MovimientoId) -> Result<Vec<Movimiento>, ErrorFinanzas> {
-        let conn = self.conn.borrow();
-        let mut stmt = conn
-            .prepare(
-                "SELECT mv.id, mv.fecha, mv.monto, mo.codigo, mo.decimales,
-                        mv.cuenta_id, mv.categoria_id, mv.transaccion, mv.tipo,
-                        mv.descripcion, mv.estado, mv.movimiento_asociado_id,
-                        mv.deuda_id, mv.cuotas_totales
-                 FROM movimientos mv
-                 INNER JOIN monedas mo ON mo.codigo = mv.moneda_codigo
-                 WHERE mv.deuda_id = ?1
-                 ORDER BY mv.fecha, mv.id",
-            )
-            .map_err(error_persistencia)?;
-        let filas = stmt
-            .query_map(params![deuda_id.0], extraer_fila)
-            .map_err(error_persistencia)?;
-
-        let mut resultado = Vec::new();
-        for fila in filas {
-            resultado.push(fila_a_movimiento(fila.map_err(error_persistencia)?)?);
-        }
-        Ok(resultado)
+        self.listar_con_consulta(
+            select_movimientos!("WHERE mv.deuda_id = ?1 ORDER BY mv.fecha, mv.id"),
+            params![deuda_id.0],
+        )
     }
 
     fn actualizar(&mut self, movimiento: Movimiento) -> Result<Movimiento, ErrorFinanzas> {
@@ -550,5 +521,38 @@ mod tests {
         let eliminado = repo.eliminar(creado.id).unwrap();
         assert_eq!(eliminado.id, creado.id);
         assert_eq!(repo.obtener(creado.id).unwrap(), None);
+    }
+
+    #[test]
+    fn fila_a_movimiento_rechaza_cuotas_cero_o_fuera_de_rango() {
+        let fila_con_cuotas = |cuotas: Option<i64>| -> FilaMovimiento {
+            (
+                1,
+                "2026-03-15".to_string(),
+                10_000,
+                "USD".to_string(),
+                2,
+                1,
+                None,
+                "gasto".to_string(),
+                "salida".to_string(),
+                "Compra".to_string(),
+                "pendiente".to_string(),
+                None,
+                None,
+                cuotas,
+            )
+        };
+
+        for invalido in [0, -1, i64::from(u16::MAX) + 1] {
+            let res = fila_a_movimiento(fila_con_cuotas(Some(invalido)));
+            assert!(
+                matches!(res, Err(ErrorFinanzas::Persistencia(_))),
+                "cuotas_totales={invalido} debe rechazarse como error de persistencia"
+            );
+        }
+
+        let valido = fila_a_movimiento(fila_con_cuotas(Some(3))).unwrap();
+        assert_eq!(valido.cuotas_totales, Some(3));
     }
 }
