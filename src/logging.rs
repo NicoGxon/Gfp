@@ -281,56 +281,30 @@ fn instalar_hook_panicos() {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+    use std::io::Write;
+
+    use tempfile::tempdir;
+    use tracing_subscriber::Registry;
+
     use super::*;
 
     #[test]
-    fn directivas_por_defecto_controlan_crates_de_gfp_y_terceros() {
-        assert_eq!(directivas_por_defecto(NivelLog::Off), "off");
-        assert_eq!(
-            directivas_por_defecto(NivelLog::Error),
-            "error,gfp=error,gfp_ui=error,gfp_db=error,gfp_config=error,gfp_dominio=error"
-        );
-        assert_eq!(
-            directivas_por_defecto(NivelLog::Info),
-            "warn,gfp=info,gfp_ui=info,gfp_db=info,gfp_config=info,gfp_dominio=info"
-        );
-        assert_eq!(
-            directivas_por_defecto(NivelLog::Debug),
-            "warn,gfp=debug,gfp_ui=debug,gfp_db=debug,gfp_config=debug,gfp_dominio=debug"
-        );
-    }
-
-    #[test]
-    fn construir_filtro_respeta_prioridad_gfp_log_rust_log_y_config() {
-        let (_, origen, aviso) = construir_filtro(NivelLog::Info, Some("gfp=debug"), Some("error"));
-        assert_eq!(origen, ENV_GFP_LOG);
-        assert!(aviso.is_none());
-
-        let (_, origen, aviso) = construir_filtro(NivelLog::Info, Some("   "), Some("gfp=trace"));
-        assert_eq!(origen, ENV_RUST_LOG);
-        assert!(aviso.is_none());
-
-        let (_, origen, aviso) = construir_filtro(NivelLog::Warn, None, None);
-        assert_eq!(origen, "config.toml");
-        assert!(aviso.is_none());
-    }
-
-    #[test]
-    fn construir_filtro_degrada_con_aviso_si_variable_entorno_es_invalida() {
-        let (_, origen, aviso) =
-            construir_filtro(NivelLog::Info, Some("gfp[=invalido"), Some("debug"));
-        assert_eq!(origen, "config.toml");
-        assert!(
-            aviso
-                .as_deref()
-                .is_some_and(|msg| msg.contains(ENV_GFP_LOG))
-        );
-    }
-
-    #[test]
-    fn todas_las_directivas_por_defecto_son_filtros_validos() {
+    fn directivas_por_defecto_controlan_todos_los_niveles_y_son_validas() {
         for nivel in NivelLog::TODOS {
             let directiva = directivas_por_defecto(nivel);
+            let esperado = match nivel {
+                NivelLog::Off => "off".to_owned(),
+                NivelLog::Error => {
+                    "error,gfp=error,gfp_ui=error,gfp_db=error,gfp_config=error,gfp_dominio=error"
+                        .to_owned()
+                }
+                NivelLog::Warn | NivelLog::Info | NivelLog::Debug | NivelLog::Trace => {
+                    let d = nivel.directiva();
+                    format!("warn,gfp={d},gfp_ui={d},gfp_db={d},gfp_config={d},gfp_dominio={d}")
+                }
+            };
+            assert_eq!(directiva, esperado);
             assert!(
                 EnvFilter::try_new(&directiva).is_ok(),
                 "Directiva inválida para {nivel:?}: {directiva}"
@@ -339,12 +313,62 @@ mod tests {
     }
 
     #[test]
-    fn appender_diario_genera_archivo_reconocido_por_directorio_app() {
-        use std::io::Write;
+    fn construir_filtro_respeta_prioridad_gfp_log_rust_log_y_config() {
+        let (filtro, origen, aviso) =
+            construir_filtro(NivelLog::Info, Some("gfp=debug"), Some("error"));
+        assert_eq!(origen, ENV_GFP_LOG);
+        assert_eq!(filtro.to_string(), "gfp=debug");
+        assert!(aviso.is_none());
 
-        let ruta = std::env::temp_dir().join(format!("gfp_log_test_{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&ruta);
-        let dir = DirectorioApp::desde_raiz(ruta.clone()).expect("Debe crear directorio temporal");
+        let (filtro, origen, aviso) =
+            construir_filtro(NivelLog::Info, Some("   "), Some("gfp=trace"));
+        assert_eq!(origen, ENV_RUST_LOG);
+        assert_eq!(filtro.to_string(), "gfp=trace");
+        assert!(aviso.is_none());
+
+        let (filtro, origen, aviso) = construir_filtro(NivelLog::Warn, None, None);
+        assert_eq!(origen, "config.toml");
+        assert_eq!(
+            filtro.to_string(),
+            EnvFilter::new(directivas_por_defecto(NivelLog::Warn)).to_string()
+        );
+        assert!(aviso.is_none());
+    }
+
+    #[test]
+    fn construir_filtro_degrada_con_aviso_si_variable_entorno_es_invalida() {
+        let (filtro_gfp, origen_gfp, aviso_gfp) =
+            construir_filtro(NivelLog::Info, Some("gfp[=invalido"), Some("debug"));
+        assert_eq!(origen_gfp, "config.toml");
+        assert_eq!(
+            filtro_gfp.to_string(),
+            EnvFilter::new(directivas_por_defecto(NivelLog::Info)).to_string()
+        );
+        assert!(
+            aviso_gfp
+                .as_deref()
+                .is_some_and(|msg| msg.contains(ENV_GFP_LOG))
+        );
+
+        let (filtro_rust, origen_rust, aviso_rust) =
+            construir_filtro(NivelLog::Debug, None, Some("gfp[=invalido"));
+        assert_eq!(origen_rust, "config.toml");
+        assert_eq!(
+            filtro_rust.to_string(),
+            EnvFilter::new(directivas_por_defecto(NivelLog::Debug)).to_string()
+        );
+        assert!(
+            aviso_rust
+                .as_deref()
+                .is_some_and(|msg| msg.contains(ENV_RUST_LOG))
+        );
+    }
+
+    #[test]
+    fn appender_diario_genera_archivo_reconocido_por_directorio_app() {
+        let tmp = tempdir().expect("Debe crear directorio temporal");
+        let dir = DirectorioApp::desde_raiz(tmp.path().to_path_buf())
+            .expect("Debe inicializar directorio de aplicación");
 
         let mut appender = crear_appender_archivo(&dir).expect("Debe crear appender diario");
         writeln!(appender, "linea de prueba").expect("Debe escribir en el log");
@@ -353,9 +377,34 @@ mod tests {
 
         let logs = dir.listar_logs().expect("Debe listar logs");
         assert_eq!(logs.len(), 1);
-        let contenido = std::fs::read_to_string(&logs[0]).expect("Debe leer el log generado");
+        let contenido = fs::read_to_string(&logs[0]).expect("Debe leer el log generado");
         assert!(contenido.contains("linea de prueba"));
+    }
 
-        let _ = std::fs::remove_dir_all(&ruta);
+    #[test]
+    fn inicializar_capa_archivo_respeta_deshabilitado_y_degrada_ante_error() {
+        let tmp = tempdir().expect("Debe crear directorio temporal");
+        let dir = DirectorioApp::desde_raiz(tmp.path().to_path_buf())
+            .expect("Debe inicializar directorio de aplicación");
+
+        let (capa, guardia, aviso) = inicializar_capa_archivo::<Registry>(&dir, false);
+        assert!(capa.is_none());
+        assert!(guardia.is_none());
+        assert!(aviso.is_none());
+        assert!(dir.listar_logs().unwrap().is_empty());
+
+        // Reemplazar la carpeta de logs por un archivo regular fuerza un error al crear el appender.
+        let carpeta_logs = dir.carpeta_logs();
+        fs::remove_dir_all(&carpeta_logs).unwrap();
+        fs::write(&carpeta_logs, b"bloqueo").unwrap();
+
+        let (capa, guardia, aviso) = inicializar_capa_archivo::<Registry>(&dir, true);
+        assert!(capa.is_none());
+        assert!(guardia.is_none());
+        assert!(
+            aviso
+                .as_deref()
+                .is_some_and(|msg| msg.contains(&carpeta_logs.display().to_string()))
+        );
     }
 }

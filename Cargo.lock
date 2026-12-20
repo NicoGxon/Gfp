@@ -2194,6 +2194,7 @@ version = "0.1.0"
 dependencies = [
  "gfp-config",
  "gfp-ui",
+ "tempfile",
  "tracing",
  "tracing-appender",
  "tracing-subscriber",
