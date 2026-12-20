@@ -91,24 +91,28 @@ pub(super) fn pagina(
         &["Apariencia", "tipografia"],
         [
             campos
-                .selector(
+                .selector_con_palabras(
                     "Fuente de la interfaz",
                     opciones_fuente(&fuentes_ui),
+                    &["fuente", "interfaz", "texto", "sistema"],
                     |p| p.apariencia.fuente_ui.clone(),
                     |p, v| p.apariencia.fuente_ui = v,
                 )
-                .description("Fuentes proporcionales para menús, botones y formularios."),
+                .description(
+                    "Familias proporcionales del sistema para menús, botones y formularios.",
+                ),
             campos
-                .selector(
+                .selector_con_palabras(
                     "Fuente monoespaciada",
                     opciones_fuente(&fuentes_mono),
+                    &["fuente", "monoespaciada", "importes", "sistema"],
                     |p| p.apariencia.fuente_mono.clone(),
                     |p, v| p.apariencia.fuente_mono = v,
                 )
-                .description("Mantiene alineadas las columnas de importes."),
+                .description(
+                    "Familias monoespaciadas del sistema para alinear las columnas de importes.",
+                ),
             campo_tamano_fuente(campos, window, cx),
-            abrir_carpeta("Fuentes personalizadas", directorio.carpeta_fonts())
-                .description("Carpeta para archivos de fuente .ttf y .otf."),
         ],
     );
 

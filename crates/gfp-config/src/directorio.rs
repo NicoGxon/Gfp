@@ -10,7 +10,6 @@ const ENV_DATA_DIR: &str = "GFP_DATA_DIR";
 const DIR_DEV: &str = ".gfp-dev";
 const DIR_APP: &str = "gfp";
 const SUBDIR_DATABASES: &str = "databases";
-const SUBDIR_FONTS: &str = "fonts";
 const SUBDIR_LOGS: &str = "logs";
 const SUBDIR_THEMES: &str = "themes";
 const ARCHIVO_CONFIG: &str = "config.toml";
@@ -24,7 +23,6 @@ const SEGUNDOS_POR_DIA: u64 = 86_400;
 /// ├── config.toml
 /// ├── databases/
 /// │   └── principal.db
-/// ├── fonts/
 /// ├── logs/
 /// │   └── gfp.log.YYYY-MM-DD
 /// └── themes/
@@ -51,7 +49,6 @@ impl DirectorioApp {
         let dir = Self { raiz };
         fs::create_dir_all(&dir.raiz)?;
         fs::create_dir_all(dir.carpeta_databases())?;
-        fs::create_dir_all(dir.carpeta_fonts())?;
         fs::create_dir_all(dir.carpeta_logs())?;
         fs::create_dir_all(dir.carpeta_themes())?;
         Ok(dir)
@@ -71,10 +68,6 @@ impl DirectorioApp {
 
     pub fn carpeta_databases(&self) -> PathBuf {
         self.raiz.join(SUBDIR_DATABASES)
-    }
-
-    pub fn carpeta_fonts(&self) -> PathBuf {
-        self.raiz.join(SUBDIR_FONTS)
     }
 
     pub fn carpeta_logs(&self) -> PathBuf {
@@ -343,11 +336,6 @@ impl DirectorioApp {
         listar_por_extensiones(&self.carpeta_databases(), &["db"])
     }
 
-    /// Lista los archivos `.ttf` y `.otf` añadidos por el usuario en `fonts/`.
-    pub fn listar_fuentes_usuario(&self) -> io::Result<Vec<PathBuf>> {
-        listar_por_extensiones(&self.carpeta_fonts(), &["ttf", "otf"])
-    }
-
     /// Lista los archivos `.json` de temas añadidos por el usuario en `themes/`.
     pub fn listar_temas_usuario(&self) -> io::Result<Vec<PathBuf>> {
         listar_por_extensiones(&self.carpeta_themes(), &["json"])
@@ -500,7 +488,6 @@ mod tests {
 
         assert!(dir.raiz().is_dir());
         assert!(dir.carpeta_databases().is_dir());
-        assert!(dir.carpeta_fonts().is_dir());
         assert!(dir.carpeta_logs().is_dir());
         assert!(dir.carpeta_themes().is_dir());
         assert_eq!(dir.archivo_config(), base.join("config.toml"));

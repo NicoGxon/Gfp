@@ -95,6 +95,31 @@ impl Campos {
                 titulo: None,
                 entradas,
             }],
+            None,
+            leer,
+            escribir,
+        )
+    }
+
+    pub fn selector_con_palabras<T: PartialEq + Clone + 'static>(
+        &self,
+        titulo: &'static str,
+        opciones: impl IntoIterator<Item = (T, impl Into<SharedString>)>,
+        palabras: &[&'static str],
+        leer: fn(&Configuracion) -> T,
+        escribir: fn(&mut Configuracion, T),
+    ) -> SettingItem {
+        let entradas = opciones
+            .into_iter()
+            .map(|(valor, etiqueta)| (valor, etiqueta.into()))
+            .collect();
+        self.selector_con_grupos(
+            titulo,
+            vec![GrupoSelector {
+                titulo: None,
+                entradas,
+            }],
+            Some(palabras.iter().copied().map(SharedString::from).collect()),
             leer,
             escribir,
         )
@@ -123,28 +148,31 @@ impl Campos {
                     .collect(),
             })
             .collect();
-        self.selector_con_grupos(titulo, grupos, leer, escribir)
+        self.selector_con_grupos(titulo, grupos, None, leer, escribir)
     }
 
     fn selector_con_grupos<T: PartialEq + Clone + 'static>(
         &self,
         titulo: &'static str,
         grupos: Vec<GrupoSelector<T>>,
+        palabras_clave: Option<Vec<SharedString>>,
         leer: fn(&Configuracion) -> T,
         escribir: fn(&mut Configuracion, T),
     ) -> SettingItem {
         // Las opciones se comparan por valor, no por etiqueta visible.
         let grupos: Rc<Vec<GrupoSelector<T>>> = Rc::new(grupos);
-        let etiquetas: Vec<_> = grupos
-            .iter()
-            .flat_map(|grupo| {
-                grupo
-                    .titulo
-                    .iter()
-                    .cloned()
-                    .chain(grupo.entradas.iter().map(|(_, texto)| texto.clone()))
-            })
-            .collect();
+        let etiquetas = palabras_clave.unwrap_or_else(|| {
+            grupos
+                .iter()
+                .flat_map(|grupo| {
+                    grupo
+                        .titulo
+                        .iter()
+                        .cloned()
+                        .chain(grupo.entradas.iter().map(|(_, texto)| texto.clone()))
+                })
+                .collect()
+        });
         let valor_inicial = leer(&self.inicial);
 
         let store_render = self.store.clone();

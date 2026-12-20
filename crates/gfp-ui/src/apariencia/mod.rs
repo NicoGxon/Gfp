@@ -12,9 +12,8 @@ pub(crate) use catalogo::CatalogoApariencia;
 pub(crate) use temas::TemaDisponible;
 
 pub(crate) fn inicializar(directorio: &DirectorioApp, config: &AparienciaConfig, cx: &mut App) {
-    fuentes::registrar_fuentes_embebidas(cx);
     let mut catalogo = CatalogoApariencia::new(cx);
-    catalogo.actualizar(directorio, cx);
+    catalogo.actualizar_inicio(directorio, config, cx);
     cx.set_global(catalogo);
     aplicar_apariencia(config, cx);
 }

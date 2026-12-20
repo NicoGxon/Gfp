@@ -1,145 +1,135 @@
-use std::borrow::Cow;
-use std::fs;
-use std::path::Path;
+use std::collections::BTreeSet;
 
-use gpui_kit::App;
-use ttf_parser::{Face, name_id};
+use gpui_kit::{App, Pixels, font, px};
 
-pub const FUENTES_UI_EMBEBIDAS: &[&str] = &["Radio Canada", "Minipax", "Venus+", "Baskervville"];
-pub const FUENTES_MONO_EMBEBIDAS: &[&str] = &[
-    "Katagami Mono",
-    "JetBrainsMono Nerd Font Mono",
-    "FiraCode Nerd Font Mono",
-];
+const TAMANO_MEDICION: Pixels = px(16.);
+const TOLERANCIA_MONO: f32 = 0.01;
 
-const FUENTES_EMBEBIDAS_BYTES: &[&[u8]] = &[
-    // Radio Canada
-    include_bytes!("../../../../assets/fonts/radio-canada/RadioCanada-Regular.ttf"),
-    include_bytes!("../../../../assets/fonts/radio-canada/RadioCanada-Medium.ttf"),
-    include_bytes!("../../../../assets/fonts/radio-canada/RadioCanada-SemiBold.ttf"),
-    include_bytes!("../../../../assets/fonts/radio-canada/RadioCanada-Bold.ttf"),
-    include_bytes!("../../../../assets/fonts/radio-canada/RadioCanada-Italic.ttf"),
-    // Minipax
-    include_bytes!("../../../../assets/fonts/minipax/Minipax-Regular.ttf"),
-    include_bytes!("../../../../assets/fonts/minipax/Minipax-Medium.ttf"),
-    include_bytes!("../../../../assets/fonts/minipax/Minipax-SemiBold.ttf"),
-    include_bytes!("../../../../assets/fonts/minipax/Minipax-Bold.ttf"),
-    // Venus+
-    include_bytes!("../../../../assets/fonts/venus/Venus+Acier.otf"),
-    include_bytes!("../../../../assets/fonts/venus/Venus+Carrare.otf"),
-    include_bytes!("../../../../assets/fonts/venus/Venus+Cormier.otf"),
-    include_bytes!("../../../../assets/fonts/venus/Venus+Martre.otf"),
-    include_bytes!("../../../../assets/fonts/venus/Venus+Plomb.otf"),
-    // Baskervville
-    include_bytes!("../../../../assets/fonts/baskervville/Baskervville-Regular.ttf"),
-    include_bytes!("../../../../assets/fonts/baskervville/Baskervville-SemiBold.ttf"),
-    include_bytes!("../../../../assets/fonts/baskervville/Baskervville-Bold.ttf"),
-    // Katagami Mono
-    include_bytes!("../../../../assets/fonts/katagami-mono/KatagamiMono[wght].ttf"),
-    include_bytes!("../../../../assets/fonts/katagami-mono/KatagamiMono-Italic[wght].ttf"),
-    // JetBrainsMono Nerd Font Mono
-    include_bytes!("../../../../assets/fonts/jetbrains-mono/JetBrainsMonoNerdFontMono-Regular.ttf"),
-    include_bytes!("../../../../assets/fonts/jetbrains-mono/JetBrainsMonoNerdFontMono-Bold.ttf"),
-    // FiraCode Nerd Font Mono
-    include_bytes!("../../../../assets/fonts/fira-code/FiraCodeNerdFontMono-Regular.ttf"),
-    include_bytes!("../../../../assets/fonts/fira-code/FiraCodeNerdFontMono-Bold.ttf"),
-];
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum TipoFuente {
+    Interfaz,
+    Monoespaciada,
+}
 
-/// Registra todas las fuentes predeterminadas embebidas en el binario.
-pub fn registrar_fuentes_embebidas(cx: &mut App) {
-    let fuentes: Vec<Cow<'static, [u8]>> = FUENTES_EMBEBIDAS_BYTES
-        .iter()
-        .map(|bytes| Cow::Borrowed(*bytes))
+/// Devuelve los nombres únicos de familias de fuentes instaladas en el sistema,
+/// excluyendo nombres vacíos y familias internas del sistema operativo (p. ej. `.SF NS`).
+pub(super) fn listar_familias_sistema(cx: &App) -> Vec<String> {
+    filtrar_familias(cx.text_system().all_font_names())
+}
+
+fn filtrar_familias(familias: impl IntoIterator<Item = String>) -> Vec<String> {
+    let unicas: BTreeSet<String> = familias
+        .into_iter()
+        .filter_map(|nombre| {
+            let limpio = nombre.trim();
+            if limpio.is_empty() || limpio.starts_with('.') {
+                return None;
+            }
+            Some(limpio.to_owned())
+        })
         .collect();
-
-    match cx.text_system().add_fonts(fuentes) {
-        Ok(()) => {
-            tracing::debug!(
-                total = FUENTES_EMBEBIDAS_BYTES.len(),
-                "Fuentes embebidas registradas"
-            );
-        }
-        Err(err) => {
-            tracing::warn!(
-                error = %err,
-                "No se pudieron registrar algunas fuentes embebidas"
-            );
-        }
-    }
+    unicas.into_iter().collect()
 }
 
-pub(super) struct Fuente {
-    pub familia: String,
-    pub alternativa: Option<String>,
-    pub mono: bool,
-}
-
-fn identificar(bytes: &[u8]) -> Option<Fuente> {
-    let cara = Face::parse(bytes, 0).ok()?;
-    let nombre = |id| {
-        cara.names()
-            .into_iter()
-            .filter(|n| n.name_id == id)
-            .filter_map(|n| n.to_string())
-            .find(|n| !n.trim().is_empty())
-    };
-    let clasica = nombre(name_id::FAMILY);
-    let familia = nombre(name_id::TYPOGRAPHIC_FAMILY).or_else(|| clasica.clone())?;
-    // No todas las fuentes personalizadas declaran correctamente el paso fijo.
-    // Los dígitos por sí solos también pueden ser tabulares en una proporcional.
-    let ancho = |c| cara.glyph_hor_advance(cara.glyph_index(c)?);
-    let m = ancho('m')?;
-    let mono = cara.is_monospaced()
-        || ['i', 'W', '0', ' ']
-            .into_iter()
-            .all(|c| ancho(c) == Some(m));
-    let alternativa = clasica.filter(|n| n != &familia);
-    Some(Fuente {
-        familia,
-        alternativa,
-        mono,
+/// Clasifica una familia del sistema en interfaz (proporcional) o monoespaciada
+/// midiendo el avance horizontal de glifos de referencia en el motor de texto de GPUI.
+///
+/// Devuelve `None` si la familia no contiene glifos básicos latinos y numéricos
+/// (por ejemplo fuentes exclusivas de iconos, símbolos o emojis).
+pub(super) fn clasificar_familia(familia: &str, cx: &App) -> Option<TipoFuente> {
+    let text_system = cx.text_system();
+    let id = text_system.resolve_font(&font(familia.to_owned()));
+    clasificar_por_avances(|ch| {
+        text_system
+            .advance(id, TAMANO_MEDICION, ch)
+            .ok()
+            .map(|tamano| f32::from(tamano.width))
     })
 }
 
-pub(super) fn registrar(ruta: &Path, cx: &App) -> Result<Fuente, String> {
-    let bytes = fs::read(ruta).map_err(|e| e.to_string())?;
-    let fuente = identificar(&bytes).ok_or("Fuente inválida o sin familia de texto compatible")?;
-    cx.text_system()
-        .add_fonts(vec![Cow::Owned(bytes)])
-        .map_err(|e| e.to_string())?;
-    Ok(fuente)
+fn clasificar_por_avances(mut avance: impl FnMut(char) -> Option<f32>) -> Option<TipoFuente> {
+    let valido = |ancho: Option<f32>| ancho.filter(|w| w.is_finite() && *w > 0.0);
+
+    let _ = valido(avance('a'))?;
+    let m = valido(avance('m'))?;
+    let muestras = [
+        valido(avance('i'))?,
+        valido(avance('W'))?,
+        valido(avance('0'))?,
+        valido(avance(' '))?,
+    ];
+
+    if muestras
+        .into_iter()
+        .all(|w| (w - m).abs() <= TOLERANCIA_MONO)
+    {
+        Some(TipoFuente::Monoespaciada)
+    } else {
+        Some(TipoFuente::Interfaz)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::BTreeSet;
 
     #[test]
-    fn las_familias_embebidas_coinciden_con_el_selector() {
-        let nombres: BTreeSet<_> = FUENTES_EMBEBIDAS_BYTES
-            .iter()
-            .map(|datos| {
-                let fuente = identificar(datos).expect("Fuente embebida inválida");
-                assert_eq!(
-                    fuente.mono,
-                    FUENTES_MONO_EMBEBIDAS.contains(&fuente.familia.as_str()),
-                    "{}",
-                    fuente.familia
-                );
-                fuente.familia
-            })
-            .collect();
-        let esperadas = FUENTES_UI_EMBEBIDAS
-            .iter()
-            .chain(FUENTES_MONO_EMBEBIDAS)
-            .map(|n| n.to_string())
-            .collect();
-        assert_eq!(nombres, esperadas);
+    fn filtra_familias_internas_vacias_y_duplicadas_en_orden() {
+        let entrada = [
+            "Ubuntu",
+            ".SystemUIFont",
+            ".SF NS",
+            "",
+            "   ",
+            "DejaVu Sans",
+            "Ubuntu",
+            "  Inter  ",
+        ]
+        .map(String::from);
+
+        assert_eq!(
+            filtrar_familias(entrada),
+            vec!["DejaVu Sans", "Inter", "Ubuntu"]
+        );
     }
 
     #[test]
-    fn rechaza_fuentes_invalidas() {
-        assert!(identificar(b"esto no es una fuente").is_none());
+    fn clasifica_proporcional_monoespaciada_y_excluye_sin_glifos_basicos() {
+        let proporcional = clasificar_por_avances(|c| match c {
+            'a' => Some(8.5),
+            'm' => Some(13.2),
+            'i' => Some(4.1),
+            'W' => Some(14.8),
+            '0' => Some(9.0),
+            ' ' => Some(4.5),
+            _ => None,
+        });
+        assert_eq!(proporcional, Some(TipoFuente::Interfaz));
+
+        let monoespaciada = clasificar_por_avances(|c| match c {
+            'a' | 'm' | 'i' | 'W' | '0' | ' ' => Some(9.6),
+            _ => None,
+        });
+        assert_eq!(monoespaciada, Some(TipoFuente::Monoespaciada));
+
+        // Tolera ligeras diferencias de redondeo en punto flotante.
+        let mono_con_redondeo = clasificar_por_avances(|c| match c {
+            'm' => Some(9.600),
+            'i' => Some(9.605),
+            'a' | 'W' | '0' | ' ' => Some(9.596),
+            _ => None,
+        });
+        assert_eq!(mono_con_redondeo, Some(TipoFuente::Monoespaciada));
+
+        // Fuentes de símbolos o emojis sin dígitos/letras latinas se excluyen.
+        let sin_digitos = clasificar_por_avances(|c| (c != '0').then_some(10.0));
+        assert_eq!(sin_digitos, None);
+
+        // Avances no positivos o no finitos se descartan.
+        let invalida = clasificar_por_avances(|c| match c {
+            'm' => Some(0.0),
+            _ => Some(8.0),
+        });
+        assert_eq!(invalida, None);
     }
 }

@@ -26,8 +26,8 @@ impl Default for AparienciaConfig {
     fn default() -> Self {
         Self {
             tema: Self::TEMA_PREDETERMINADO.into(),
-            fuente_ui: Some("Radio Canada".to_string()),
-            fuente_mono: Some("Katagami Mono".to_string()),
+            fuente_ui: None,
+            fuente_mono: None,
             tamano_fuente: TamanoFuente::default(),
             estilo_bordes: EstiloBordes::Estandar,
             sidebar_colapsada_inicio: false,

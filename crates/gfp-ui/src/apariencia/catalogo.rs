@@ -7,6 +7,7 @@ use gfp_config::{AparienciaConfig, DirectorioApp};
 use gpui_kit::component::theme::Theme;
 use gpui_kit::{App, Global};
 
+use super::fuentes::TipoFuente;
 use super::temas::TemaDisponible;
 use super::{fuentes, temas};
 
@@ -17,7 +18,7 @@ struct Archivo<T> {
 }
 
 /// Conserva solo los archivos presentes. Los que no han cambiado no se
-/// vuelven a leer, analizar ni registrar en el motor de texto.
+/// vuelven a leer ni analizar.
 fn actualizar_archivos<T>(
     cache: &mut BTreeMap<PathBuf, Archivo<T>>,
     rutas: io::Result<Vec<PathBuf>>,
@@ -77,7 +78,7 @@ fn actualizar_archivos<T>(
 pub(crate) struct CatalogoApariencia {
     integrados: Vec<TemaDisponible>,
     archivos_tema: BTreeMap<PathBuf, Archivo<Vec<TemaDisponible>>>,
-    archivos_fuente: BTreeMap<PathBuf, Archivo<fuentes::Fuente>>,
+    clasificacion_fuentes: BTreeMap<String, Option<TipoFuente>>,
     pub temas: Vec<TemaDisponible>,
     pub fuentes_ui: Vec<String>,
     pub fuentes_mono: Vec<String>,
@@ -91,7 +92,7 @@ impl CatalogoApariencia {
         Self {
             integrados: temas::integrados(cx),
             archivos_tema: BTreeMap::new(),
-            archivos_fuente: BTreeMap::new(),
+            clasificacion_fuentes: BTreeMap::new(),
             temas: Vec::new(),
             fuentes_ui: Vec::new(),
             fuentes_mono: Vec::new(),
@@ -99,16 +100,58 @@ impl CatalogoApariencia {
         }
     }
 
+    /// Carga los temas y clasifica solo las fuentes necesarias en el arranque para evitar
+    /// medir cientos de familias del sistema antes de abrir la ventana principal.
+    pub(super) fn actualizar_inicio(
+        &mut self,
+        directorio: &DirectorioApp,
+        config: &AparienciaConfig,
+        cx: &App,
+    ) {
+        self.actualizar_temas(directorio);
+
+        let disponibles = fuentes::listar_familias_sistema(cx);
+        let requeridas: Vec<String> = [config.fuente_ui.as_deref(), config.fuente_mono.as_deref()]
+            .into_iter()
+            .flatten()
+            .filter_map(|nombre| familia_disponible(&disponibles, Some(nombre)))
+            .collect();
+
+        actualizar_clasificacion(&mut self.clasificacion_fuentes, &requeridas, |familia| {
+            fuentes::clasificar_familia(familia, cx)
+        });
+        (self.fuentes_ui, self.fuentes_mono) = particionar_fuentes(&self.clasificacion_fuentes);
+        tracing::debug!(
+            temas = self.temas.len(),
+            fuentes_ui = self.fuentes_ui.len(),
+            fuentes_mono = self.fuentes_mono.len(),
+            "Catálogo inicial de apariencia preparado"
+        );
+    }
+
+    /// Actualiza temas del usuario y clasifica todas las familias instaladas en el sistema,
+    /// reutilizando la clasificación en caché para las que ya fueron inspeccionadas.
     pub fn actualizar(&mut self, directorio: &DirectorioApp, cx: &App) {
+        self.actualizar_temas(directorio);
+
+        let disponibles = fuentes::listar_familias_sistema(cx);
+        actualizar_clasificacion(&mut self.clasificacion_fuentes, &disponibles, |familia| {
+            fuentes::clasificar_familia(familia, cx)
+        });
+        (self.fuentes_ui, self.fuentes_mono) = particionar_fuentes(&self.clasificacion_fuentes);
+        tracing::debug!(
+            temas = self.temas.len(),
+            fuentes_ui = self.fuentes_ui.len(),
+            fuentes_mono = self.fuentes_mono.len(),
+            "Catálogo de apariencia actualizado"
+        );
+    }
+
+    fn actualizar_temas(&mut self, directorio: &DirectorioApp) {
         actualizar_archivos(
             &mut self.archivos_tema,
             directorio.listar_temas_usuario(),
             temas::leer,
-        );
-        actualizar_archivos(
-            &mut self.archivos_fuente,
-            directorio.listar_fuentes_usuario(),
-            |ruta| fuentes::registrar(ruta, cx),
         );
 
         self.temas.clone_from(&self.integrados);
@@ -119,18 +162,6 @@ impl CatalogoApariencia {
         {
             temas::incorporar(&mut self.temas, tema);
         }
-
-        let disponibles = cx.text_system().all_font_names();
-        (self.fuentes_ui, self.fuentes_mono) = separar_fuentes(
-            &disponibles,
-            self.archivos_fuente.values().map(|a| &a.recurso),
-        );
-        tracing::debug!(
-            temas = self.temas.len(),
-            fuentes_ui = self.fuentes_ui.len(),
-            fuentes_mono = self.fuentes_mono.len(),
-            "Catálogo de apariencia actualizado"
-        );
     }
 
     pub fn resolver(&self, config: &AparienciaConfig) -> AparienciaConfig {
@@ -145,42 +176,34 @@ impl CatalogoApariencia {
     }
 }
 
-fn separar_fuentes<'a>(
+fn actualizar_clasificacion(
+    cache: &mut BTreeMap<String, Option<TipoFuente>>,
     disponibles: &[String],
-    usuario: impl Iterator<Item = &'a fuentes::Fuente>,
-) -> (Vec<String>, Vec<String>) {
-    let nombres: BTreeSet<_> = disponibles.iter().map(String::as_str).collect();
-    let mut ui = BTreeSet::new();
-    let mut mono = BTreeSet::new();
-    for fuente in usuario {
-        // Usar el nombre que admite el motor, no el nombre del archivo.
-        let Some(nombre) = std::iter::once(&fuente.familia)
-            .chain(fuente.alternativa.iter())
-            .find(|n| nombres.contains(n.as_str()))
-        else {
-            continue;
-        };
-        if fuente.mono {
-            mono.insert(nombre.as_str());
-        } else {
-            ui.insert(nombre.as_str());
+    mut clasificar: impl FnMut(&str) -> Option<TipoFuente>,
+) {
+    let presentes: BTreeSet<&str> = disponibles.iter().map(String::as_str).collect();
+    cache.retain(|nombre, _| presentes.contains(nombre.as_str()));
+    for familia in disponibles {
+        if !cache.contains_key(familia) {
+            let tipo = clasificar(familia);
+            cache.insert(familia.clone(), tipo);
         }
     }
-    let combinar = |integradas: &[&str], adicionales: BTreeSet<&str>| {
-        integradas
-            .iter()
-            .copied()
-            .filter(|n| nombres.contains(n))
-            .chain(adicionales.into_iter().filter(|n| !integradas.contains(n)))
-            .map(str::to_owned)
-            .collect()
-    };
-    ui.retain(|n| !mono.contains(n) && !fuentes::FUENTES_MONO_EMBEBIDAS.contains(n));
-    mono.retain(|n| !fuentes::FUENTES_UI_EMBEBIDAS.contains(n));
-    (
-        combinar(fuentes::FUENTES_UI_EMBEBIDAS, ui),
-        combinar(fuentes::FUENTES_MONO_EMBEBIDAS, mono),
-    )
+}
+
+fn particionar_fuentes(
+    clasificacion: &BTreeMap<String, Option<TipoFuente>>,
+) -> (Vec<String>, Vec<String>) {
+    let mut ui = Vec::new();
+    let mut mono = Vec::new();
+    for (familia, tipo) in clasificacion {
+        match tipo {
+            Some(TipoFuente::Interfaz) => ui.push(familia.clone()),
+            Some(TipoFuente::Monoespaciada) => mono.push(familia.clone()),
+            None => {}
+        }
+    }
+    (ui, mono)
 }
 
 fn familia_disponible(familias: &[String], nombre: Option<&str>) -> Option<String> {
@@ -197,37 +220,45 @@ mod tests {
     use std::fs;
 
     #[test]
-    fn filtra_por_espaciado_y_nombre_registrado() {
-        let fuente = |nombre: &str, mono| fuentes::Fuente {
-            familia: nombre.into(),
-            alternativa: None,
-            mono,
-        };
-        let archivos = [
-            fuente("Texto", false),
-            fuente("Texto", false),
-            fuente("No registrada", false),
-            fuente("Código", true),
-            fuentes::Fuente {
-                alternativa: Some("Clásica".into()),
-                ..fuente("Tipográfica", true)
-            },
-        ];
-        let disponibles = ["Texto", "Código", "Clásica"].map(String::from);
-        let (ui, mono) = separar_fuentes(&disponibles, archivos.iter());
-        assert_eq!(ui, ["Texto"]);
-        assert_eq!(mono, ["Clásica", "Código"]);
-        assert!(familia_disponible(&ui, Some("Código")).is_none());
+    fn clasifica_reutiliza_cache_y_descarta_eliminadas() {
+        let mut cache = BTreeMap::new();
+        let mut llamadas = 0usize;
+        let iniciales = ["DejaVu Sans", "DejaVu Sans Mono", "Noto Color Emoji"].map(String::from);
+
+        actualizar_clasificacion(&mut cache, &iniciales, |nombre| {
+            llamadas += 1;
+            match nombre {
+                "DejaVu Sans" => Some(TipoFuente::Interfaz),
+                "DejaVu Sans Mono" => Some(TipoFuente::Monoespaciada),
+                _ => None,
+            }
+        });
+        assert_eq!(llamadas, 3);
+        let (ui, mono) = particionar_fuentes(&cache);
+        assert_eq!(ui, ["DejaVu Sans"]);
+        assert_eq!(mono, ["DejaVu Sans Mono"]);
+
+        // Reutiliza la caché existente, clasifica solo la nueva y borra la desinstalada.
+        let siguientes = ["DejaVu Sans", "Ubuntu Mono"].map(String::from);
+        actualizar_clasificacion(&mut cache, &siguientes, |nombre| {
+            llamadas += 1;
+            assert_eq!(nombre, "Ubuntu Mono");
+            Some(TipoFuente::Monoespaciada)
+        });
+        assert_eq!(llamadas, 4);
+        let (ui, mono) = particionar_fuentes(&cache);
+        assert_eq!(ui, ["DejaVu Sans"]);
+        assert_eq!(mono, ["Ubuntu Mono"]);
     }
 
     #[test]
     fn fuentes_ausentes_utilizan_el_sistema() {
-        let familias = ["Radio Canada".to_owned()];
+        let familias = ["DejaVu Sans".to_owned()];
         assert_eq!(familia_disponible(&familias, None), None);
         assert_eq!(familia_disponible(&familias, Some("No existe")), None);
         assert_eq!(
-            familia_disponible(&familias, Some("radio canada")).as_deref(),
-            Some("Radio Canada")
+            familia_disponible(&familias, Some("dejavu sans")).as_deref(),
+            Some("DejaVu Sans")
         );
     }
 

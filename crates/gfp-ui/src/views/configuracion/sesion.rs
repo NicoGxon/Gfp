@@ -83,11 +83,11 @@ mod tests {
         assert!(cambio_visual(&base, &tema));
 
         let mut fuente_ui = base.clone();
-        fuente_ui.fuente_ui = None;
+        fuente_ui.fuente_ui = Some("Inter".into());
         assert!(cambio_visual(&base, &fuente_ui));
 
         let mut fuente_mono = base.clone();
-        fuente_mono.fuente_mono = None;
+        fuente_mono.fuente_mono = Some("DejaVu Sans Mono".into());
         assert!(cambio_visual(&base, &fuente_mono));
 
         let mut tamano = base.clone();

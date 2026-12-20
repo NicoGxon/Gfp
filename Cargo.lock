@@ -2241,7 +2241,6 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tracing",
- "ttf-parser",
 ]
 
 [[package]]

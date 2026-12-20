@@ -139,8 +139,8 @@ mod tests {
         let dir = dir_temporal("roundtrip");
         let mut cfg = Configuracion::default();
         cfg.apariencia.tema = "Gruvbox Dark".to_string();
-        cfg.apariencia.fuente_ui = Some("Minipax".to_string());
-        cfg.apariencia.fuente_mono = Some("Katagami Mono".to_string());
+        cfg.apariencia.fuente_ui = Some("Inter".to_string());
+        cfg.apariencia.fuente_mono = Some("DejaVu Sans Mono".to_string());
         cfg.apariencia.tamano_fuente = TamanoFuente::nuevo(22);
         cfg.apariencia.estilo_bordes = EstiloBordes::Redondeado;
         cfg.apariencia.sidebar_colapsada_inicio = true;
