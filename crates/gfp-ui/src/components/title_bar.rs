@@ -1,7 +1,7 @@
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants};
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{ActiveTheme, Icon, Placement, StyledExt, TitleBar, h_flex};
+use gpui_kit::component::{h_flex, ActiveTheme, Icon, Placement, StyledExt, TitleBar};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
@@ -9,6 +9,8 @@ use crate::components::escala::{acotar_seguro, rem_seguro};
 
 const LOGO_GFP_SVG: &[u8] =
     include_bytes!("../../../../assets/logos/gfp-firma-verde-marfil-simbolo.svg");
+const ETIQUETA_VERSION: &str = "Versión:";
+const NUMERO_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 const ALTURA_MIN_PX: f32 = 36.0;
 const ALTURA_MAX_PX: f32 = 46.0;
@@ -35,8 +37,8 @@ pub fn titulo_ventana(nombre_db: &str) -> String {
     }
 }
 
-/// Barra de título de GFP con logo, nombre de la base de datos y controles de ventana
-/// alineados a la guía de diseño (radio del tema, colores semánticos, tooltips y foco).
+/// Barra de título de GFP con logo y versión a la izquierda, nombre de la base de datos centrado
+/// y controles de ventana alineados a la guía de diseño (radio del tema, colores semánticos, tooltips y foco).
 #[derive(IntoElement)]
 pub struct GfpTitleBar {
     nombre_db: SharedString,
@@ -210,8 +212,6 @@ impl RenderOnce for GfpTitleBar {
 
         let zona_izquierda = h_flex()
             .flex_1()
-            .min_w_0()
-            .overflow_hidden()
             .items_center()
             .gap_2()
             .when(!controles_izq.is_empty(), |el| {
@@ -245,62 +245,101 @@ impl RenderOnce for GfpTitleBar {
                     ),
             )
             .child(
-                div()
-                    .id("title-bar-db-name")
-                    .debug_selector(|| "title-bar-db-name".into())
-                    .min_w_0()
-                    .truncate()
+                h_flex()
+                    .id("title-bar-app-version")
+                    .debug_selector(|| "title-bar-app-version".into())
+                    .flex_shrink_0()
+                    .items_center()
+                    .gap_1()
                     .text_xs()
-                    .font_medium()
                     .text_color(theme.muted_foreground)
-                    .child(self.nombre_db)
-                    .tooltip(move |window, cx| Tooltip::new(ruta_tooltip.clone()).build(window, cx)),
+                    .child(div().font_bold().child(ETIQUETA_VERSION))
+                    .child(div().font_normal().child(NUMERO_VERSION)),
             );
+
+        let zona_centro = div().w_1_2().min_w_0().h_full().relative().child(
+            h_flex()
+                .absolute()
+                .inset_0()
+                .overflow_hidden()
+                .items_center()
+                .justify_center()
+                .child(
+                    div()
+                        .id("title-bar-db-name")
+                        .debug_selector(|| "title-bar-db-name".into())
+                        .max_w_full()
+                        .min_w_0()
+                        .truncate()
+                        .text_xs()
+                        .font_bold()
+                        .text_color(theme.muted_foreground)
+                        .child(self.nombre_db)
+                        .tooltip(move |window, cx| {
+                            Tooltip::new(ruta_tooltip.clone()).build(window, cx)
+                        }),
+                ),
+        );
+
+        let zona_derecha = h_flex()
+            .flex_1()
+            .items_center()
+            .justify_end()
+            .when(!controles_der.is_empty(), |el| {
+                el.child(
+                    h_flex()
+                        .id("gfp-window-controls-right")
+                        .flex_shrink_0()
+                        .items_center()
+                        .gap_1()
+                        .children(
+                            controles_der
+                                .into_iter()
+                                .map(|boton| render_boton_ventana(boton, maximizada, cx)),
+                        ),
+                )
+            });
 
         TitleBar::new()
             .window_controls(false)
+            .w_full()
+            .overflow_hidden()
             .h(altura)
             .pr_2()
             .child(
                 h_flex()
+                    .h_full()
+                    .w_full()
                     .flex_1()
                     .min_w_0()
+                    .overflow_hidden()
                     .items_center()
                     .gap_2()
                     .child(zona_izquierda)
-                    .when(!controles_der.is_empty(), |el| {
-                        el.child(
-                            h_flex()
-                                .id("gfp-window-controls-right")
-                                .flex_shrink_0()
-                                .items_center()
-                                .gap_1()
-                                .children(
-                                    controles_der
-                                        .into_iter()
-                                        .map(|boton| render_boton_ventana(boton, maximizada, cx)),
-                                ),
-                        )
-                    }),
+                    .child(zona_centro)
+                    .child(zona_derecha),
             )
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{GfpTitleBar, altura_barra_titulo, botones_soportados, titulo_ventana};
+    use super::{altura_barra_titulo, botones_soportados, titulo_ventana, GfpTitleBar};
     use gpui_kit::{
-        Context, IntoElement, ParentElement, Render, Styled, TestAppContext, Window,
-        WindowButton, WindowButtonLayout, WindowControls, div, px, size,
+        div, px, size, Context, IntoElement, ParentElement, Render, Styled, TestAppContext, Window,
+        WindowButton, WindowButtonLayout, WindowControls,
     };
 
-    struct VistaTitleBar;
+    struct VistaTitleBar {
+        nombre_db: &'static str,
+    }
 
     impl Render for VistaTitleBar {
         fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-            div()
-                .size_full()
-                .child(GfpTitleBar::new("principal", "/tmp/databases/principal.db"))
+            div().size_full().child(GfpTitleBar::new(
+                self.nombre_db,
+                "/tmp/databases/principal.db",
+            ))
         }
     }
 
@@ -362,9 +401,11 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn renderiza_logo_y_nombre_de_base_dentro_de_la_altura_de_la_barra(cx: &mut TestAppContext) {
+    fn renderiza_logo_version_y_nombre_de_base_centrado(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
-        let (_vista, cx) = cx.add_window_view(|_, _| VistaTitleBar);
+        let (_vista, cx) = cx.add_window_view(|_, _| VistaTitleBar {
+            nombre_db: "principal",
+        });
         cx.simulate_resize(size(px(800.), px(200.)));
         cx.update(|window, cx| {
             window.refresh();
@@ -377,13 +418,52 @@ mod tests {
         let logo = cx
             .debug_bounds("gfp-logo")
             .expect("debe renderizar el logo en la barra de título");
+        let version = cx
+            .debug_bounds("title-bar-app-version")
+            .expect("debe renderizar la versión junto al logo");
         let nombre_db = cx
             .debug_bounds("title-bar-db-name")
             .expect("debe renderizar el nombre de la base de datos");
 
         assert!(logo.size.width > px(0.) && logo.size.height > px(0.));
         assert!(logo.bottom() <= altura);
+        assert!(version.size.width > px(0.) && version.size.height > px(0.));
+        assert!(version.bottom() <= altura);
+        assert!(logo.right() <= version.left());
         assert!(nombre_db.size.width > px(0.) && nombre_db.size.height > px(0.));
         assert!(nombre_db.bottom() <= altura);
+        assert!(version.right() < nombre_db.left());
+        assert!((f32::from(nombre_db.center().x) - 400.0).abs() < 24.0);
+    }
+
+    #[gpui_kit::test]
+    fn nombre_largo_trunca_sin_solapar_version_en_ventana_estrecha(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let (_vista, cx) = cx.add_window_view(|_, _| VistaTitleBar {
+            nombre_db: "base-de-datos-con-un-nombre-extremadamente-largo-para-probar-truncado",
+        });
+        cx.simulate_resize(size(px(360.), px(200.)));
+        cx.update(|window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+            window.simulate_next_frame(cx);
+            window.draw(cx).clear(cx);
+        });
+
+        let version = cx
+            .debug_bounds("title-bar-app-version")
+            .expect("debe renderizar la versión");
+        let nombre_db = cx
+            .debug_bounds("title-bar-db-name")
+            .expect("debe renderizar el nombre de la base de datos");
+
+        assert!(
+            version.right() <= nombre_db.left(),
+            "version={version:?}, nombre_db={nombre_db:?}"
+        );
+        assert!(
+            nombre_db.right() <= px(360.),
+            "version={version:?}, nombre_db={nombre_db:?}"
+        );
     }
 }

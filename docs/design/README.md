@@ -4,7 +4,7 @@
 
 ## Composición
 
-- **Barra de título:** conserva el logo de GFP y muestra solo el nombre de la base de datos activa (sin extensión `.db`, con tooltip de ruta completa), sin repetir el título largo de la aplicación. Los controles de ventana usan `Button` estándar (respetan `theme.radius`, temas, tooltips y semántica de peligro al cerrar) y el título de ventana del sistema sigue el formato `GFP · <base>`.
+- **Barra de título:** conserva el logo de GFP junto a la versión de la aplicación a la izquierda y muestra el nombre de la base de datos activa centrado (sin extensión `.db`, con tooltip de ruta completa), sin repetir el título largo de la aplicación. Los controles de ventana usan `Button` estándar (respetan `theme.radius`, temas, tooltips y semántica de peligro al cerrar) y el título de ventana del sistema sigue el formato `GFP · <base>`.
 - **Navegación:** un solo control de la barra lateral, arriba a la izquierda en ambos estados. Configuración permanece al pie. No desplazar controles porque cambie su acción.
 - **Resumen:** destacar los saldos por moneda, sin sumar monedas diferentes. Debajo, la comparativa del presupuesto mensual vigente (finanzas reales completadas frente a lo presupuestado por moneda, con acceso directo a Presupuesto), indicadores secundarios y actividad reciente. Ofrecer el registro de movimientos cuando ya existen cuentas.
 - **Movimientos:** encabezado de tabla fijo, filtros visibles y detalle al pulsar una fila. Priorizar descripción, tipo e importe; las columnas secundarias pueden ocultarse si falta espacio, pero sus datos deben seguir en el detalle.
