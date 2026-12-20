@@ -3,6 +3,9 @@ name = "gfp-ui"
 version = "0.1.0"
 edition = "2024"
 
+[features]
+bench = []
+
 [dependencies]
 chrono = { workspace = true }
 jiff = "1"

@@ -414,6 +414,10 @@ mod tests {
             parsear_monto("10.000.000", 0, false, ComaDecimal),
             Ok(10_000_000)
         );
+        assert_eq!(parsear_monto("125.5", 2, false, PuntoDecimal), Ok(12_550));
+        assert_eq!(parsear_monto("-10.25", 2, true, PuntoDecimal), Ok(-1_025));
+        assert!(parsear_monto("-10", 2, false, PuntoDecimal).is_err());
+        assert!(parsear_monto("10.5", 0, false, PuntoDecimal).is_err());
         for formato in FormatoNumero::TODOS {
             for valor in [i64::MIN, -123456, 0, 5, 10000, i64::MAX] {
                 for d in [0, 2, 6] {
@@ -456,14 +460,6 @@ mod tests {
             formatear_dinero(1_500_000, &cop, PuntoDecimal),
             "1,500,000 COP"
         );
-    }
-
-    #[test]
-    fn parsea_montos_validos_e_invalidos() {
-        assert_eq!(parsear_monto("125.5", 2, false, PuntoDecimal), Ok(12_550));
-        assert_eq!(parsear_monto("-10.25", 2, true, PuntoDecimal), Ok(-1_025));
-        assert!(parsear_monto("-10", 2, false, PuntoDecimal).is_err());
-        assert!(parsear_monto("10.5", 0, false, PuntoDecimal).is_err());
     }
 
     #[test]
@@ -574,6 +570,10 @@ mod tests {
         assert_eq!(
             formatear_porcentaje_decimal(-12.5, ComaDecimal, false),
             "-12,5 %"
+        );
+        assert_eq!(
+            formatear_porcentaje_decimal(30.0, ComaDecimal, false),
+            "30 %"
         );
         assert_eq!(
             formatear_porcentaje_decimal(8.5, PuntoDecimal, true),

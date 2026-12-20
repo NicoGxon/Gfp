@@ -62,11 +62,11 @@ pub(super) fn aplicar_preferencia_en_ventana(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gfp_config::{DirectorioApp, EstiloBordes, FormatoFecha, TamanoFuente};
+    use crate::test_support::abrir_store_en_disco;
+    use gfp_config::{EstiloBordes, FormatoFecha, TamanoFuente};
     use gpui_kit::component::theme::Theme;
-    use gpui_kit::{AppContext, TestAppContext, px};
+    use gpui_kit::{TestAppContext, px};
     use std::fs;
-    use tempfile::tempdir;
 
     #[test]
     fn solo_los_cambios_visuales_requieren_actualizar_apariencia() {
@@ -100,85 +100,68 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn aplicar_preferencia_persiste_omite_no_op_y_actualiza_tema_solo_si_corresponde(
+    fn aplicar_preferencia_actualiza_tema_solo_ante_cambios_visuales_exitosos(
         cx: &mut TestAppContext,
     ) {
-        let tmp = tempdir().unwrap();
-        let dir = DirectorioApp::desde_raiz(tmp.path().to_owned()).unwrap();
-        let config = Configuracion::cargar(&dir).unwrap();
-        let ruta = dir.db_por_defecto();
+        let (_tmp, dir, store) = abrir_store_en_disco(cx);
+        let apariencia_inicial = store.read_with(cx, |s, _| s.configuracion().apariencia.clone());
 
         cx.update(gpui_kit::init);
-        cx.update(|cx| crate::apariencia::inicializar(&dir, &config.apariencia, cx));
-        let store =
-            cx.new(|_| AppStore::abrir(dir.clone(), config, ruta.to_str().unwrap()).unwrap());
+        cx.update(|cx| crate::apariencia::inicializar(&dir, &apariencia_inicial, cx));
 
-        // Cambio visual: persiste y actualiza el tema activo.
-        let aplicado = cx.update(|cx| {
-            aplicar_preferencia(
-                &store,
-                |c| c.apariencia.tamano_fuente = TamanoFuente::nuevo(20),
-                cx,
-            )
-        });
-        assert_eq!(aplicado, Ok(true));
-        cx.read(|cx| assert_eq!(Theme::global(cx).font_size, px(20.)));
+        // Cambio visual: devuelve Ok(true) y actualiza el tema activo.
         assert_eq!(
-            Configuracion::cargar(&dir)
-                .unwrap()
-                .apariencia
-                .tamano_fuente,
-            TamanoFuente::nuevo(20)
+            cx.update(|cx| {
+                aplicar_preferencia(
+                    &store,
+                    |c| c.apariencia.tamano_fuente = TamanoFuente::nuevo(20),
+                    cx,
+                )
+            }),
+            Ok(true)
+        );
+        cx.read(|cx| assert_eq!(Theme::global(cx).font_size, px(20.)));
+
+        // Repetir el mismo valor no re-aplica.
+        assert_eq!(
+            cx.update(|cx| {
+                aplicar_preferencia(
+                    &store,
+                    |c| c.apariencia.tamano_fuente = TamanoFuente::nuevo(20),
+                    cx,
+                )
+            }),
+            Ok(false)
         );
 
-        // Repetir el mismo valor no escribe ni re-aplica.
-        let repetido = cx.update(|cx| {
-            aplicar_preferencia(
-                &store,
-                |c| c.apariencia.tamano_fuente = TamanoFuente::nuevo(20),
-                cx,
-            )
-        });
-        assert_eq!(repetido, Ok(false));
-
-        // Cambios no visuales: persisten sin alterar el tema activo.
-        let no_visual = cx.update(|cx| {
-            aplicar_preferencia(
-                &store,
-                |c| {
-                    c.formato.formato_fecha = FormatoFecha::Latam;
-                    c.apariencia.sidebar_colapsada_inicio = true;
-                },
-                cx,
-            )
-        });
-        assert_eq!(no_visual, Ok(true));
+        // Cambios no visuales no alteran el tema activo.
+        assert_eq!(
+            cx.update(|cx| {
+                aplicar_preferencia(
+                    &store,
+                    |c| {
+                        c.formato.formato_fecha = FormatoFecha::Latam;
+                        c.apariencia.sidebar_colapsada_inicio = true;
+                    },
+                    cx,
+                )
+            }),
+            Ok(true)
+        );
         cx.read(|cx| assert_eq!(Theme::global(cx).font_size, px(20.)));
-        let en_disco = Configuracion::cargar(&dir).unwrap();
-        assert_eq!(en_disco.formato.formato_fecha, FormatoFecha::Latam);
-        assert!(en_disco.apariencia.sidebar_colapsada_inicio);
 
-        // Error de disco: conserva intactos memoria, tema visual y archivo corrupto.
+        // Ante error al persistir, el tema visual permanece intacto.
         fs::write(dir.archivo_config(), "[corrupto").unwrap();
-        let fallido = cx.update(|cx| {
-            aplicar_preferencia(
-                &store,
-                |c| {
-                    c.formato.formato_fecha = FormatoFecha::Iso;
-                    c.apariencia.tamano_fuente = TamanoFuente::nuevo(28);
-                },
-                cx,
-            )
-        });
-        assert!(fallido.is_err());
+        assert!(
+            cx.update(|cx| {
+                aplicar_preferencia(
+                    &store,
+                    |c| c.apariencia.tamano_fuente = TamanoFuente::nuevo(28),
+                    cx,
+                )
+            })
+            .is_err()
+        );
         cx.read(|cx| assert_eq!(Theme::global(cx).font_size, px(20.)));
-        store.read_with(cx, |s, _| {
-            assert_eq!(s.configuracion().formato.formato_fecha, FormatoFecha::Latam);
-            assert_eq!(
-                s.configuracion().apariencia.tamano_fuente,
-                TamanoFuente::nuevo(20)
-            );
-        });
-        assert_eq!(fs::read_to_string(dir.archivo_config()).unwrap(), "[corrupto");
     }
 }

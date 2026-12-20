@@ -1,5 +1,4 @@
-use super::{agrupar, escala};
-use gfp_config::FormatoNumero;
+use super::agrupar;
 use gfp_dominio::entidades::{Categoria, CategoriaId, DireccionFlujo, GastoPorCategoria};
 
 fn gasto(id: i64, monto: i64) -> GastoPorCategoria {
@@ -27,19 +26,12 @@ fn dona_conserva_total_y_separa_sin_categoria_de_otros() {
     assert!(agrupar(&[]).is_empty());
 }
 
-#[test]
-fn escala_usa_la_unidad_monetaria_y_el_separador_configurado() {
-    let coma = FormatoNumero::ComaDecimal;
-    assert_eq!(escala(1_200_000, 0, coma), "1,2 M");
-    assert_eq!(escala(1_200_000, 2, coma), "12 mil");
-    assert_eq!(escala(1, 2, FormatoNumero::PuntoDecimal), "0.01");
-}
-
 #[cfg(debug_assertions)]
 #[gpui_kit::test]
 fn graficos_adaptables_comparten_escala_y_responden_a_meses_vacios(
     cx: &mut gpui_kit::TestAppContext,
 ) {
+    use gfp_config::FormatoNumero;
     use gfp_dominio::entidades::{Moneda, NaiveDate, PeriodoMensual, ResumenFinanciero};
     use gfp_dominio::servicios::resumen_servicio::ServicioResumen;
     use gpui_kit::component::v_flex;

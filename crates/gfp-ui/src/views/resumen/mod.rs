@@ -228,17 +228,12 @@ fn encabezado(titulo: &'static str) -> Div {
 mod tests {
     use super::ResumenView;
     use crate::format::periodo_actual;
-    use crate::store::AppStore;
-    use gfp_config::{Configuracion, DirectorioApp};
-    use gpui_kit::{AppContext, Modifiers, TestAppContext, px, size};
+    use crate::test_support::{abrir_store_en_memoria, dibujar, pulsar};
+    use gpui_kit::{TestAppContext, px, size};
 
     #[gpui_kit::test]
     fn resumen_muestra_tarjetas_y_navega_entre_meses(cx: &mut TestAppContext) {
-        let tmp = tempfile::tempdir().unwrap();
-        let dir = DirectorioApp::desde_raiz(tmp.path().to_owned()).unwrap();
-        let config = Configuracion::cargar(&dir).unwrap();
-        let store = AppStore::abrir(dir, config, ":memory:").unwrap();
-        let store = cx.new(|_| store);
+        let (_tmp, store) = abrir_store_en_memoria(cx);
         store.update(cx, |s, cx| {
             s.crear_moneda("COP".into(), 0, cx).unwrap();
             s.crear_moneda("USD".into(), 2, cx).unwrap();
@@ -246,35 +241,23 @@ mod tests {
         cx.update(gpui_kit::init);
         let (vista, cx) = cx.add_window_view(|_, cx| ResumenView::new(store, cx));
         cx.simulate_resize(size(px(1150.), px(980.)));
-        cx.update(|window, cx| {
-            window.refresh();
-            window.draw(cx).clear(cx);
-        });
+        dibujar(cx);
         let disponible = cx.debug_bounds("Disponible").unwrap();
         let patrimonio = cx.debug_bounds("Patrimonio neto").unwrap();
         assert_eq!(disponible.top(), patrimonio.top());
         assert!(disponible.right() <= patrimonio.left());
-        let anterior = cx.debug_bounds("mes-anterior").unwrap();
-        cx.simulate_click(anterior.center(), Modifiers::default());
+        pulsar(cx, "mes-anterior");
         assert_eq!(
             vista.read_with(cx, |v, _| v.seleccion.periodo),
             periodo_actual().mes_anterior()
         );
-        cx.update(|window, cx| {
-            window.refresh();
-            window.draw(cx).clear(cx);
-        });
-        let hoy = cx.debug_bounds("mes-actual").unwrap();
-        cx.simulate_click(hoy.center(), Modifiers::default());
+        pulsar(cx, "mes-actual");
         assert_eq!(
             vista.read_with(cx, |v, _| v.seleccion.periodo),
             periodo_actual()
         );
         cx.simulate_resize(size(px(640.), px(980.)));
-        cx.update(|window, cx| {
-            window.refresh();
-            window.draw(cx).clear(cx);
-        });
+        dibujar(cx);
         let disponible = cx.debug_bounds("Disponible").unwrap();
         let patrimonio = cx.debug_bounds("Patrimonio neto").unwrap();
         assert!(disponible.bottom() <= patrimonio.top());
@@ -286,11 +269,7 @@ mod tests {
         use gfp_dominio::entidades::DireccionFlujo;
         use gfp_dominio::servicios::presupuesto_servicio::SolicitudPresupuesto;
 
-        let tmp = tempfile::tempdir().unwrap();
-        let dir = DirectorioApp::desde_raiz(tmp.path().to_owned()).unwrap();
-        let config = Configuracion::cargar(&dir).unwrap();
-        let store = AppStore::abrir(dir, config, ":memory:").unwrap();
-        let store = cx.new(|_| store);
+        let (_tmp, store) = abrir_store_en_memoria(cx);
         let periodo = periodo_actual();
         store.update(cx, |s, cx| {
             s.crear_moneda("COP".into(), 0, cx).unwrap();
@@ -329,10 +308,7 @@ mod tests {
             v
         });
         cx.simulate_resize(size(px(1150.), px(980.)));
-        cx.update(|window, cx| {
-            window.refresh();
-            window.draw(cx).clear(cx);
-        });
+        dibujar(cx);
         assert!(cx.debug_bounds("Disponible").is_some());
         assert!(cx.debug_bounds("Presupuesto de gastos").is_some());
         assert!(cx.debug_bounds("error-banner").is_some());

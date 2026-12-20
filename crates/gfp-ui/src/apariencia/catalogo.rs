@@ -264,7 +264,8 @@ mod tests {
 
     #[test]
     fn reutiliza_recursos_y_detecta_modificaciones_y_borrados() {
-        let ruta = std::env::temp_dir().join(format!("gfp_catalogo_{}", std::process::id()));
+        let tmp = tempfile::tempdir().unwrap();
+        let ruta = tmp.path().join("recurso.json");
         let mut cache = BTreeMap::new();
         let rutas = || Ok(vec![ruta.clone()]);
         fs::write(&ruta, "antes").unwrap();
@@ -274,7 +275,7 @@ mod tests {
         fs::write(&ruta, "después").unwrap();
         actualizar_archivos(&mut cache, rutas(), |_| Ok(2));
         assert_eq!(cache[&ruta].recurso, 2);
-        fs::remove_file(ruta).unwrap();
+        fs::remove_file(&ruta).unwrap();
         actualizar_archivos(&mut cache, Ok(vec![]), |_| unreachable!());
         assert!(cache.is_empty());
     }

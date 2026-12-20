@@ -13,8 +13,6 @@ use super::panel;
 use crate::format::formatear_periodo;
 
 #[cfg(test)]
-use crate::format::formatear_escala_monetaria as escala;
-#[cfg(test)]
 use self::dona::agrupar;
 
 pub(super) fn render(resumen: &ResumenFinanciero, formato: FormatoNumero, cx: &App) -> Div {

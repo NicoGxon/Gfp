@@ -64,37 +64,23 @@ pub fn abrir_dialog_configuracion(store: Entity<AppStore>, window: &mut Window, 
 
 #[cfg(all(test, debug_assertions))]
 mod tests {
-    use gfp_config::{Configuracion, DirectorioApp, EstiloBordes};
+    use gfp_config::{Configuracion, EstiloBordes};
     use gpui_kit::component::theme::Theme;
     use gpui_kit::component::{Root, WindowExt};
-    use gpui_kit::{AppContext, Modifiers, TestAppContext, VisualTestContext, px, size};
-    use tempfile::tempdir;
+    use gpui_kit::{AppContext, Modifiers, TestAppContext, px, size};
 
     use super::abrir_dialog_configuracion;
-    use crate::store::AppStore;
-
-    fn dibujar(cx: &mut VisualTestContext) {
-        cx.update(|window, cx| {
-            window.refresh();
-            window.draw(cx).clear(cx);
-            window.simulate_next_frame(cx);
-            window.draw(cx).clear(cx);
-        });
-    }
+    use crate::test_support::{abrir_store_en_disco, dibujar};
 
     #[gpui_kit::test]
     fn dialogo_configuracion_aplica_cambios_al_instante_sin_confirmar_ni_cancelar(
         cx: &mut TestAppContext,
     ) {
-        let tmp = tempdir().unwrap();
-        let dir = DirectorioApp::desde_raiz(tmp.path().to_owned()).unwrap();
-        let config = Configuracion::cargar(&dir).unwrap();
-        let ruta = dir.db_por_defecto();
-        let store =
-            cx.new(|_| AppStore::abrir(dir.clone(), config.clone(), ruta.to_str().unwrap()).unwrap());
+        let (_tmp, dir, store) = abrir_store_en_disco(cx);
+        let apariencia_inicial = store.read_with(cx, |s, _| s.configuracion().apariencia.clone());
 
         cx.update(gpui_kit::init);
-        cx.update(|cx| crate::apariencia::inicializar(&dir, &config.apariencia, cx));
+        cx.update(|cx| crate::apariencia::inicializar(&dir, &apariencia_inicial, cx));
         let (_root, cx) = cx.add_window_view(|window, cx| {
             let vista = cx.new(|_| gpui_kit::Empty);
             Root::new(vista, window, cx)

@@ -5,6 +5,8 @@ mod monedas;
 mod movimientos;
 mod presupuestos;
 
+#[cfg(all(test, feature = "bench"))]
+mod rendimiento;
 #[cfg(test)]
 mod tests;
 
@@ -433,7 +435,7 @@ pub(super) fn registrar_error_operacion(operacion: &'static str, err: &ErrorFina
 }
 
 /// Describe un `ErrorFinanzas` omitiendo cifras monetarias (montos o saldos).
-pub(super) fn resumen_error_seguro(err: &ErrorFinanzas) -> String {
+fn resumen_error_seguro(err: &ErrorFinanzas) -> String {
     match err {
         ErrorFinanzas::SaldoInsuficiente { cuenta_id, .. } => {
             format!("Saldo insuficiente en cuenta {cuenta_id}")
@@ -441,5 +443,29 @@ pub(super) fn resumen_error_seguro(err: &ErrorFinanzas) -> String {
         ErrorFinanzas::MontoInvalido(_) => "Monto inválido".into(),
         ErrorFinanzas::DesbordamientoMonto => "Desbordamiento de monto".into(),
         otro => otro.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests_unitarios {
+    use super::resumen_error_seguro;
+    use gfp_dominio::entidades::CuentaId;
+    use gfp_dominio::errores::ErrorFinanzas;
+
+    #[test]
+    fn resumen_error_seguro_oculta_montos_y_saldos_en_logs() {
+        let saldo = ErrorFinanzas::SaldoInsuficiente {
+            cuenta_id: CuentaId(7),
+            saldo_actual: 123_456,
+            monto_requerido: 987_654,
+        };
+        let texto_saldo = resumen_error_seguro(&saldo);
+        assert!(texto_saldo.contains("7"));
+        assert!(!texto_saldo.contains("123456"));
+        assert!(!texto_saldo.contains("987654"));
+
+        let monto = ErrorFinanzas::MontoInvalido(-55_555);
+        let texto_monto = resumen_error_seguro(&monto);
+        assert!(!texto_monto.contains("55555"));
     }
 }

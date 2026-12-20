@@ -104,26 +104,24 @@ impl FiltroMovimientos {
 
 #[cfg(test)]
 mod tests {
-    use gfp_config::{Configuracion, DirectorioApp};
+    use gfp_config::Configuracion;
     use gfp_dominio::entidades::{
         ClasificacionTransaccion, CuentaId, Dinero, DireccionFlujo, EstadoTransaccion, Moneda,
         Movimiento, MovimientoId, NaiveDate, PeriodoMensual,
     };
-    use gpui_kit::{AppContext, TestAppContext};
+    use gpui_kit::TestAppContext;
 
     use super::{FiltroMensual, FiltroMovimientos, SeleccionMensual};
-    use crate::store::{AppStore, AppStoreEvent};
+    use crate::store::AppStoreEvent;
+    use crate::test_support::abrir_store_en_memoria_con_config;
 
     #[gpui_kit::test]
     fn seleccion_mensual_resuelve_sincroniza_y_reinicia_en_cambio_de_base(
         cx: &mut TestAppContext,
     ) {
-        let tmp = tempfile::tempdir().unwrap();
-        let dir = DirectorioApp::desde_raiz(tmp.path().to_owned()).unwrap();
-        let mut config = Configuracion::cargar(&dir).unwrap();
+        let mut config = Configuracion::default();
         config.formato.moneda_predeterminada = Some("COP".into());
-        let store = AppStore::abrir(dir, config, ":memory:").unwrap();
-        let store = cx.new(|_| store);
+        let (_tmp, store) = abrir_store_en_memoria_con_config(config, cx);
 
         let hoy = NaiveDate::from_ymd_opt(2026, 5, 10).unwrap();
         let otro_mes = PeriodoMensual::nuevo(2025, 11).unwrap();

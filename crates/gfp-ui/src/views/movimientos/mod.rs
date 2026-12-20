@@ -341,7 +341,6 @@ fn subtitulo_deuda_movimiento(
 
 #[cfg(all(test, debug_assertions))]
 mod tests {
-    use gfp_config::{Configuracion, DirectorioApp};
     use gfp_dominio::entidades::{
         ClasificacionTransaccion, Dinero, DireccionFlujo, EstadoTransaccion, NaiveDate,
         NuevaCuenta, TipoCuenta,
@@ -349,34 +348,15 @@ mod tests {
     use gfp_dominio::servicios::movimiento_servicio::SolicitudMovimiento;
     use gfp_dominio::servicios::transferencia_servicio::SolicitudTransferencia;
     use gpui_kit::component::calendar::{CalendarEvent, Date};
-    use gpui_kit::{AppContext, Modifiers, TestAppContext, VisualTestContext, px, size};
+    use gpui_kit::{TestAppContext, px, size};
 
     use super::filtros::{AtajoFecha, naive_a_jiff};
     use super::{ColumnasVisibles, MovimientosView};
-    use crate::store::AppStore;
-
-    fn dibujar(cx: &mut VisualTestContext) {
-        cx.update(|window, cx| {
-            window.refresh();
-            window.draw(cx).clear(cx);
-            window.simulate_next_frame(cx);
-            window.draw(cx).clear(cx);
-        });
-    }
-
-    fn pulsar(cx: &mut VisualTestContext, selector: &'static str) {
-        let centro = cx.debug_bounds(selector).expect(selector).center();
-        cx.simulate_click(centro, Modifiers::default());
-        dibujar(cx);
-    }
+    use crate::test_support::{abrir_store_en_memoria, dibujar, pulsar};
 
     #[gpui_kit::test]
     fn movimientos_respeta_ancho_util_del_contenedor(cx: &mut TestAppContext) {
-        let tmp = tempfile::tempdir().unwrap();
-        let dir = DirectorioApp::desde_raiz(tmp.path().to_owned()).unwrap();
-        let config = Configuracion::cargar(&dir).unwrap();
-        let store = AppStore::abrir(dir, config, ":memory:").unwrap();
-        let store = cx.new(|_| store);
+        let (_tmp, store) = abrir_store_en_memoria(cx);
         store.update(cx, |s, cx| {
             let cop = s.crear_moneda("COP".into(), 0, cx).unwrap();
             let cta = s
@@ -435,11 +415,7 @@ mod tests {
 
     #[gpui_kit::test]
     fn filtros_multiseleccion_de_categorias_y_fechas_en_popover(cx: &mut TestAppContext) {
-        let tmp = tempfile::tempdir().unwrap();
-        let dir = DirectorioApp::desde_raiz(tmp.path().to_owned()).unwrap();
-        let config = Configuracion::cargar(&dir).unwrap();
-        let store = AppStore::abrir(dir, config, ":memory:").unwrap();
-        let store = cx.new(|_| store);
+        let (_tmp, store) = abrir_store_en_memoria(cx);
 
         let hoy = crate::format::fecha_actual();
         let hace_3_dias = hoy - chrono::Days::new(3);

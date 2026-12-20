@@ -324,19 +324,24 @@ impl RenderOnce for GfpTitleBar {
 
 #[cfg(test)]
 mod tests {
-    use super::{altura_barra_titulo, botones_soportados, titulo_ventana, GfpTitleBar};
-    use gpui_kit::{
-        div, px, size, Context, IntoElement, ParentElement, Render, Styled, TestAppContext, Window,
-        WindowButton, WindowButtonLayout, WindowControls,
-    };
+    use super::{altura_barra_titulo, botones_soportados, titulo_ventana};
+    use gpui_kit::{px, WindowButton, WindowButtonLayout, WindowControls};
 
+    #[cfg(debug_assertions)]
     struct VistaTitleBar {
         nombre_db: &'static str,
     }
 
-    impl Render for VistaTitleBar {
-        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-            div().size_full().child(GfpTitleBar::new(
+    #[cfg(debug_assertions)]
+    impl gpui_kit::Render for VistaTitleBar {
+        fn render(
+            &mut self,
+            _window: &mut gpui_kit::Window,
+            _cx: &mut gpui_kit::Context<Self>,
+        ) -> impl gpui_kit::IntoElement {
+            use gpui_kit::{div, ParentElement, Styled};
+
+            div().size_full().child(super::GfpTitleBar::new(
                 self.nombre_db,
                 "/tmp/databases/principal.db",
             ))
@@ -400,19 +405,16 @@ mod tests {
         );
     }
 
+    #[cfg(debug_assertions)]
     #[gpui_kit::test]
-    fn renderiza_logo_version_y_nombre_de_base_centrado(cx: &mut TestAppContext) {
+    fn renderiza_logo_version_y_nombre_de_base_centrado(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::size;
         cx.update(gpui_kit::init);
         let (_vista, cx) = cx.add_window_view(|_, _| VistaTitleBar {
             nombre_db: "principal",
         });
         cx.simulate_resize(size(px(800.), px(200.)));
-        cx.update(|window, cx| {
-            window.refresh();
-            window.draw(cx).clear(cx);
-            window.simulate_next_frame(cx);
-            window.draw(cx).clear(cx);
-        });
+        crate::test_support::dibujar(cx);
 
         let altura = altura_barra_titulo(px(16.));
         let logo = cx
@@ -436,19 +438,18 @@ mod tests {
         assert!((f32::from(nombre_db.center().x) - 400.0).abs() < 24.0);
     }
 
+    #[cfg(debug_assertions)]
     #[gpui_kit::test]
-    fn nombre_largo_trunca_sin_solapar_version_en_ventana_estrecha(cx: &mut TestAppContext) {
+    fn nombre_largo_trunca_sin_solapar_version_en_ventana_estrecha(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use gpui_kit::size;
         cx.update(gpui_kit::init);
         let (_vista, cx) = cx.add_window_view(|_, _| VistaTitleBar {
             nombre_db: "base-de-datos-con-un-nombre-extremadamente-largo-para-probar-truncado",
         });
         cx.simulate_resize(size(px(360.), px(200.)));
-        cx.update(|window, cx| {
-            window.refresh();
-            window.draw(cx).clear(cx);
-            window.simulate_next_frame(cx);
-            window.draw(cx).clear(cx);
-        });
+        crate::test_support::dibujar(cx);
 
         let version = cx
             .debug_bounds("title-bar-app-version")

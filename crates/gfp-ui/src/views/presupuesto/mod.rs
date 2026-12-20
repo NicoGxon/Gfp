@@ -458,19 +458,14 @@ impl Render for PresupuestoView {
 mod tests {
     use super::{ColumnasPresupuesto, PresupuestoView};
     use crate::format::periodo_actual;
-    use crate::store::AppStore;
-    use gfp_config::{Configuracion, DirectorioApp};
+    use crate::test_support::{abrir_store_en_memoria, dibujar};
     use gfp_dominio::entidades::DireccionFlujo;
     use gfp_dominio::servicios::presupuesto_servicio::SolicitudPresupuesto;
-    use gpui_kit::{AppContext, TestAppContext, px, size};
+    use gpui_kit::{TestAppContext, px, size};
 
     #[gpui_kit::test]
     fn presupuesto_respeta_ancho_util_y_altura_de_tarjetas(cx: &mut TestAppContext) {
-        let tmp = tempfile::tempdir().unwrap();
-        let dir = DirectorioApp::desde_raiz(tmp.path().to_owned()).unwrap();
-        let config = Configuracion::cargar(&dir).unwrap();
-        let store = AppStore::abrir(dir, config, ":memory:").unwrap();
-        let store = cx.new(|_| store);
+        let (_tmp, store) = abrir_store_en_memoria(cx);
         store.update(cx, |s, cx| {
             s.crear_moneda("COP".into(), 0, cx).unwrap();
             s.crear_moneda("USD".into(), 2, cx).unwrap();
@@ -494,13 +489,8 @@ mod tests {
         // Ancho de contenido con la barra lateral expandida, contraída y fuente grande.
         for (ancho, rem) in [(885., 18.), (1116., 18.), (885., 24.), (540., 18.)] {
             cx.simulate_resize(size(px(ancho), px(900.)));
-            cx.update(|window, cx| {
-                window.set_rem_size(px(rem));
-                window.refresh();
-                window.draw(cx).clear(cx);
-                window.simulate_next_frame(cx);
-                window.draw(cx).clear(cx);
-            });
+            cx.update(|window, _| window.set_rem_size(px(rem)));
+            dibujar(cx);
             let esperado = ColumnasPresupuesto::desde_ancho(px(ancho - rem), px(rem));
             assert_eq!(vista.read_with(cx, |v, _| v.columnas), esperado);
             let categoria = cx.debug_bounds("pres-categoria").unwrap();
@@ -528,11 +518,7 @@ mod tests {
         };
         use gfp_dominio::servicios::movimiento_servicio::SolicitudMovimiento;
 
-        let tmp = tempfile::tempdir().unwrap();
-        let dir = DirectorioApp::desde_raiz(tmp.path().to_owned()).unwrap();
-        let config = Configuracion::cargar(&dir).unwrap();
-        let store = AppStore::abrir(dir, config, ":memory:").unwrap();
-        let store = cx.new(|_| store);
+        let (_tmp, store) = abrir_store_en_memoria(cx);
         let periodo = PeriodoMensual::nuevo(2026, 3).unwrap();
         let usd = Moneda {
             codigo: "USD".into(),
@@ -617,10 +603,7 @@ mod tests {
             v
         });
         cx.simulate_resize(size(px(1000.), px(900.)));
-        cx.update(|window, cx| {
-            window.refresh();
-            window.draw(cx).clear(cx);
-        });
+        dibujar(cx);
 
         // Desbordamiento al sumar partidas presupuestadas: muestra error sin ceros falsos ni perder filtros.
         assert!(cx.debug_bounds("error-banner").is_some());
@@ -636,10 +619,7 @@ mod tests {
         store.update(cx, |s, cx| {
             s.eliminar_presupuesto(pres_b, cx).unwrap();
         });
-        cx.update(|window, cx| {
-            window.refresh();
-            window.draw(cx).clear(cx);
-        });
+        dibujar(cx);
         assert!(cx.debug_bounds("error-banner").is_some());
         assert!(cx.debug_bounds("Balance real (USD)").is_some());
         vista.read_with(cx, |v, _| {

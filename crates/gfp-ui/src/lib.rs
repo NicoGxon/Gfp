@@ -5,6 +5,8 @@ mod app;
 mod components;
 mod format;
 mod store;
+#[cfg(test)]
+pub(crate) mod test_support;
 mod views;
 
 use std::sync::Arc;
@@ -134,18 +136,14 @@ mod tests {
     use super::{resolver_ruta_inicio, tamano_ventana_inicial};
     use gfp_config::{Configuracion, DirectorioApp, TamanoFuente};
     use gpui_kit::{px, size};
-    use std::{env, fs};
-
-    fn dir_temporal(nombre: &str) -> DirectorioApp {
-        let mut ruta = env::temp_dir();
-        ruta.push(format!("gfp_ui_inicio_{nombre}_{}", std::process::id()));
-        let _ = fs::remove_dir_all(&ruta);
-        DirectorioApp::desde_raiz(ruta).expect("Debe crear directorio temporal")
-    }
+    use std::fs;
+    use tempfile::tempdir;
 
     #[test]
     fn resolver_ruta_inicio_respeta_prioridad_cli_config_y_defecto() {
-        let dir = dir_temporal("prioridad");
+        let tmp = tempdir().expect("Debe crear directorio temporal");
+        let dir = DirectorioApp::desde_raiz(tmp.path().to_path_buf())
+            .expect("Debe inicializar directorio de aplicación");
         let negocio = dir.carpeta_databases().join("negocio.db");
         fs::write(&negocio, b"").unwrap();
 
@@ -172,8 +170,6 @@ mod tests {
             resolver_ruta_inicio(&dir, &cfg, None),
             dir.db_por_defecto().to_string_lossy()
         );
-
-        let _ = fs::remove_dir_all(dir.raiz());
     }
 
     #[test]

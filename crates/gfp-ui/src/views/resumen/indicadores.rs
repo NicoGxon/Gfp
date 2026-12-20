@@ -145,21 +145,3 @@ pub(super) fn actividad(
                 .child(referencia),
         )
 }
-
-#[cfg(test)]
-mod tests {
-    use super::FormatoNumero;
-    use crate::format::formatear_porcentaje_decimal;
-
-    #[test]
-    fn porcentajes_respetan_signo_y_formato_incluso_con_deficit() {
-        let coma = FormatoNumero::ComaDecimal;
-        assert_eq!(formatear_porcentaje_decimal(-12.5, coma, false), "-12,5 %");
-        assert_eq!(formatear_porcentaje_decimal(30.0, coma, false), "30 %");
-        assert_eq!(formatear_porcentaje_decimal(0.0, coma, true), "0 %");
-        assert_eq!(
-            formatear_porcentaje_decimal(8.5, FormatoNumero::PuntoDecimal, true),
-            "+8.5 %"
-        );
-    }
-}

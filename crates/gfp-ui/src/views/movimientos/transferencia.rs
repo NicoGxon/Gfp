@@ -465,21 +465,13 @@ pub fn abrir_dialog_pago_deuda(
     );
 }
 
-#[cfg(all(test, debug_assertions))]
+#[cfg(test)]
 mod tests {
-    use gfp_config::{Configuracion, DirectorioApp};
     use gfp_dominio::entidades::{
-        ClasificacionTransaccion, Dinero, DireccionFlujo, EstadoTransaccion, NaiveDate,
-        NuevaCuenta, TipoCuenta,
+        ClasificacionTransaccion, Dinero, DireccionFlujo, EstadoTransaccion, NaiveDate, TipoCuenta,
     };
-    use gfp_dominio::servicios::movimiento_servicio::SolicitudMovimiento;
-    use gpui_kit::component::Root;
-    use gpui_kit::{AppContext, Modifiers, TestAppContext, px, size};
 
-    use super::{
-        abrir_dialog_pago_deuda, seleccionar_cuentas_para_deuda, seleccionar_cuentas_por_defecto,
-    };
-    use crate::store::AppStore;
+    use super::{seleccionar_cuentas_para_deuda, seleccionar_cuentas_por_defecto};
 
     #[test]
     fn seleccionar_cuentas_prioriza_cuenta_liquida_de_misma_moneda() {
@@ -550,12 +542,20 @@ mod tests {
         assert_eq!(seleccionar_cuentas_por_defecto(&cuentas_mixtas), (0, 2));
     }
 
+    #[cfg(debug_assertions)]
     #[gpui_kit::test]
-    fn confirmar_pago_deuda_funciona_al_primer_clic_sin_enfocar_campos(cx: &mut TestAppContext) {
-        let tmp = tempfile::tempdir().unwrap();
-        let dir = DirectorioApp::desde_raiz(tmp.path().to_owned()).unwrap();
-        let store = AppStore::abrir(dir, Configuracion::default(), ":memory:").unwrap();
-        let store = cx.new(|_| store);
+    fn confirmar_pago_deuda_funciona_al_primer_clic_sin_enfocar_campos(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use gfp_dominio::entidades::NuevaCuenta;
+        use gfp_dominio::servicios::movimiento_servicio::SolicitudMovimiento;
+        use gpui_kit::component::Root;
+        use gpui_kit::{AppContext, px, size};
+
+        use super::abrir_dialog_pago_deuda;
+        use crate::test_support::{abrir_store_en_memoria, dibujar, pulsar};
+
+        let (_tmp, store) = abrir_store_en_memoria(cx);
 
         let (banco_id, visa_id, deuda) = store.update(cx, |s, cx| {
             let cop = s.crear_moneda("COP".into(), 0, cx).unwrap();
@@ -614,21 +614,11 @@ mod tests {
         let deuda_dialog = deuda.clone();
         cx.update(|window, cx| {
             abrir_dialog_pago_deuda(store_dialog, deuda_dialog, window, cx);
-            window.refresh();
-            window.draw(cx).clear(cx);
-            window.simulate_next_frame(cx);
-            window.draw(cx).clear(cx);
         });
+        dibujar(cx);
 
         // Sin hacer clic en ningún input (monto o descripción), pulsar el botón principal directamente.
-        let boton = cx
-            .debug_bounds("dialog-form-guardar")
-            .expect("Debe renderizar el botón de confirmación del diálogo");
-        cx.simulate_click(boton.center(), Modifiers::default());
-        cx.update(|window, cx| {
-            window.refresh();
-            window.draw(cx).clear(cx);
-        });
+        pulsar(cx, "dialog-form-guardar");
 
         store.read_with(cx, |s, _| {
             // Cuota sugerida: 300_000 / 3 = 100_000

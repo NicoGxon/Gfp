@@ -361,3 +361,29 @@ impl AppStore {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::nombre_base_datos;
+
+    #[test]
+    fn nombre_base_datos_extrae_nombre_legible_para_cada_caso() {
+        assert_eq!(
+            nombre_base_datos("/home/user/.local/share/gfp/databases/principal.db"),
+            "principal"
+        );
+        assert_eq!(
+            nombre_base_datos(".gfp-dev/databases/negocio.DB"),
+            "negocio"
+        );
+        assert_eq!(nombre_base_datos("personal.db"), "personal");
+        assert_eq!(
+            nombre_base_datos("/tmp/finanzas.sqlite"),
+            "finanzas.sqlite"
+        );
+        assert_eq!(nombre_base_datos(":memory:"), "Memoria");
+        assert_eq!(nombre_base_datos(":MEMORY:"), "Memoria");
+        assert_eq!(nombre_base_datos("   "), "");
+        assert_eq!(nombre_base_datos(""), "");
+    }
+}

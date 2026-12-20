@@ -1,0 +1,47 @@
+use gfp_config::{Configuracion, DirectorioApp};
+use gpui_kit::{AppContext, Entity, TestAppContext};
+use tempfile::{TempDir, tempdir};
+
+use crate::store::AppStore;
+
+pub(crate) fn abrir_store_en_memoria(cx: &mut TestAppContext) -> (TempDir, Entity<AppStore>) {
+    abrir_store_en_memoria_con_config(Configuracion::default(), cx)
+}
+
+pub(crate) fn abrir_store_en_memoria_con_config(
+    config: Configuracion,
+    cx: &mut TestAppContext,
+) -> (TempDir, Entity<AppStore>) {
+    let tmp = tempdir().unwrap();
+    let dir = DirectorioApp::desde_raiz(tmp.path().to_owned()).unwrap();
+    let store = AppStore::abrir(dir, config, ":memory:").unwrap();
+    (tmp, cx.new(|_| store))
+}
+
+pub(crate) fn abrir_store_en_disco(
+    cx: &mut TestAppContext,
+) -> (TempDir, DirectorioApp, Entity<AppStore>) {
+    let tmp = tempdir().unwrap();
+    let dir = DirectorioApp::desde_raiz(tmp.path().to_owned()).unwrap();
+    let config = Configuracion::cargar(&dir).unwrap();
+    let ruta = dir.db_por_defecto();
+    let store = AppStore::abrir(dir.clone(), config, ruta.to_str().unwrap()).unwrap();
+    (tmp, dir, cx.new(|_| store))
+}
+
+#[cfg(debug_assertions)]
+pub(crate) fn dibujar(cx: &mut gpui_kit::VisualTestContext) {
+    cx.update(|window, cx| {
+        window.refresh();
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+}
+
+#[cfg(debug_assertions)]
+pub(crate) fn pulsar(cx: &mut gpui_kit::VisualTestContext, selector: &'static str) {
+    let centro = cx.debug_bounds(selector).expect(selector).center();
+    cx.simulate_click(centro, gpui_kit::Modifiers::default());
+    dibujar(cx);
+}
