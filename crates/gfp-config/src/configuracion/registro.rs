@@ -178,10 +178,30 @@ mod tests {
     }
 
     #[test]
-    fn todos_los_niveles_tienen_etiqueta_y_directiva() {
+    fn toml_acota_dias_retencion_y_preserva_todos_los_niveles() {
+        let desde_toml = |valor: &str| {
+            let contenido = format!("dias_retencion = {valor}\n");
+            toml::from_str::<RegistroConfig>(&contenido).map(|c| c.dias_retencion.valor())
+        };
+
+        assert_eq!(desde_toml("1"), Ok(1));
+        assert_eq!(desde_toml("14"), Ok(14));
+        assert_eq!(desde_toml("365"), Ok(365));
+        assert_eq!(desde_toml("900"), Ok(DiasRetencion::MAX));
+        assert!(desde_toml("0").is_err());
+        assert!(desde_toml("-5").is_err());
+        assert!(desde_toml("\"dos semanas\"").is_err());
+
         for nivel in NivelLog::TODOS {
             assert!(!nivel.etiqueta().is_empty());
             assert!(!nivel.directiva().is_empty());
+            let cfg = RegistroConfig {
+                nivel,
+                ..Default::default()
+            };
+            let recargada: RegistroConfig =
+                toml::from_str(&toml::to_string(&cfg).unwrap()).unwrap();
+            assert_eq!(recargada.nivel, nivel);
         }
     }
 }

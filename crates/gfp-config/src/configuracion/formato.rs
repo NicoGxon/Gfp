@@ -103,3 +103,48 @@ impl VistaInicial {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{FormatoConfig, FormatoFecha, FormatoNumero, VistaInicial};
+
+    #[test]
+    fn formato_fecha_numero_y_vista_inicial_roundtrip_toml_y_metadatos() {
+        assert_eq!(FormatoFecha::Iso.patron(), "%Y-%m-%d");
+        assert_eq!(FormatoFecha::Latam.patron(), "%d/%m/%Y");
+        assert_eq!(FormatoFecha::Usa.patron(), "%m/%d/%Y");
+
+        assert_eq!(FormatoNumero::ComaDecimal.separadores(), ('.', ','));
+        assert_eq!(FormatoNumero::PuntoDecimal.separadores(), (',', '.'));
+
+        for fecha in FormatoFecha::TODOS {
+            assert!(!fecha.etiqueta().is_empty());
+            let cfg = FormatoConfig {
+                formato_fecha: fecha,
+                ..Default::default()
+            };
+            let recargada: FormatoConfig = toml::from_str(&toml::to_string(&cfg).unwrap()).unwrap();
+            assert_eq!(recargada.formato_fecha, fecha);
+        }
+
+        for numero in FormatoNumero::TODOS {
+            assert!(!numero.etiqueta().is_empty());
+            let cfg = FormatoConfig {
+                formato_numero: numero,
+                ..Default::default()
+            };
+            let recargada: FormatoConfig = toml::from_str(&toml::to_string(&cfg).unwrap()).unwrap();
+            assert_eq!(recargada.formato_numero, numero);
+        }
+
+        for vista in VistaInicial::TODAS {
+            assert!(!vista.etiqueta().is_empty());
+            let cfg = FormatoConfig {
+                vista_inicial: vista,
+                ..Default::default()
+            };
+            let recargada: FormatoConfig = toml::from_str(&toml::to_string(&cfg).unwrap()).unwrap();
+            assert_eq!(recargada.vista_inicial, vista);
+        }
+    }
+}

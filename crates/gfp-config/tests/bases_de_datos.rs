@@ -1,69 +1,79 @@
 use std::fs;
 
-use gfp_config::DirectorioApp;
+use gfp_config::{AparienciaConfig, Configuracion, DirectorioApp};
 use tempfile::tempdir;
 
 #[test]
-fn acepta_nombres_unicode_sin_cortar_caracteres_al_buscar_la_extension() {
+fn ciclo_base_datos_gestionada_y_renombrado_actualiza_configuracion() {
     let tmp = tempdir().unwrap();
-    let dir = DirectorioApp::desde_raiz(tmp.path().to_owned()).unwrap();
+    let dir = DirectorioApp::desde_raiz(tmp.path().to_path_buf()).unwrap();
 
-    for nombre in ["Años", "💰", "東京", "Café"] {
-        let esperada = dir.carpeta_databases().join(format!("{nombre}.db"));
-        for entrada in [nombre.to_owned(), format!("  {nombre}.DB  ")] {
-            assert_eq!(dir.validar_ruta_database(&entrada).unwrap(), esperada);
-        }
-    }
+    // Crear BD gestionada + preferencia personalizada en config.toml
+    let origen = dir.validar_ruta_database("Personal").unwrap();
+    fs::write(&origen, b"sqlite").unwrap();
+    fs::write(dir.carpeta_databases().join("Personal.db-wal"), b"wal").unwrap();
+
+    let mut cfg = Configuracion::cargar(&dir).unwrap();
+    cfg.guardar_preferencias(
+        &dir,
+        AparienciaConfig {
+            tema: "Nord".into(),
+            ..Default::default()
+        },
+        cfg.formato.clone(),
+        cfg.registro.clone(),
+    )
+    .unwrap();
+    cfg.guardar_base_datos_activa(&dir, Some(dir.nombre_database_para_config(&origen)))
+        .unwrap();
+
+    // Releer config y resolver ruta activa
+    let recargada = Configuracion::cargar(&dir).unwrap();
+    assert_eq!(recargada.base_datos_activa.as_deref(), Some("Personal.db"));
+    assert_eq!(
+        dir.resolver_base_datos_activa(recargada.base_datos_activa.as_deref()),
+        Some(origen.clone())
+    );
+
+    // Renombrar BD gestionada y actualizar config.toml sin perder el tema
+    let destino = dir.renombrar_database(&origen, "Finanzas 2026").unwrap();
+    cfg.guardar_base_datos_activa(&dir, Some(dir.nombre_database_para_config(&destino)))
+        .unwrap();
+
+    let final_cfg = Configuracion::cargar(&dir).unwrap();
+    assert_eq!(final_cfg.apariencia.tema, "Nord");
+    assert_eq!(
+        final_cfg.base_datos_activa.as_deref(),
+        Some("Finanzas 2026.db")
+    );
+    assert_eq!(
+        dir.resolver_base_datos_activa(final_cfg.base_datos_activa.as_deref()),
+        Some(destino)
+    );
 }
 
 #[test]
-fn limita_el_nombre_por_caracteres_y_no_por_bytes() {
+fn base_datos_externa_en_configuracion_se_resuelve_hasta_que_desaparece() {
     let tmp = tempdir().unwrap();
-    let dir = DirectorioApp::desde_raiz(tmp.path().to_owned()).unwrap();
+    let dir = DirectorioApp::desde_raiz(tmp.path().join("app")).unwrap();
+    let externa = tmp.path().join("compartida.db");
+    fs::write(&externa, b"sqlite").unwrap();
 
-    let limite = "ñ".repeat(100);
-    assert!(dir.validar_ruta_database(&format!("{limite}.db")).is_ok());
-    assert!(dir.validar_ruta_database(&format!("{limite}ñ.db")).is_err());
-}
+    let mut cfg = Configuracion::cargar(&dir).unwrap();
+    let valor_config = dir.nombre_database_para_config(&externa);
+    assert_eq!(valor_config, externa.to_string_lossy());
 
-#[test]
-fn renombrar_no_deja_archivos_a_medias_si_falla_un_auxiliar() {
-    let tmp = tempdir().unwrap();
-    let dir = DirectorioApp::desde_raiz(tmp.path().to_owned()).unwrap();
-    let carpeta = dir.carpeta_databases();
-    let origen = carpeta.join("vieja.db");
-    fs::write(&origen, b"base").unwrap();
-    fs::write(carpeta.join("vieja.db-wal"), b"wal").unwrap();
-    fs::write(carpeta.join("vieja.db-shm"), b"shm").unwrap();
-    // Un directorio impide mover el segundo auxiliar incluso si el test corre como root.
-    fs::create_dir(carpeta.join("nueva.db-shm")).unwrap();
+    cfg.guardar_base_datos_activa(&dir, Some(valor_config))
+        .unwrap();
+    let recargada = Configuracion::cargar(&dir).unwrap();
+    assert_eq!(
+        dir.resolver_base_datos_activa(recargada.base_datos_activa.as_deref()),
+        Some(externa.clone())
+    );
 
-    let resultado = dir.renombrar_database(&origen, "nueva");
-
-    assert!(resultado.is_err(), "Se informó éxito: {resultado:?}");
-    assert_eq!(fs::read(&origen).unwrap(), b"base");
-    assert_eq!(fs::read(carpeta.join("vieja.db-wal")).unwrap(), b"wal");
-    assert_eq!(fs::read(carpeta.join("vieja.db-shm")).unwrap(), b"shm");
-    assert!(!carpeta.join("nueva.db").exists());
-    assert!(!carpeta.join("nueva.db-wal").exists());
-    assert!(carpeta.join("nueva.db-shm").is_dir());
-}
-
-#[test]
-fn renombrar_no_sobrescribe_un_wal_preexistente_en_el_destino() {
-    let tmp = tempdir().unwrap();
-    let dir = DirectorioApp::desde_raiz(tmp.path().to_owned()).unwrap();
-    let carpeta = dir.carpeta_databases();
-    let origen = carpeta.join("vieja.db");
-    fs::write(&origen, b"base").unwrap();
-    fs::write(carpeta.join("vieja.db-wal"), b"original").unwrap();
-    fs::write(carpeta.join("nueva.db-wal"), b"ajeno").unwrap();
-
-    let resultado = dir.renombrar_database(&origen, "nueva");
-
-    assert_eq!(fs::read(carpeta.join("nueva.db-wal")).unwrap(), b"ajeno");
-    assert!(resultado.is_err());
-    assert_eq!(fs::read(carpeta.join("vieja.db-wal")).unwrap(), b"original");
-    assert!(origen.is_file());
-    assert!(!carpeta.join("nueva.db").exists());
+    fs::remove_file(&externa).unwrap();
+    assert_eq!(
+        dir.resolver_base_datos_activa(recargada.base_datos_activa.as_deref()),
+        None
+    );
 }

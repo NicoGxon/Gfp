@@ -107,75 +107,65 @@ mod tests {
         DiasRetencion, EstiloBordes, FormatoFecha, FormatoNumero, NivelLog, RegistroConfig,
         TamanoFuente, VistaInicial,
     };
-    use std::env;
+    use tempfile::{TempDir, tempdir};
 
-    fn dir_temporal(nombre: &str) -> DirectorioApp {
-        let mut ruta = env::temp_dir();
-        ruta.push(format!("gfp_cfg_test_{nombre}_{}", std::process::id()));
-        let _ = fs::remove_dir_all(&ruta);
-        DirectorioApp::desde_raiz(ruta).expect("Debe crear directorio temporal")
+    fn dir_temporal() -> (TempDir, DirectorioApp) {
+        let tmp = tempdir().unwrap();
+        let dir = DirectorioApp::desde_raiz(tmp.path().to_path_buf()).unwrap();
+        (tmp, dir)
     }
 
     #[test]
-    fn cargar_crea_config_por_defecto_si_no_existe() {
-        let dir = dir_temporal("defecto");
-        let (cfg, creada) =
-            Configuracion::cargar_con_estado(&dir).expect("Debe cargar configuración por defecto");
+    fn cargar_crea_config_por_defecto_y_no_deja_archivo_temporal() {
+        let (_tmp, dir) = dir_temporal();
+        let (cfg, creada) = Configuracion::cargar_con_estado(&dir).unwrap();
 
         assert!(creada);
         assert_eq!(cfg, Configuracion::default());
         assert!(dir.archivo_config().is_file());
+        assert!(!dir.archivo_config().with_extension("toml.tmp").exists());
 
-        let (recargada, creada_de_nuevo) =
-            Configuracion::cargar_con_estado(&dir).expect("Debe leer configuración existente");
+        let (recargada, creada_de_nuevo) = Configuracion::cargar_con_estado(&dir).unwrap();
         assert!(!creada_de_nuevo);
         assert_eq!(recargada, cfg);
-
-        let _ = fs::remove_dir_all(dir.raiz());
     }
 
     #[test]
-    fn guardar_y_recargar_preserva_todos_los_campos() {
-        let dir = dir_temporal("roundtrip");
+    fn guardar_y_recargar_preserva_todos_los_campos_y_vuelve_a_fuentes_del_sistema() {
+        let (_tmp, dir) = dir_temporal();
         let mut cfg = Configuracion::default();
-        cfg.apariencia.tema = "Gruvbox Dark".to_string();
-        cfg.apariencia.fuente_ui = Some("Inter".to_string());
-        cfg.apariencia.fuente_mono = Some("DejaVu Sans Mono".to_string());
+        cfg.apariencia.tema = "Gruvbox Dark".into();
+        cfg.apariencia.fuente_ui = Some("Inter".into());
+        cfg.apariencia.fuente_mono = Some("DejaVu Sans Mono".into());
         cfg.apariencia.tamano_fuente = TamanoFuente::nuevo(22);
         cfg.apariencia.estilo_bordes = EstiloBordes::Redondeado;
         cfg.apariencia.sidebar_colapsada_inicio = true;
         cfg.formato.formato_fecha = FormatoFecha::Latam;
         cfg.formato.formato_numero = FormatoNumero::ComaDecimal;
-        cfg.formato.moneda_predeterminada = Some("COP".to_string());
+        cfg.formato.moneda_predeterminada = Some("COP".into());
         cfg.formato.vista_inicial = VistaInicial::Movimientos;
         cfg.registro.nivel = NivelLog::Debug;
         cfg.registro.archivo_habilitado = false;
         cfg.registro.dias_retencion = DiasRetencion::nuevo(30);
-        cfg.base_datos_activa = Some("negocio.db".to_string());
+        cfg.base_datos_activa = Some("negocio.db".into());
 
-        cfg.guardar(&dir).expect("Debe guardar config.toml");
-        let recargada = Configuracion::cargar(&dir).expect("Debe recargar config.toml");
+        cfg.guardar(&dir).unwrap();
+        assert_eq!(Configuracion::cargar(&dir).unwrap(), cfg);
 
-        assert_eq!(recargada, cfg);
-
-        let _ = fs::remove_dir_all(dir.raiz());
-    }
-
-    #[test]
-    fn elegir_sistema_sobrevive_al_reinicio() {
-        let dir = dir_temporal("sistema");
-        let mut config = Configuracion::default();
-        config.apariencia.fuente_ui = None;
-        config.apariencia.fuente_mono = None;
-        config.guardar(&dir).unwrap();
-        assert_eq!(Configuracion::cargar(&dir).unwrap(), config);
-        fs::remove_dir_all(dir.raiz()).unwrap();
+        // Volver a "Sistema" (None) debe persistir tras reiniciar
+        cfg.apariencia.fuente_ui = None;
+        cfg.apariencia.fuente_mono = None;
+        cfg.guardar(&dir).unwrap();
+        let recargada = Configuracion::cargar(&dir).unwrap();
+        assert_eq!(recargada.apariencia.fuente_ui, None);
+        assert_eq!(recargada.apariencia.fuente_mono, None);
     }
 
     #[test]
     fn un_toml_invalido_no_se_sobrescribe_ni_modifica_el_estado() {
-        let dir = dir_temporal("invalido");
+        let (_tmp, dir) = dir_temporal();
         fs::write(dir.archivo_config(), "[apariencia").unwrap();
+
         assert!(Configuracion::cargar(&dir).is_err());
         let mut config = Configuracion::default();
         let cambio = AparienciaConfig {
@@ -192,60 +182,11 @@ mod tests {
             fs::read_to_string(dir.archivo_config()).unwrap(),
             "[apariencia"
         );
-        fs::remove_dir_all(dir.raiz()).unwrap();
-    }
-
-    #[test]
-    fn guardar_base_datos_activa_respeta_apariencia_y_formato_en_disco() {
-        let dir = dir_temporal("solo_base_datos");
-        let mut config = Configuracion::cargar(&dir).unwrap();
-        let mut editada = config.clone();
-        editada.apariencia.tema = "Neon".into();
-        editada.formato.formato_fecha = FormatoFecha::Latam;
-        editada.guardar(&dir).unwrap();
-
-        config
-            .guardar_base_datos_activa(&dir, Some("negocio.db".into()))
-            .unwrap();
-        editada.base_datos_activa = Some("negocio.db".into());
-        assert_eq!(config, editada);
-        assert_eq!(Configuracion::cargar(&dir).unwrap(), editada);
-        fs::remove_dir_all(dir.raiz()).unwrap();
-    }
-
-    #[test]
-    fn tamano_fuente_acota_extremos_y_rechaza_valores_invalidos() {
-        let desde_toml = |valor: &str| {
-            let contenido = format!("[apariencia]\ntamano_fuente = {valor}\n");
-            toml::from_str::<Configuracion>(&contenido).map(|c| c.apariencia.tamano_fuente.valor())
-        };
-
-        assert_eq!(desde_toml("8"), Ok(8));
-        assert_eq!(desde_toml("21"), Ok(21));
-        assert_eq!(desde_toml("32"), Ok(32));
-        assert_eq!(desde_toml("4"), Ok(TamanoFuente::MIN));
-        assert_eq!(desde_toml("64"), Ok(TamanoFuente::MAX));
-        assert_eq!(desde_toml("17.6"), Ok(18));
-        assert!(desde_toml("0").is_err());
-        assert!(desde_toml("-10").is_err());
-        assert!(desde_toml("\"normal\"").is_err());
-    }
-
-    #[test]
-    fn vista_inicial_presupuesto_persiste_en_config_toml() {
-        let dir = dir_temporal("vista_presupuesto");
-        let mut cfg = Configuracion::default();
-        cfg.formato.vista_inicial = VistaInicial::Presupuesto;
-        cfg.guardar(&dir).unwrap();
-
-        let recargada = Configuracion::cargar(&dir).unwrap();
-        assert_eq!(recargada.formato.vista_inicial, VistaInicial::Presupuesto);
-        fs::remove_dir_all(dir.raiz()).unwrap();
     }
 
     #[test]
     fn toml_sin_seccion_registro_usa_valores_por_defecto() {
-        let dir = dir_temporal("sin_registro");
+        let (_tmp, dir) = dir_temporal();
         let toml_antiguo = r#"
 base_datos_activa = "principal.db"
 
@@ -257,59 +198,61 @@ formato_fecha = "latam"
 "#;
         fs::write(dir.archivo_config(), toml_antiguo).unwrap();
 
-        let cfg = Configuracion::cargar(&dir).expect("Debe cargar TOML antiguo");
+        let cfg = Configuracion::cargar(&dir).unwrap();
         assert_eq!(cfg.apariencia.tema, "Neon");
         assert_eq!(cfg.formato.formato_fecha, FormatoFecha::Latam);
         assert_eq!(cfg.registro, RegistroConfig::default());
         assert_eq!(cfg.base_datos_activa.as_deref(), Some("principal.db"));
-        fs::remove_dir_all(dir.raiz()).unwrap();
     }
 
     #[test]
-    fn guardar_preferencias_respeta_base_datos_activa_en_disco() {
-        let dir = dir_temporal("preferencias");
-        let mut config = Configuracion::cargar(&dir).unwrap();
-        let mut editada = config.clone();
-        editada.base_datos_activa = Some("personal.db".into());
-        editada.guardar(&dir).unwrap();
+    fn guardar_preferencias_y_base_datos_activa_crean_archivo_y_preservan_otras_secciones() {
+        let (_tmp, dir) = dir_temporal();
 
-        editada.apariencia.tema = "Neon".into();
-        editada.formato.vista_inicial = VistaInicial::Cuentas;
-        editada.formato.moneda_predeterminada = Some("COP".into());
-        editada.formato.formato_fecha = FormatoFecha::Latam;
-        editada.formato.formato_numero = FormatoNumero::PuntoDecimal;
-        editada.registro = RegistroConfig {
+        // Guardar base_datos_activa cuando config.toml aún no existe crea el archivo
+        let mut config = Configuracion::default();
+        config
+            .guardar_base_datos_activa(&dir, Some("personal.db".into()))
+            .unwrap();
+        assert!(dir.archivo_config().is_file());
+
+        // Otra instancia en memoria actualiza preferencias sin perder base_datos_activa en disco
+        let mut otra_sesion = Configuracion::default();
+        let nueva_apariencia = AparienciaConfig {
+            tema: "Neon".into(),
+            ..Default::default()
+        };
+        let nuevo_formato = crate::FormatoConfig {
+            formato_fecha: FormatoFecha::Latam,
+            formato_numero: FormatoNumero::PuntoDecimal,
+            moneda_predeterminada: Some("COP".into()),
+            vista_inicial: VistaInicial::Cuentas,
+        };
+        let nuevo_registro = RegistroConfig {
             nivel: NivelLog::Warn,
             archivo_habilitado: false,
             dias_retencion: DiasRetencion::nuevo(7),
         };
-        config
+        otra_sesion
             .guardar_preferencias(
                 &dir,
-                editada.apariencia.clone(),
-                editada.formato.clone(),
-                editada.registro.clone(),
+                nueva_apariencia.clone(),
+                nuevo_formato.clone(),
+                nuevo_registro.clone(),
             )
             .unwrap();
 
-        assert_eq!(config, editada);
-        assert_eq!(Configuracion::cargar(&dir).unwrap(), editada);
-        fs::remove_dir_all(dir.raiz()).unwrap();
-    }
+        assert_eq!(otra_sesion.base_datos_activa.as_deref(), Some("personal.db"));
+        assert_eq!(Configuracion::cargar(&dir).unwrap(), otra_sesion);
 
-    #[test]
-    fn dias_retencion_en_toml_acota_extremos_y_rechaza_invalidos() {
-        let desde_toml = |valor: &str| {
-            let contenido = format!("[registro]\ndias_retencion = {valor}\n");
-            toml::from_str::<Configuracion>(&contenido).map(|c| c.registro.dias_retencion.valor())
-        };
-
-        assert_eq!(desde_toml("1"), Ok(1));
-        assert_eq!(desde_toml("14"), Ok(14));
-        assert_eq!(desde_toml("365"), Ok(365));
-        assert_eq!(desde_toml("900"), Ok(DiasRetencion::MAX));
-        assert!(desde_toml("0").is_err());
-        assert!(desde_toml("-5").is_err());
-        assert!(desde_toml("\"dos semanas\"").is_err());
+        // Ahora la primera instancia cambia base_datos_activa sin perder las preferencias en disco
+        config
+            .guardar_base_datos_activa(&dir, Some("negocio.db".into()))
+            .unwrap();
+        assert_eq!(config.apariencia, nueva_apariencia);
+        assert_eq!(config.formato, nuevo_formato);
+        assert_eq!(config.registro, nuevo_registro);
+        assert_eq!(config.base_datos_activa.as_deref(), Some("negocio.db"));
+        assert_eq!(Configuracion::cargar(&dir).unwrap(), config);
     }
 }

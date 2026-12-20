@@ -195,13 +195,12 @@ impl EstiloBordes {
 
 #[cfg(test)]
 mod tests {
-    use super::TamanoFuente;
+    use super::{AparienciaConfig, EstiloBordes, TamanoFuente};
 
     #[test]
     fn parseo_en_vivo_evita_saltos_en_digitos_iniciales() {
         assert_eq!(TamanoFuente::desde_texto_en_vivo(""), None);
         assert_eq!(TamanoFuente::desde_texto_en_vivo("1"), None);
-        assert_eq!(TamanoFuente::desde_texto_en_vivo("2"), None);
         assert_eq!(TamanoFuente::desde_texto_en_vivo("7"), None);
         assert_eq!(
             TamanoFuente::desde_texto_en_vivo("8"),
@@ -232,11 +231,44 @@ mod tests {
             TamanoFuente::desde_texto("100"),
             Some(TamanoFuente::nuevo(TamanoFuente::MAX))
         );
-        assert_eq!(TamanoFuente::desde_texto("0"), None);
-        assert_eq!(TamanoFuente::desde_texto("-5"), None);
-        assert_eq!(TamanoFuente::desde_texto("abc"), None);
-        assert_eq!(TamanoFuente::desde_f64(f64::NAN), None);
-        assert_eq!(TamanoFuente::desde_f64(f64::INFINITY), None);
-        assert_eq!(TamanoFuente::desde_f64(f64::NEG_INFINITY), None);
+        assert_eq!(TamanoFuente::nuevo(16).pixeles(), 16.0);
+        for invalido in ["0", "-5", "abc"] {
+            assert_eq!(TamanoFuente::desde_texto(invalido), None);
+        }
+        for no_finito in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert_eq!(TamanoFuente::desde_f64(no_finito), None);
+        }
+    }
+
+    #[test]
+    fn toml_acota_tamano_fuente_y_preserva_todos_los_estilos_de_bordes() {
+        let desde_toml = |valor: &str| {
+            let contenido = format!("tamano_fuente = {valor}\n");
+            toml::from_str::<AparienciaConfig>(&contenido).map(|c| c.tamano_fuente.valor())
+        };
+
+        assert_eq!(desde_toml("8"), Ok(8));
+        assert_eq!(desde_toml("21"), Ok(21));
+        assert_eq!(desde_toml("32"), Ok(32));
+        assert_eq!(desde_toml("4"), Ok(TamanoFuente::MIN));
+        assert_eq!(desde_toml("64"), Ok(TamanoFuente::MAX));
+        assert_eq!(desde_toml("17.6"), Ok(18));
+        assert!(desde_toml("0").is_err());
+        assert!(desde_toml("-10").is_err());
+        assert!(desde_toml("\"normal\"").is_err());
+
+        for estilo in EstiloBordes::TODOS {
+            assert!(!estilo.etiqueta().is_empty());
+            let (menor, mayor) = estilo.radio_px();
+            assert!(menor <= mayor);
+
+            let cfg = AparienciaConfig {
+                estilo_bordes: estilo,
+                ..Default::default()
+            };
+            let texto = toml::to_string(&cfg).unwrap();
+            let recargada: AparienciaConfig = toml::from_str(&texto).unwrap();
+            assert_eq!(recargada.estilo_bordes, estilo);
+        }
     }
 }

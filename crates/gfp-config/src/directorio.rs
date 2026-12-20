@@ -472,141 +472,181 @@ fn resolver_directorio_produccion() -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tempfile::{TempDir, tempdir};
 
-    fn carpeta_temporal(nombre: &str) -> PathBuf {
-        let mut ruta = env::temp_dir();
-        let pid = std::process::id();
-        ruta.push(format!("gfp_config_test_{nombre}_{pid}"));
-        let _ = fs::remove_dir_all(&ruta);
-        ruta
+    fn dir_temporal() -> (TempDir, DirectorioApp) {
+        let tmp = tempdir().unwrap();
+        let dir = DirectorioApp::desde_raiz(tmp.path().to_path_buf()).unwrap();
+        (tmp, dir)
     }
 
     #[test]
-    fn crea_estructura_de_carpetas_y_rutas_esperadas() {
-        let base = carpeta_temporal("estructura");
-        let dir = DirectorioApp::desde_raiz(base.clone()).expect("Debe crear estructura");
+    fn crea_estructura_de_carpetas_rutas_y_listas_ordenadas() {
+        let (tmp, dir) = dir_temporal();
+        let base = tmp.path();
 
         assert!(dir.raiz().is_dir());
         assert!(dir.carpeta_databases().is_dir());
         assert!(dir.carpeta_logs().is_dir());
         assert!(dir.carpeta_themes().is_dir());
         assert_eq!(dir.archivo_config(), base.join("config.toml"));
-        assert_eq!(
-            dir.db_por_defecto(),
-            base.join("databases").join("principal.db")
-        );
-        assert_eq!(
-            dir.ruta_database("negocio"),
-            base.join("databases").join("negocio.db")
-        );
+        assert_eq!(dir.db_por_defecto(), base.join("databases").join("principal.db"));
+        assert_eq!(dir.ruta_database("negocio"), base.join("databases").join("negocio.db"));
         assert_eq!(
             dir.ruta_database("personal.db"),
             base.join("databases").join("personal.db")
         );
 
-        let _ = fs::remove_dir_all(&base);
-    }
-
-    #[test]
-    fn listar_databases_filtra_solo_archivos_db_ordenados() {
-        let base = carpeta_temporal("listar_dbs");
-        let dir = DirectorioApp::desde_raiz(base.clone()).expect("Debe crear estructura");
-
+        // Bases de datos filtradas y ordenadas
         fs::write(dir.carpeta_databases().join("zeta.db"), b"").unwrap();
-        fs::write(dir.carpeta_databases().join("alpha.db"), b"").unwrap();
+        fs::write(dir.carpeta_databases().join("alpha.DB"), b"").unwrap();
         fs::write(dir.carpeta_databases().join("notas.txt"), b"").unwrap();
-
-        let lista = dir.listar_databases().expect("Debe listar databases");
-        let nombres: Vec<_> = lista
+        let nombres_db: Vec<_> = dir
+            .listar_databases()
+            .unwrap()
             .iter()
             .filter_map(|p| p.file_name().and_then(|n| n.to_str()))
+            .map(str::to_owned)
             .collect();
+        assert_eq!(nombres_db, ["alpha.DB", "zeta.db"]);
 
-        assert_eq!(nombres, vec!["alpha.db", "zeta.db"]);
-
-        let _ = fs::remove_dir_all(&base);
+        // Temas de usuario filtrados por .json y ordenados
+        fs::write(dir.carpeta_themes().join("propio.JSON"), b"{}").unwrap();
+        fs::write(dir.carpeta_themes().join("azul.json"), b"{}").unwrap();
+        fs::write(dir.carpeta_themes().join("readme.md"), b"").unwrap();
+        let nombres_temas: Vec<_> = dir
+            .listar_temas_usuario()
+            .unwrap()
+            .iter()
+            .filter_map(|p| p.file_name().and_then(|n| n.to_str()))
+            .map(str::to_owned)
+            .collect();
+        assert_eq!(nombres_temas, ["azul.json", "propio.JSON"]);
     }
 
     #[test]
-    fn validar_ruta_database_acepta_y_rechaza_nombres() {
-        let base = carpeta_temporal("validar_db");
-        let dir = DirectorioApp::desde_raiz(base.clone()).expect("Debe crear estructura");
+    fn validar_ruta_database_acepta_unicode_y_rechaza_nombres_invalidos() {
+        let (_tmp, dir) = dir_temporal();
 
-        assert_eq!(
-            dir.validar_ruta_database("negocio").unwrap(),
-            dir.carpeta_databases().join("negocio.db")
-        );
-        assert_eq!(
-            dir.validar_ruta_database("  personal.DB  ").unwrap(),
-            dir.carpeta_databases().join("personal.db")
-        );
-        assert!(dir.validar_ruta_database("").is_err());
-        assert!(dir.validar_ruta_database("   ").is_err());
-        assert!(dir.validar_ruta_database(".db").is_err());
-        assert!(dir.validar_ruta_database(".oculta").is_err());
-        assert!(dir.validar_ruta_database("../escape").is_err());
-        assert!(dir.validar_ruta_database("sub/dir").is_err());
-        assert!(dir.validar_ruta_database("mal:nombre").is_err());
+        for nombre in ["negocio", "Años", "💰", "東京", "Café"] {
+            let esperada = dir.carpeta_databases().join(format!("{nombre}.db"));
+            assert_eq!(dir.validar_ruta_database(nombre).unwrap(), esperada);
+            assert_eq!(
+                dir.validar_ruta_database(&format!("  {nombre}.DB  ")).unwrap(),
+                esperada
+            );
+        }
 
-        let _ = fs::remove_dir_all(&base);
+        // Límite de 100 caracteres (no bytes)
+        let limite = "ñ".repeat(100);
+        assert!(dir.validar_ruta_database(&format!("{limite}.db")).is_ok());
+        assert!(dir.validar_ruta_database(&format!("{limite}ñ.db")).is_err());
+
+        for invalido in [
+            "",
+            "   ",
+            ".db",
+            ".oculta",
+            "termina.",
+            "a..b",
+            "../escape",
+            "sub/dir",
+            "mal:nombre",
+            "salto\nlinea",
+        ] {
+            assert!(
+                dir.validar_ruta_database(invalido).is_err(),
+                "'{invalido}' debe rechazarse"
+            );
+        }
     }
 
     #[test]
-    fn resolver_base_datos_activa_solo_devuelve_archivos_existentes() {
-        let base = carpeta_temporal("resolver_activa");
-        let dir = DirectorioApp::desde_raiz(base.clone()).expect("Debe crear estructura");
-        let existente = dir.carpeta_databases().join("negocio.db");
-        fs::write(&existente, b"").unwrap();
+    fn gestion_config_y_resolucion_de_base_datos_activa() {
+        let (tmp, dir) = dir_temporal();
+        let gestionada = dir.carpeta_databases().join("negocio.db");
+        let externa = tmp.path().join("externa.db");
+        let no_db = dir.carpeta_databases().join("notas.txt");
+        fs::write(&gestionada, b"").unwrap();
+        fs::write(&externa, b"").unwrap();
+        fs::write(&no_db, b"").unwrap();
+
+        assert!(dir.es_database_gestionada(&gestionada));
+        assert!(dir.es_database_gestionada(&dir.carpeta_databases().join("MAYUS.DB")));
+        assert!(!dir.es_database_gestionada(&no_db));
+        assert!(!dir.es_database_gestionada(&externa));
+
+        assert_eq!(dir.nombre_database_para_config(&gestionada), "negocio.db");
+        assert_eq!(
+            dir.nombre_database_para_config(&externa),
+            externa.to_string_lossy()
+        );
 
         assert_eq!(
             dir.resolver_base_datos_activa(Some("negocio.db")),
-            Some(existente.clone())
+            Some(gestionada)
+        );
+        assert_eq!(
+            dir.resolver_base_datos_activa(Some(&externa.to_string_lossy())),
+            Some(externa)
         );
         assert_eq!(dir.resolver_base_datos_activa(Some("borrada.db")), None);
+        assert_eq!(
+            dir.resolver_base_datos_activa(Some(&tmp.path().join("no_existe.db").to_string_lossy())),
+            None
+        );
         assert_eq!(dir.resolver_base_datos_activa(Some("../fuera.db")), None);
+        assert_eq!(dir.resolver_base_datos_activa(Some("   ")), None);
         assert_eq!(dir.resolver_base_datos_activa(None), None);
-
-        let _ = fs::remove_dir_all(&base);
     }
 
     #[test]
-    fn renombrar_y_eliminar_database_incluye_auxiliares_sqlite() {
-        let base = carpeta_temporal("renombrar_eliminar");
-        let dir = DirectorioApp::desde_raiz(base.clone()).expect("Debe crear estructura");
-        let original = dir.carpeta_databases().join("vieja.db");
+    fn renombrar_y_eliminar_database_maneja_auxiliares_colisiones_y_errores() {
+        let (tmp, dir) = dir_temporal();
+        let carpeta = dir.carpeta_databases();
+        let original = carpeta.join("vieja.db");
         fs::write(&original, b"db").unwrap();
         fs::write(ruta_auxiliar_sqlite(&original, "-wal"), b"wal").unwrap();
+        fs::write(ruta_auxiliar_sqlite(&original, "-shm"), b"shm").unwrap();
 
+        // No sobrescribe un auxiliar preexistente en el destino
+        fs::write(carpeta.join("colision.db-wal"), b"ajeno").unwrap();
+        assert!(dir.renombrar_database(&original, "colision").is_err());
+        assert_eq!(fs::read(carpeta.join("colision.db-wal")).unwrap(), b"ajeno");
+        assert!(original.is_file());
+        assert!(!carpeta.join("colision.db").exists());
+
+        // Renombrado válido mueve principal y auxiliares
         let renombrada = dir.renombrar_database(&original, "nueva").unwrap();
-        assert_eq!(renombrada, dir.carpeta_databases().join("nueva.db"));
+        assert_eq!(renombrada, carpeta.join("nueva.db"));
         assert!(!original.exists());
         assert!(renombrada.is_file());
         assert!(ruta_auxiliar_sqlite(&renombrada, "-wal").is_file());
+        assert!(ruta_auxiliar_sqlite(&renombrada, "-shm").is_file());
 
-        // Rechaza renombrar a un nombre igual o ya existente.
+        // Rechaza mismo nombre, destino existente, origen inexistente u origen externo
         assert!(dir.renombrar_database(&renombrada, "nueva").is_err());
-        let otra = dir.carpeta_databases().join("otra.db");
+        let otra = carpeta.join("otra.db");
         fs::write(&otra, b"db2").unwrap();
         assert!(dir.renombrar_database(&renombrada, "otra").is_err());
+        assert!(dir.renombrar_database(&carpeta.join("fantasma.db"), "x").is_err());
 
-        // Elimina la BD y sus auxiliares.
-        dir.eliminar_database(&renombrada).unwrap();
-        assert!(!renombrada.exists());
-        assert!(!ruta_auxiliar_sqlite(&renombrada, "-wal").exists());
-
-        // Rechaza eliminar archivos fuera de databases/.
-        let externa = base.join("externa.db");
+        let externa = tmp.path().join("externa.db");
         fs::write(&externa, b"ext").unwrap();
+        assert!(dir.renombrar_database(&externa, "movida").is_err());
         assert!(dir.eliminar_database(&externa).is_err());
         assert!(externa.exists());
 
-        let _ = fs::remove_dir_all(&base);
+        // Eliminar borra principal y auxiliares
+        dir.eliminar_database(&renombrada).unwrap();
+        assert!(!renombrada.exists());
+        assert!(!ruta_auxiliar_sqlite(&renombrada, "-wal").exists());
+        assert!(!ruta_auxiliar_sqlite(&renombrada, "-shm").exists());
     }
 
     #[test]
     fn nombre_respaldo_sugerido_incrementa_si_ya_existe() {
-        let base = carpeta_temporal("respaldo_sugerido");
-        let dir = DirectorioApp::desde_raiz(base.clone()).expect("Debe crear estructura");
+        let (_tmp, dir) = dir_temporal();
         let origen = dir.carpeta_databases().join("principal.db");
         fs::write(&origen, b"").unwrap();
 
@@ -624,14 +664,11 @@ mod tests {
             dir.nombre_respaldo_sugerido(&origen, "2026-12-14"),
             "principal-respaldo-2026-12-14-2"
         );
-
-        let _ = fs::remove_dir_all(&base);
     }
 
     #[test]
     fn listar_y_limpiar_logs_filtra_por_prefijo_y_antiguedad() {
-        let base = carpeta_temporal("logs");
-        let dir = DirectorioApp::desde_raiz(base.clone()).expect("Debe crear estructura");
+        let (_tmp, dir) = dir_temporal();
 
         let log_viejo = dir.carpeta_logs().join("gfp.log.2026-12-01");
         let log_reciente = dir.carpeta_logs().join("gfp.log.2026-12-18");
@@ -650,9 +687,9 @@ mod tests {
             .filter_map(|p| p.file_name().and_then(|n| n.to_str()))
             .map(str::to_owned)
             .collect();
-        assert_eq!(nombres, vec!["gfp.log.2026-12-01", "gfp.log.2026-12-18"]);
+        assert_eq!(nombres, ["gfp.log.2026-12-01", "gfp.log.2026-12-18"]);
 
-        // Dentro de la ventana de retención no se elimina ningún archivo.
+        // Dentro de la ventana de retención no se elimina nada
         let ahora_dentro = SystemTime::now() + Duration::from_secs(5 * SEGUNDOS_POR_DIA);
         assert_eq!(
             dir.limpiar_logs_antiguos_en(DiasRetencion::nuevo(14), ahora_dentro)
@@ -662,7 +699,7 @@ mod tests {
         assert!(log_viejo.is_file());
         assert!(log_reciente.is_file());
 
-        // Superada la retención se eliminan solo los archivos de log de GFP.
+        // Superada la retención se eliminan solo los archivos de log de GFP
         let ahora_vencido = SystemTime::now() + Duration::from_secs(15 * SEGUNDOS_POR_DIA);
         assert_eq!(
             dir.limpiar_logs_antiguos_en(DiasRetencion::nuevo(14), ahora_vencido)
@@ -673,7 +710,5 @@ mod tests {
         assert!(!log_reciente.exists());
         assert!(archivo_ajeno.is_file());
         assert!(prefijo_similar.is_file());
-
-        let _ = fs::remove_dir_all(&base);
     }
 }
