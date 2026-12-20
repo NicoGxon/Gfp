@@ -248,3 +248,168 @@ impl ResumenPresupuestoMensual {
             .collect()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn partida(
+        id: Option<i64>,
+        tipo: DireccionFlujo,
+        presupuestado: i64,
+        real: i64,
+    ) -> EstadoPartidaPresupuesto {
+        EstadoPartidaPresupuesto {
+            presupuesto_id: id.map(PresupuestoId),
+            categoria: Categoria {
+                id: CategoriaId(1),
+                nombre: "Cat".into(),
+                tipo,
+            },
+            presupuestado,
+            real,
+        }
+    }
+
+    #[test]
+    fn periodo_mensual_valida_navega_y_suma_meses() {
+        assert_eq!(
+            PeriodoMensual::nuevo(2026, 0),
+            Err(ErrorFinanzas::PeriodoInvalido { anio: 2026, mes: 0 })
+        );
+        assert_eq!(
+            PeriodoMensual::nuevo(2026, 13),
+            Err(ErrorFinanzas::PeriodoInvalido { anio: 2026, mes: 13 })
+        );
+
+        let enero = PeriodoMensual::nuevo(2026, 1).unwrap();
+        assert_eq!(enero.anio(), 2026);
+        assert_eq!(enero.mes(), 1);
+        assert_eq!(enero.to_string(), "2026-01");
+        assert_eq!(enero.mes_anterior(), PeriodoMensual::nuevo(2025, 12).unwrap());
+        assert_eq!(enero.mes_siguiente(), PeriodoMensual::nuevo(2026, 2).unwrap());
+
+        let diciembre = PeriodoMensual::nuevo(2026, 12).unwrap();
+        assert_eq!(diciembre.mes_siguiente(), PeriodoMensual::nuevo(2027, 1).unwrap());
+        assert_eq!(diciembre.sumar_meses(0), diciembre);
+        assert_eq!(diciembre.sumar_meses(1), PeriodoMensual::nuevo(2027, 1).unwrap());
+        assert_eq!(enero.sumar_meses(12), PeriodoMensual::nuevo(2027, 1).unwrap());
+        assert_eq!(enero.sumar_meses(25), PeriodoMensual::nuevo(2028, 2).unwrap());
+
+        let fecha_dic = NaiveDate::from_ymd_opt(2026, 12, 15).unwrap();
+        let fecha_nov = NaiveDate::from_ymd_opt(2026, 11, 30).unwrap();
+        assert_eq!(PeriodoMensual::desde_fecha(fecha_dic), diciembre);
+        assert!(diciembre.contiene_fecha(fecha_dic));
+        assert!(!diciembre.contiene_fecha(fecha_nov));
+        assert!(enero < diciembre);
+    }
+
+    #[test]
+    fn estado_ejecucion_respeta_umbrales_de_gasto_e_ingreso() {
+        // Sin presupuesto
+        let sin_pres = partida(None, DireccionFlujo::Salida, 0, 500);
+        assert!(!sin_pres.tiene_presupuesto());
+        assert_eq!(sin_pres.porcentaje_ejecucion(), None);
+        assert_eq!(sin_pres.estado(), EstadoEjecucionPresupuesto::SinPresupuesto);
+        assert!(!sin_pres.excedido());
+
+        // Gasto: <85% EnRango, >=85% y <=100% Atencion, >100% Excedido
+        let bajo_85 = partida(Some(1), DireccionFlujo::Salida, 1_000, 849);
+        assert_eq!(bajo_85.estado(), EstadoEjecucionPresupuesto::EnRango);
+        assert!(!bajo_85.excedido());
+
+        let exacto_85 = partida(Some(1), DireccionFlujo::Salida, 1_000, 850);
+        assert_eq!(exacto_85.estado(), EstadoEjecucionPresupuesto::Atencion);
+
+        let exacto_100 = partida(Some(1), DireccionFlujo::Salida, 1_000, 1_000);
+        assert_eq!(exacto_100.estado(), EstadoEjecucionPresupuesto::Atencion);
+        assert!(!exacto_100.excedido());
+
+        let excedido = partida(Some(1), DireccionFlujo::Salida, 1_000, 1_001);
+        assert_eq!(excedido.estado(), EstadoEjecucionPresupuesto::Excedido);
+        assert!(excedido.excedido());
+
+        // Ingreso: <100% Atencion, >=100% EnRango
+        let ing_bajo = partida(Some(2), DireccionFlujo::Entrada, 1_000, 999);
+        assert_eq!(ing_bajo.estado(), EstadoEjecucionPresupuesto::Atencion);
+
+        let ing_exacto = partida(Some(2), DireccionFlujo::Entrada, 1_000, 1_000);
+        assert_eq!(ing_exacto.estado(), EstadoEjecucionPresupuesto::EnRango);
+    }
+
+    #[test]
+    fn diferencia_y_porcentaje_respetan_signo_semantico_por_flujo() {
+        let totales_gasto = TotalesFlujoPresupuesto {
+            presupuestado: 25_000,
+            real: 45_000,
+            sin_categoria: 0,
+        };
+        assert_eq!(totales_gasto.diferencia(&DireccionFlujo::Salida), -20_000);
+        assert_eq!(totales_gasto.porcentaje_ejecucion(), Some(180.0));
+        assert_eq!(
+            totales_gasto.estado(&DireccionFlujo::Salida),
+            EstadoEjecucionPresupuesto::Excedido
+        );
+
+        let totales_ingreso = TotalesFlujoPresupuesto {
+            presupuestado: 100_000,
+            real: 120_000,
+            sin_categoria: 0,
+        };
+        assert_eq!(totales_ingreso.diferencia(&DireccionFlujo::Entrada), 20_000);
+        assert_eq!(totales_ingreso.porcentaje_ejecucion(), Some(120.0));
+
+        let sin_meta = TotalesFlujoPresupuesto {
+            presupuestado: 0,
+            real: 10_000,
+            sin_categoria: 0,
+        };
+        assert_eq!(sin_meta.porcentaje_ejecucion(), None);
+        assert_eq!(
+            sin_meta.estado(&DireccionFlujo::Entrada),
+            EstadoEjecucionPresupuesto::SinPresupuesto
+        );
+    }
+
+    #[test]
+    fn resumen_presupuesto_calcula_balances_fronteras_y_filtra_por_flujo() {
+        let resumen = ResumenPresupuestoMensual {
+            periodo: PeriodoMensual::nuevo(2026, 3).unwrap(),
+            moneda: Moneda {
+                codigo: "COP".into(),
+                decimales: 0,
+            },
+            ingresos: TotalesFlujoPresupuesto {
+                presupuestado: 1,
+                real: 0,
+                sin_categoria: 0,
+            },
+            gastos: TotalesFlujoPresupuesto {
+                presupuestado: 0,
+                real: i64::MAX,
+                sin_categoria: 0,
+            },
+            partidas: vec![
+                partida(Some(1), DireccionFlujo::Entrada, 1, 0),
+                partida(None, DireccionFlujo::Salida, 0, i64::MAX),
+            ],
+            movimientos_pendientes_excluidos: 0,
+        };
+
+        assert_eq!(resumen.balance_presupuestado(), 1);
+        assert_eq!(resumen.balance_real(), -i64::MAX);
+        assert_eq!(resumen.diferencia_balance(), Ok(i64::MIN));
+        assert!(resumen.tiene_presupuestos());
+        assert_eq!(resumen.partidas_por_flujo(&DireccionFlujo::Entrada).len(), 1);
+        assert_eq!(resumen.partidas_por_flujo(&DireccionFlujo::Salida).len(), 1);
+
+        let mut desbordado = resumen;
+        desbordado.ingresos.presupuestado = 2;
+        assert_eq!(
+            desbordado.diferencia_balance(),
+            Err(ErrorFinanzas::DesbordamientoMonto)
+        );
+        desbordado.partidas.retain(|p| !p.tiene_presupuesto());
+        assert!(!desbordado.tiene_presupuestos());
+    }
+}

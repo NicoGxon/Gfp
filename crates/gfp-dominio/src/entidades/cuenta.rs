@@ -78,3 +78,127 @@ impl Cuenta {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cop() -> Moneda {
+        Moneda {
+            codigo: "COP".into(),
+            decimales: 0,
+        }
+    }
+
+    fn usd() -> Moneda {
+        Moneda {
+            codigo: "USD".into(),
+            decimales: 2,
+        }
+    }
+
+    fn cuenta_de(tipo: TipoCuenta, saldo: i64) -> Cuenta {
+        Cuenta {
+            id: CuentaId(1),
+            nombre: "Prueba".into(),
+            tipo,
+            moneda: cop(),
+            saldo,
+        }
+    }
+
+    #[test]
+    fn validar_moneda_acepta_igual_y_rechaza_distinta() {
+        let cta = cuenta_de(TipoCuenta::Banco, 0);
+        assert_eq!(cta.validar_moneda(&cop()), Ok(()));
+        assert_eq!(
+            cta.validar_moneda(&usd()),
+            Err(ErrorFinanzas::MonedaIncompatible {
+                esperada: "COP".into(),
+                recibida: "USD".into(),
+            })
+        );
+    }
+
+    #[test]
+    fn aplicar_flujo_valida_monto_moneda_y_actualiza_saldo() {
+        let mut cta = cuenta_de(TipoCuenta::Banco, 100);
+        let cero = Dinero {
+            monto: 0,
+            moneda: cop(),
+        };
+        let negativo = Dinero {
+            monto: -10,
+            moneda: cop(),
+        };
+        let en_usd = Dinero {
+            monto: 10,
+            moneda: usd(),
+        };
+
+        assert_eq!(
+            cta.aplicar_flujo(&cero, &DireccionFlujo::Entrada),
+            Err(ErrorFinanzas::MontoInvalido(0))
+        );
+        assert_eq!(
+            cta.aplicar_flujo(&negativo, &DireccionFlujo::Salida),
+            Err(ErrorFinanzas::MontoInvalido(-10))
+        );
+        assert_eq!(
+            cta.aplicar_flujo(&en_usd, &DireccionFlujo::Entrada),
+            Err(ErrorFinanzas::MonedaIncompatible {
+                esperada: "COP".into(),
+                recibida: "USD".into(),
+            })
+        );
+
+        let cincuenta = Dinero {
+            monto: 50,
+            moneda: cop(),
+        };
+        cta.aplicar_flujo(&cincuenta, &DireccionFlujo::Entrada)
+            .unwrap();
+        assert_eq!(cta.saldo, 150);
+        cta.aplicar_flujo(&cincuenta, &DireccionFlujo::Salida)
+            .unwrap();
+        assert_eq!(cta.saldo, 100);
+    }
+
+    #[test]
+    fn aplicar_flujo_protege_saldo_en_cuentas_no_credito_y_permite_negativo_en_tarjeta() {
+        let once = Dinero {
+            monto: 11,
+            moneda: cop(),
+        };
+        for tipo in [TipoCuenta::Efectivo, TipoCuenta::Banco, TipoCuenta::Inversion] {
+            let mut cta = cuenta_de(tipo, 10);
+            assert_eq!(
+                cta.aplicar_flujo(&once, &DireccionFlujo::Salida),
+                Err(ErrorFinanzas::SaldoInsuficiente {
+                    cuenta_id: CuentaId(1),
+                    saldo_actual: 10,
+                    monto_requerido: 11,
+                })
+            );
+            assert_eq!(cta.saldo, 10);
+        }
+
+        let uno = Dinero {
+            monto: 1,
+            moneda: cop(),
+        };
+        let mut tc = cuenta_de(TipoCuenta::TarjetaCredito, -i64::MAX);
+        tc.aplicar_flujo(&uno, &DireccionFlujo::Salida).unwrap();
+        assert_eq!(tc.saldo, i64::MIN);
+        assert_eq!(
+            tc.aplicar_flujo(&uno, &DireccionFlujo::Salida),
+            Err(ErrorFinanzas::DesbordamientoMonto)
+        );
+
+        let mut max_cta = cuenta_de(TipoCuenta::Banco, i64::MAX);
+        assert_eq!(
+            max_cta.aplicar_flujo(&uno, &DireccionFlujo::Entrada),
+            Err(ErrorFinanzas::DesbordamientoMonto)
+        );
+    }
+}

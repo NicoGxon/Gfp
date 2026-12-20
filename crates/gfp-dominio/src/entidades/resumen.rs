@@ -106,3 +106,68 @@ pub struct ResumenConPresupuesto {
     pub financiero: ResumenFinanciero,
     pub presupuesto: Result<ResumenPresupuestoMensual, ErrorFinanzas>,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn actividad(ingresos: i64, gastos: i64) -> ActividadMensual {
+        ActividadMensual {
+            periodo: PeriodoMensual::nuevo(2026, 3).unwrap(),
+            ingresos,
+            gastos,
+        }
+    }
+
+    #[test]
+    fn actividad_mensual_calcula_balance_y_tasa_ahorro() {
+        let superavit = actividad(4_000, 2_800);
+        assert_eq!(superavit.balance(), 1_200);
+        assert_eq!(superavit.tasa_ahorro(), Some(30.0));
+
+        let deficit = actividad(100, 150);
+        assert_eq!(deficit.balance(), -50);
+        assert_eq!(deficit.tasa_ahorro(), Some(-50.0));
+
+        let sin_ingresos = actividad(0, i64::MAX);
+        assert_eq!(sin_ingresos.balance(), i64::MIN + 1);
+        assert_eq!(sin_ingresos.tasa_ahorro(), None);
+    }
+
+    #[test]
+    fn comparacion_mensual_maneja_base_cero_y_mejora_de_deficit() {
+        let sin_base = ComparacionMensual {
+            hasta_dia: None,
+            seleccionado: actividad(100, 50),
+            anterior: actividad(0, 0),
+        };
+        assert_eq!(sin_base.variacion_ingresos(), None);
+        assert_eq!(sin_base.variacion_gastos(), None);
+        assert_eq!(sin_base.variacion_balance(), None);
+
+        // Déficit de -200 a -100 es una mejora de +50%
+        let mejora_deficit = ComparacionMensual {
+            hasta_dia: Some(15),
+            seleccionado: actividad(100, 200),
+            anterior: actividad(0, 200),
+        };
+        assert_eq!(mejora_deficit.variacion_gastos(), Some(0.0));
+        assert_eq!(mejora_deficit.variacion_balance(), Some(50.0));
+
+        // Déficit de -100 a -150 es un empeoramiento de -50%
+        let empeora_deficit = ComparacionMensual {
+            hasta_dia: None,
+            seleccionado: actividad(0, 150),
+            anterior: actividad(0, 100),
+        };
+        assert_eq!(empeora_deficit.variacion_balance(), Some(-50.0));
+
+        // Pasar de déficit -100 a superávit +100 es +200%
+        let recuperacion = ComparacionMensual {
+            hasta_dia: None,
+            seleccionado: actividad(200, 100),
+            anterior: actividad(0, 100),
+        };
+        assert_eq!(recuperacion.variacion_balance(), Some(200.0));
+    }
+}

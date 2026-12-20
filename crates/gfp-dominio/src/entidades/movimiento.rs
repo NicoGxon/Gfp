@@ -169,3 +169,181 @@ impl ProgresoDeuda {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::entidades::Moneda;
+
+    fn fecha(anio: i32, mes: u32, dia: u32) -> NaiveDate {
+        NaiveDate::from_ymd_opt(anio, mes, dia).unwrap()
+    }
+
+    fn deuda_base(monto: i64, cuotas_totales: Option<u16>) -> Movimiento {
+        Movimiento {
+            id: MovimientoId(10),
+            fecha: fecha(2026, 1, 15),
+            monto: Dinero {
+                monto,
+                moneda: Moneda {
+                    codigo: "COP".into(),
+                    decimales: 0,
+                },
+            },
+            cuenta_id: CuentaId(4),
+            categoria_id: None,
+            transaccion: ClasificacionTransaccion::Gasto,
+            tipo: DireccionFlujo::Salida,
+            descripcion: "Laptop".into(),
+            estado: EstadoTransaccion::Pendiente,
+            movimiento_asociado_id: None,
+            deuda_id: None,
+            cuotas_totales,
+        }
+    }
+
+    fn pago_de(id: i64, deuda_id: Option<MovimientoId>, monto: i64, estado: EstadoTransaccion) -> Movimiento {
+        Movimiento {
+            id: MovimientoId(id),
+            transaccion: ClasificacionTransaccion::Transferencia,
+            tipo: DireccionFlujo::Entrada,
+            estado,
+            deuda_id,
+            cuotas_totales: None,
+            ..deuda_base(monto, None)
+        }
+    }
+
+    #[test]
+    fn periodos_de_cuotas_y_vigencia_como_pendiente() {
+        // Sin cuotas o con 0 cuotas: vigente solo en el mes de compra
+        for cuotas in [None, Some(0)] {
+            let sin_cuotas = deuda_base(100, cuotas);
+            assert_eq!(sin_cuotas.periodo_inicio_cuotas(), None);
+            assert_eq!(
+                sin_cuotas.periodo_fin_estipulado(),
+                PeriodoMensual::nuevo(2026, 1).unwrap()
+            );
+            assert!(sin_cuotas.vigente_como_pendiente_en(PeriodoMensual::nuevo(2026, 1).unwrap()));
+            assert!(!sin_cuotas.vigente_como_pendiente_en(PeriodoMensual::nuevo(2026, 2).unwrap()));
+        }
+
+        // Compra en enero a 3 cuotas -> inicio feb, fin abr, vigente ene..abr
+        let a_3 = deuda_base(300_000, Some(3));
+        assert_eq!(
+            a_3.periodo_inicio_cuotas(),
+            Some(PeriodoMensual::nuevo(2026, 2).unwrap())
+        );
+        assert_eq!(
+            a_3.periodo_fin_estipulado(),
+            PeriodoMensual::nuevo(2026, 4).unwrap()
+        );
+        assert!(!a_3.vigente_como_pendiente_en(PeriodoMensual::nuevo(2025, 12).unwrap()));
+        for mes in 1..=4 {
+            assert!(a_3.vigente_como_pendiente_en(PeriodoMensual::nuevo(2026, mes).unwrap()));
+        }
+        assert!(!a_3.vigente_como_pendiente_en(PeriodoMensual::nuevo(2026, 5).unwrap()));
+
+        // Completados o transferencias nunca son vigentes como pendientes
+        let completado = Movimiento {
+            estado: EstadoTransaccion::Completado,
+            ..a_3.clone()
+        };
+        assert!(!completado.vigente_como_pendiente_en(PeriodoMensual::nuevo(2026, 1).unwrap()));
+
+        let transferencia = Movimiento {
+            transaccion: ClasificacionTransaccion::Transferencia,
+            ..a_3
+        };
+        assert!(!transferencia.vigente_como_pendiente_en(PeriodoMensual::nuevo(2026, 1).unwrap()));
+    }
+
+    #[test]
+    fn es_deuda_pendiente_elegible_exige_gasto_salida_pendiente_sin_padre() {
+        let base = deuda_base(50_000, Some(2));
+        assert!(base.es_deuda_pendiente_elegible());
+
+        assert!(!Movimiento {
+            transaccion: ClasificacionTransaccion::Ingreso,
+            ..base.clone()
+        }
+        .es_deuda_pendiente_elegible());
+        assert!(!Movimiento {
+            tipo: DireccionFlujo::Entrada,
+            ..base.clone()
+        }
+        .es_deuda_pendiente_elegible());
+        assert!(!Movimiento {
+            estado: EstadoTransaccion::Completado,
+            ..base.clone()
+        }
+        .es_deuda_pendiente_elegible());
+        assert!(!Movimiento {
+            deuda_id: Some(MovimientoId(1)),
+            ..base
+        }
+        .es_deuda_pendiente_elegible());
+    }
+
+    #[test]
+    fn progreso_deuda_calcula_saldo_excedente_porcentaje_y_filtra_pagos() {
+        let deuda = deuda_base(100_000, Some(4));
+        let pagos = [
+            pago_de(1, Some(deuda.id), 25_000, EstadoTransaccion::Completado),
+            pago_de(2, Some(deuda.id), 99_000, EstadoTransaccion::Pendiente), // ignorado
+            pago_de(3, Some(MovimientoId(99)), 50_000, EstadoTransaccion::Completado), // otra deuda
+        ];
+
+        let parcial = ProgresoDeuda::calcular(&deuda, &pagos);
+        assert_eq!(parcial.monto_pagado, 25_000);
+        assert_eq!(parcial.saldo_pendiente, 75_000);
+        assert_eq!(parcial.excedente, 0);
+        assert_eq!(parcial.cuotas_pagadas, 1);
+        assert!(!parcial.saldada());
+        assert_eq!(parcial.porcentaje_pagado(), 25.0);
+
+        // Sobrepago liquida y reporta excedente
+        let pagos_excedidos = [
+            pago_de(1, Some(deuda.id), 60_000, EstadoTransaccion::Completado),
+            pago_de(2, Some(deuda.id), 60_000, EstadoTransaccion::Completado),
+        ];
+        let sobrepago = ProgresoDeuda::calcular(&deuda, &pagos_excedidos);
+        assert_eq!(sobrepago.monto_pagado, 120_000);
+        assert_eq!(sobrepago.saldo_pendiente, 0);
+        assert_eq!(sobrepago.excedente, 20_000);
+        assert!(sobrepago.saldada());
+        assert_eq!(sobrepago.porcentaje_pagado(), 120.0);
+
+        // Deuda con monto <= 0 no produce NaN/Inf
+        let invalida = ProgresoDeuda::calcular(&deuda_base(0, None), &[]);
+        assert_eq!(invalida.porcentaje_pagado(), 0.0);
+    }
+
+    #[test]
+    fn monto_cuota_sugerido_redondea_hacia_arriba_y_maneja_limites() {
+        // 100 en 3 cuotas -> ceil(100 / 3) = 34
+        let inexacta = ProgresoDeuda::calcular(&deuda_base(100, Some(3)), &[]);
+        assert_eq!(inexacta.monto_cuota_sugerido(), 34);
+
+        // Si ya se hicieron tantas o más cuotas que el plazo, sugiere todo el saldo restante
+        let deuda = deuda_base(100, Some(2));
+        let dos_abonos = [
+            pago_de(1, Some(deuda.id), 20, EstadoTransaccion::Completado),
+            pago_de(2, Some(deuda.id), 20, EstadoTransaccion::Completado),
+        ];
+        let vencida = ProgresoDeuda::calcular(&deuda, &dos_abonos);
+        assert_eq!(vencida.saldo_pendiente, 60);
+        assert_eq!(vencida.monto_cuota_sugerido(), 60);
+
+        // Sin cuotas fijas: sugiere el saldo pendiente completo
+        let libre = ProgresoDeuda::calcular(&deuda_base(80, None), &[]);
+        assert_eq!(libre.monto_cuota_sugerido(), 80);
+
+        // Deuda saldada: 0
+        let saldada = ProgresoDeuda::calcular(
+            &deuda,
+            &[pago_de(1, Some(deuda.id), 100, EstadoTransaccion::Completado)],
+        );
+        assert_eq!(saldada.monto_cuota_sugerido(), 0);
+    }
+}

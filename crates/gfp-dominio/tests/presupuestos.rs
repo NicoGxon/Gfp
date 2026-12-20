@@ -33,29 +33,6 @@ fn sol_presupuesto(
 }
 
 #[test]
-fn periodo_mensual_valida_y_navega_entre_meses() {
-    assert_eq!(
-        PeriodoMensual::nuevo(2026, 0),
-        Err(ErrorFinanzas::PeriodoInvalido { anio: 2026, mes: 0 })
-    );
-    assert_eq!(
-        PeriodoMensual::nuevo(2026, 13),
-        Err(ErrorFinanzas::PeriodoInvalido { anio: 2026, mes: 13 })
-    );
-
-    let enero = PeriodoMensual::nuevo(2026, 1).unwrap();
-    assert_eq!(enero.to_string(), "2026-01");
-    assert_eq!(enero.mes_anterior(), PeriodoMensual::nuevo(2025, 12).unwrap());
-    assert_eq!(enero.mes_siguiente(), PeriodoMensual::nuevo(2026, 2).unwrap());
-
-    let diciembre = PeriodoMensual::nuevo(2026, 12).unwrap();
-    assert_eq!(diciembre.mes_siguiente(), PeriodoMensual::nuevo(2027, 1).unwrap());
-    assert_eq!(PeriodoMensual::desde_fecha(fecha(2026, 12, 15)), diciembre);
-    assert!(diciembre.contiene_fecha(fecha(2026, 12, 1)));
-    assert!(!diciembre.contiene_fecha(fecha(2026, 11, 30)));
-}
-
-#[test]
 fn presupuesto_crear_definir_actualizar_y_eliminar() {
     let mut ctx = ContextoPrueba::con_cuentas_usd();
     ServicioMonedas::crear(&mut ctx.monedas, moneda_cop()).unwrap();

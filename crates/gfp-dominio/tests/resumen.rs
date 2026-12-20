@@ -553,26 +553,6 @@ fn calcular_con_presupuesto_mantiene_paridad_y_aisla_errores_de_presupuesto() {
 
 #[test]
 fn deuda_en_cuotas_permanece_visible_en_plazo_estipulado_y_descuenta_abonos() {
-    let deuda_3 = Movimiento {
-        id: MovimientoId(9),
-        cuenta_id: CuentaId(4),
-        estado: EstadoTransaccion::Pendiente,
-        cuotas_totales: Some(3),
-        ..gasto(fecha(2026, 1, 15), 300_000, None)
-    };
-    assert_eq!(
-        deuda_3.periodo_inicio_cuotas(),
-        Some(PeriodoMensual::nuevo(2026, 2).unwrap())
-    );
-    assert_eq!(
-        deuda_3.periodo_fin_estipulado(),
-        PeriodoMensual::nuevo(2026, 4).unwrap()
-    );
-    for mes in [1, 2, 3, 4] {
-        assert!(deuda_3.vigente_como_pendiente_en(PeriodoMensual::nuevo(2026, mes).unwrap()));
-    }
-    assert!(!deuda_3.vigente_como_pendiente_en(PeriodoMensual::nuevo(2026, 5).unwrap()));
-
     // Compra en enero 2026 a 12 cuotas -> vigente hasta ene 2027
     let deuda = Movimiento {
         id: MovimientoId(10),
