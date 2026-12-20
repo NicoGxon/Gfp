@@ -66,13 +66,16 @@ pub(super) fn render_tabla_movimientos(
     store: Entity<AppStore>,
     filas: Vec<FilaMovimiento>,
     cols: ColumnasVisibles,
+    hay_filtros_activos: bool,
     cx: &App,
 ) -> AnyElement {
     if filas.is_empty() {
         let mensaje = if store.read(cx).cuentas().is_empty() {
             "Crea una cuenta en Cuentas para registrar tu primer movimiento."
+        } else if hay_filtros_activos {
+            "No hay movimientos que coincidan con los filtros activos. Ajusta los filtros o usa «Limpiar filtros»."
         } else {
-            "No hay movimientos para esta selección. Prueba otra cuenta o usa «Nuevo movimiento»."
+            "Aún no hay movimientos registrados. Usa «Nuevo movimiento» para comenzar."
         };
         return EmptyState::new(mensaje).into_any_element();
     }

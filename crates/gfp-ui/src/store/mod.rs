@@ -179,6 +179,34 @@ impl AppStore {
         self.movimientos_entre(periodo, periodo)
     }
 
+    /// Devuelve el subslice de movimientos cuyas fechas están dentro de `[desde, hasta]`
+    /// (inclusive), aprovechando el orden `(fecha, id)` establecido en `cargar_desde`.
+    pub fn movimientos_entre_fechas(
+        &self,
+        desde: Option<NaiveDate>,
+        hasta: Option<NaiveDate>,
+    ) -> &[Movimiento] {
+        if self.movimientos.is_empty() {
+            return &[];
+        }
+        if let (Some(d), Some(h)) = (desde, hasta)
+            && d > h
+        {
+            return &[];
+        }
+        let inicio = match desde {
+            Some(fecha_inicio) => self.movimientos.partition_point(|m| m.fecha < fecha_inicio),
+            None => 0,
+        };
+        let fin = match hasta {
+            Some(fecha_fin) => {
+                inicio + self.movimientos[inicio..].partition_point(|m| m.fecha <= fecha_fin)
+            }
+            None => self.movimientos.len(),
+        };
+        &self.movimientos[inicio..fin]
+    }
+
     /// Entrega en una sola consulta las cifras financieras, la comparativa presupuestaria
     /// y los movimientos recientes del mes y moneda elegidos.
     pub fn datos_resumen(

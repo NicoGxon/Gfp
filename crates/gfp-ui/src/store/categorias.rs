@@ -10,6 +10,10 @@ impl AppStore {
         &self.categorias
     }
 
+    pub fn existe_categoria(&self, id: CategoriaId) -> bool {
+        self.categorias_por_id.contains_key(&id)
+    }
+
     pub fn crear_categoria(
         &mut self,
         nombre: String,

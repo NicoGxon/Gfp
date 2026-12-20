@@ -5,10 +5,11 @@ pub(super) mod formulario;
 mod tabla;
 mod transferencia;
 
-use gfp_dominio::entidades::{CuentaId, Movimiento};
+use gfp_dominio::entidades::{CuentaId, Movimiento, NaiveDate};
 use gpui_kit::assets::IconName;
 use gpui_kit::base::ElementExt;
 use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::calendar::{CalendarEvent, CalendarState, Date};
 use gpui_kit::component::{Disableable, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -18,17 +19,24 @@ use crate::components::{EmptyState, PageHeader};
 use crate::format::{etiqueta_pago_deuda, formatear_dinero, subtitulo_progreso_deuda};
 use crate::store::{AppStore, AppStoreEvent};
 
+use self::filtros::{AtajoFecha, FiltroCategorias, FiltroFechas, jiff_a_naive};
 use self::formulario::abrir_dialog_movimiento;
 use self::tabla::{ColumnasVisibles, FilaMovimiento, render_tabla_movimientos};
 use self::transferencia::abrir_dialog_transferencia;
 use super::FiltroMovimientos;
 
 pub struct MovimientosView {
-    pub(super) store: Entity<AppStore>,
-    pub(super) filtro_cuenta: Option<CuentaId>,
-    pub(super) filtro_mes: Option<FiltroMovimientos>,
+    store: Entity<AppStore>,
+    filtro_cuenta: Option<CuentaId>,
+    filtro_categorias: FiltroCategorias,
+    filtro_fechas: FiltroFechas,
+    filtro_mes: Option<FiltroMovimientos>,
+    popover_categorias_abierto: bool,
+    popover_fechas_abierto: bool,
+    calendario_fechas: Option<Entity<CalendarState>>,
     columnas: ColumnasVisibles,
     _subscription: Subscription,
+    _sub_calendario: Option<Subscription>,
 }
 
 impl MovimientosView {
@@ -37,6 +45,10 @@ impl MovimientosView {
             if *event == AppStoreEvent::BaseDatosCambiada {
                 this.filtro_mes = None;
                 this.filtro_cuenta = None;
+                this.filtro_categorias.limpiar();
+                this.filtro_fechas.limpiar();
+                this.popover_categorias_abierto = false;
+                this.popover_fechas_abierto = false;
             } else {
                 let store = store.read(cx);
                 if this
@@ -52,22 +64,115 @@ impl MovimientosView {
                 {
                     this.filtro_cuenta = None;
                 }
+                this.filtro_categorias
+                    .retener_existentes(|id| store.existe_categoria(id));
             }
             cx.notify();
         });
         Self {
             store,
             filtro_cuenta: None,
+            filtro_categorias: FiltroCategorias::default(),
+            filtro_fechas: FiltroFechas::default(),
             filtro_mes: None,
+            popover_categorias_abierto: false,
+            popover_fechas_abierto: false,
+            calendario_fechas: None,
             columnas: ColumnasVisibles::default(),
             _subscription: subscription,
+            _sub_calendario: None,
         }
     }
 
     pub fn abrir_filtrados(&mut self, filtro: &FiltroMovimientos, cx: &mut Context<Self>) {
         self.filtro_cuenta = None;
+        self.filtro_categorias.limpiar();
+        self.filtro_fechas.limpiar();
+        self.popover_categorias_abierto = false;
+        self.popover_fechas_abierto = false;
         self.filtro_mes = Some(filtro.clone());
         cx.notify();
+    }
+
+    fn tiene_filtros_manuales(&self) -> bool {
+        self.filtro_cuenta.is_some()
+            || !self.filtro_categorias.esta_vacio()
+            || !self.filtro_fechas.esta_vacio()
+    }
+
+    fn sincronizar_calendario_fechas(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let rango = self.filtro_fechas.como_calendar_date();
+        let calendario = match &self.calendario_fechas {
+            Some(cal) => cal.clone(),
+            None => {
+                let cal = cx.new(|cx| CalendarState::new(window, cx));
+                let sub = cx.subscribe_in(
+                    &cal,
+                    window,
+                    |this, _, evento: &CalendarEvent, _, cx| {
+                        match evento {
+                            CalendarEvent::Selected(Date::Range(inicio, fin)) => {
+                                let desde = inicio.and_then(jiff_a_naive);
+                                let hasta = fin.and_then(jiff_a_naive);
+                                this.filtro_fechas.aplicar_rango(desde, hasta);
+                                if desde.is_some() && hasta.is_some() {
+                                    this.popover_fechas_abierto = false;
+                                }
+                            }
+                            CalendarEvent::Selected(Date::Single(fecha)) => {
+                                let dia = fecha.and_then(jiff_a_naive);
+                                this.filtro_fechas.aplicar_rango(dia, dia);
+                                if dia.is_some() {
+                                    this.popover_fechas_abierto = false;
+                                }
+                            }
+                        }
+                        cx.notify();
+                    },
+                );
+                self.calendario_fechas = Some(cal.clone());
+                self._sub_calendario = Some(sub);
+                cal
+            }
+        };
+        calendario.update(cx, |cal, cx| cal.set_date(rango, window, cx));
+    }
+
+    fn aplicar_atajo_fecha(
+        &mut self,
+        atajo: AtajoFecha,
+        hoy: NaiveDate,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.filtro_fechas.aplicar_atajo(atajo, hoy);
+        self.sincronizar_calendario_fechas(window, cx);
+        self.popover_fechas_abierto = false;
+        cx.notify();
+    }
+
+    fn limpiar_filtro_fechas(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.filtro_fechas.limpiar();
+        if let Some(cal) = &self.calendario_fechas {
+            cal.update(cx, |cal, cx| {
+                cal.set_date(Date::Range(None, None), window, cx)
+            });
+        }
+        cx.notify();
+    }
+
+    fn limpiar_filtros_manuales(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.filtro_cuenta = None;
+        self.filtro_categorias.limpiar();
+        self.limpiar_filtro_fechas(window, cx);
     }
 
     #[cfg(all(test, debug_assertions))]
@@ -92,6 +197,8 @@ impl MovimientosView {
 
     fn coincide(&self, m: &Movimiento) -> bool {
         self.filtro_cuenta.is_none_or(|id| m.cuenta_id == id)
+            && self.filtro_categorias.coincide(m)
+            && self.filtro_fechas.coincide(m.fecha)
             && self
                 .filtro_mes
                 .as_ref()
@@ -105,12 +212,14 @@ impl Render for MovimientosView {
         let vista = cx.weak_entity();
         let store = self.store.read(cx);
 
-        let origen = self
-            .filtro_mes
-            .as_ref()
-            .filter(|f| !f.solo_pendientes)
-            .map(|f| store.movimientos_del_periodo(f.mes.periodo))
-            .unwrap_or_else(|| store.movimientos());
+        let origen = if let Some(filtro) = self.filtro_mes.as_ref().filter(|f| !f.solo_pendientes)
+        {
+            store.movimientos_del_periodo(filtro.mes.periodo)
+        } else if self.filtro_mes.is_none() && !self.filtro_fechas.esta_vacio() {
+            store.movimientos_entre_fechas(self.filtro_fechas.desde, self.filtro_fechas.hasta)
+        } else {
+            store.movimientos()
+        };
 
         let formato_num = store.formato_numero();
         let filas: Vec<FilaMovimiento> = origen
@@ -136,6 +245,7 @@ impl Render for MovimientosView {
             .collect();
 
         let total = filas.len();
+        let hay_filtros_manuales = self.tiene_filtros_manuales();
         let store_recargar = self.store.clone();
         let store_transferir = self.store.clone();
         let store_nuevo = self.store.clone();
@@ -205,7 +315,13 @@ impl Render for MovimientosView {
                     })
                     .into_any_element()
                 } else {
-                    render_tabla_movimientos(self.store.clone(), filas, columnas, cx)
+                    render_tabla_movimientos(
+                        self.store.clone(),
+                        filas,
+                        columnas,
+                        hay_filtros_manuales,
+                        cx,
+                    )
                 },
             )
     }
@@ -231,10 +347,28 @@ mod tests {
         NuevaCuenta, TipoCuenta,
     };
     use gfp_dominio::servicios::movimiento_servicio::SolicitudMovimiento;
-    use gpui_kit::{AppContext, TestAppContext, px, size};
+    use gfp_dominio::servicios::transferencia_servicio::SolicitudTransferencia;
+    use gpui_kit::component::calendar::{CalendarEvent, Date};
+    use gpui_kit::{AppContext, Modifiers, TestAppContext, VisualTestContext, px, size};
 
+    use super::filtros::{AtajoFecha, naive_a_jiff};
     use super::{ColumnasVisibles, MovimientosView};
     use crate::store::AppStore;
+
+    fn dibujar(cx: &mut VisualTestContext) {
+        cx.update(|window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+            window.simulate_next_frame(cx);
+            window.draw(cx).clear(cx);
+        });
+    }
+
+    fn pulsar(cx: &mut VisualTestContext, selector: &'static str) {
+        let centro = cx.debug_bounds(selector).expect(selector).center();
+        cx.simulate_click(centro, Modifiers::default());
+        dibujar(cx);
+    }
 
     #[gpui_kit::test]
     fn movimientos_respeta_ancho_util_del_contenedor(cx: &mut TestAppContext) {
@@ -285,18 +419,283 @@ mod tests {
                 window.simulate_next_frame(cx);
             });
             cx.simulate_resize(size(px(ancho), px(900.)));
-            cx.update(|window, cx| {
-                window.refresh();
-                window.draw(cx).clear(cx);
-                window.simulate_next_frame(cx);
-                window.draw(cx).clear(cx);
-            });
+            dibujar(cx);
             let esperado = ColumnasVisibles::desde_ancho(px(ancho), px(rem));
             assert_eq!(vista.read_with(cx, |v, _| v.columnas), esperado);
             let descripcion = cx.debug_bounds("mov-descripcion").unwrap();
             let acciones = cx.debug_bounds("mov-acciones").unwrap();
+            let categorias = cx.debug_bounds("filtro-categorias").unwrap();
+            let fechas = cx.debug_bounds("filtro-fechas").unwrap();
             assert!(descripcion.size.height < px(2. * rem));
             assert!(acciones.right() <= px(ancho));
+            assert!(categorias.right() <= px(ancho));
+            assert!(fechas.right() <= px(ancho));
         }
+    }
+
+    #[gpui_kit::test]
+    fn filtros_multiseleccion_de_categorias_y_fechas_en_popover(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = DirectorioApp::desde_raiz(tmp.path().to_owned()).unwrap();
+        let config = Configuracion::cargar(&dir).unwrap();
+        let store = AppStore::abrir(dir, config, ":memory:").unwrap();
+        let store = cx.new(|_| store);
+
+        let hoy = crate::format::fecha_actual();
+        let hace_3_dias = hoy - chrono::Days::new(3);
+        let hace_45_dias = hoy - chrono::Days::new(45);
+
+        let (cat_comida, cat_transporte, cat_ocio, m1, m2, m3, m4, m5_sal) =
+            store.update(cx, |s, cx| {
+                let cop = s.crear_moneda("COP".into(), 0, cx).unwrap();
+                let cta1 = s
+                    .crear_cuenta(
+                        NuevaCuenta {
+                            nombre: "Banco".into(),
+                            tipo: TipoCuenta::Banco,
+                            moneda: cop.clone(),
+                            saldo: 500_000,
+                        },
+                        cx,
+                    )
+                    .unwrap();
+                let cta2 = s
+                    .crear_cuenta(
+                        NuevaCuenta {
+                            nombre: "Efectivo".into(),
+                            tipo: TipoCuenta::Efectivo,
+                            moneda: cop.clone(),
+                            saldo: 100_000,
+                        },
+                        cx,
+                    )
+                    .unwrap();
+                let cat_comida = s
+                    .crear_categoria("Alimentación".into(), DireccionFlujo::Salida, cx)
+                    .unwrap();
+                let cat_transporte = s
+                    .crear_categoria("Transporte".into(), DireccionFlujo::Salida, cx)
+                    .unwrap();
+                let cat_ocio = s
+                    .crear_categoria("Ocio".into(), DireccionFlujo::Salida, cx)
+                    .unwrap();
+
+                let m1 = s
+                    .registrar_movimiento(
+                        SolicitudMovimiento {
+                            cuenta_id: cta1.id,
+                            categoria_id: Some(cat_comida.id),
+                            fecha: hoy,
+                            monto: Dinero {
+                                monto: 20_000,
+                                moneda: cop.clone(),
+                            },
+                            transaccion: ClasificacionTransaccion::Gasto,
+                            tipo: DireccionFlujo::Salida,
+                            descripcion: "Almuerzo".into(),
+                            estado: EstadoTransaccion::Completado,
+                            cuotas_totales: None,
+                        },
+                        cx,
+                    )
+                    .unwrap();
+                let m2 = s
+                    .registrar_movimiento(
+                        SolicitudMovimiento {
+                            cuenta_id: cta1.id,
+                            categoria_id: Some(cat_transporte.id),
+                            fecha: hace_3_dias,
+                            monto: Dinero {
+                                monto: 10_000,
+                                moneda: cop.clone(),
+                            },
+                            transaccion: ClasificacionTransaccion::Gasto,
+                            tipo: DireccionFlujo::Salida,
+                            descripcion: "Taxi".into(),
+                            estado: EstadoTransaccion::Completado,
+                            cuotas_totales: None,
+                        },
+                        cx,
+                    )
+                    .unwrap();
+                let m3 = s
+                    .registrar_movimiento(
+                        SolicitudMovimiento {
+                            cuenta_id: cta1.id,
+                            categoria_id: None,
+                            fecha: hace_45_dias,
+                            monto: Dinero {
+                                monto: 15_000,
+                                moneda: cop.clone(),
+                            },
+                            transaccion: ClasificacionTransaccion::Gasto,
+                            tipo: DireccionFlujo::Salida,
+                            descripcion: "Varios".into(),
+                            estado: EstadoTransaccion::Completado,
+                            cuotas_totales: None,
+                        },
+                        cx,
+                    )
+                    .unwrap();
+                let m4 = s
+                    .registrar_movimiento(
+                        SolicitudMovimiento {
+                            cuenta_id: cta1.id,
+                            categoria_id: Some(cat_comida.id),
+                            fecha: hace_45_dias,
+                            monto: Dinero {
+                                monto: 30_000,
+                                moneda: cop,
+                            },
+                            transaccion: ClasificacionTransaccion::Gasto,
+                            tipo: DireccionFlujo::Salida,
+                            descripcion: "Mercado antiguo".into(),
+                            estado: EstadoTransaccion::Completado,
+                            cuotas_totales: None,
+                        },
+                        cx,
+                    )
+                    .unwrap();
+                let (m5_sal, _) = s
+                    .transferir(
+                        SolicitudTransferencia {
+                            origen_id: cta1.id,
+                            destino_id: cta2.id,
+                            fecha: hoy,
+                            monto: 50_000,
+                            descripcion: "Retiro".into(),
+                            deuda_id: None,
+                        },
+                        cx,
+                    )
+                    .unwrap();
+                (
+                    cat_comida.id,
+                    cat_transporte.id,
+                    cat_ocio.id,
+                    m1.id,
+                    m2.id,
+                    m3.id,
+                    m4.id,
+                    m5_sal.id,
+                )
+            });
+
+        assert_eq!(cat_comida.0, 1);
+        assert_eq!(m1.0, 1);
+        assert_eq!(m2.0, 2);
+        assert_eq!(m3.0, 3);
+        assert_eq!(m4.0, 4);
+        assert_eq!(m5_sal.0, 5);
+
+        cx.update(gpui_kit::init);
+        let (vista, cx) = cx.add_window_view(|_, cx| MovimientosView::new(store.clone(), cx));
+        cx.simulate_resize(size(px(1200.), px(900.)));
+        dibujar(cx);
+
+        // Sin filtros: todos visibles y botón "Limpiar filtros" oculto
+        assert!(cx.debug_bounds("mov-row-1").is_some());
+        assert!(cx.debug_bounds("mov-row-2").is_some());
+        assert!(cx.debug_bounds("mov-row-3").is_some());
+        assert!(cx.debug_bounds("mov-row-4").is_some());
+        assert!(cx.debug_bounds("mov-row-5").is_some());
+        assert!(cx.debug_bounds("mov-limpiar-filtros").is_none());
+
+        // Abrir popover de categorías y marcar varias a la vez (Alimentación + Sin categoría)
+        pulsar(cx, "filtro-categorias");
+        pulsar(cx, "filtro-cat-1");
+        pulsar(cx, "filtro-cat-sin-categoria");
+        // El popover permanece abierto al marcar varias categorías
+        assert!(vista.read_with(cx, |v, _| v.popover_categorias_abierto));
+        assert!(cx.debug_bounds("mov-row-1").is_some());
+        assert!(cx.debug_bounds("mov-row-2").is_none());
+        assert!(cx.debug_bounds("mov-row-3").is_some());
+        assert!(cx.debug_bounds("mov-row-4").is_some());
+        assert!(cx.debug_bounds("mov-row-5").is_none());
+
+        // Añadir también "Entre cuentas"
+        pulsar(cx, "filtro-cat-transferencias");
+        assert!(cx.debug_bounds("mov-row-5").is_some());
+
+        // Abrir popover de fechas (cierra el de categorías) y elegir "Últimos 7 días"
+        pulsar(cx, "filtro-fechas");
+        assert!(vista.read_with(cx, |v, _| !v.popover_categorias_abierto));
+        assert!(vista.read_with(cx, |v, _| v.popover_fechas_abierto));
+        pulsar(cx, AtajoFecha::Ultimos7Dias.debug_id());
+        assert!(vista.read_with(cx, |v, _| !v.popover_fechas_abierto));
+
+        // Combinación AND: categorías seleccionadas + últimos 7 días -> solo m1 y transferencias de hoy
+        assert!(cx.debug_bounds("mov-row-1").is_some());
+        assert!(cx.debug_bounds("mov-row-2").is_none()); // Transporte no seleccionada
+        assert!(cx.debug_bounds("mov-row-3").is_none()); // Hace 45 días
+        assert!(cx.debug_bounds("mov-row-4").is_none()); // Hace 45 días
+        assert!(cx.debug_bounds("mov-row-5").is_some());
+
+        // Limpiar todos los filtros manuales desde el botón global
+        pulsar(cx, "mov-limpiar-filtros");
+        assert!(cx.debug_bounds("mov-limpiar-filtros").is_none());
+        assert!(cx.debug_bounds("mov-row-2").is_some());
+        assert!(cx.debug_bounds("mov-row-3").is_some());
+
+        // Selección de rango en el calendario: primer clic deja abierto (Desde), segundo cierra
+        pulsar(cx, "filtro-fechas");
+        let calendario = vista
+            .read_with(cx, |v, _| v.calendario_fechas.clone())
+            .expect("calendario inicializado al abrir popover");
+        let jiff_inicio = naive_a_jiff(hace_3_dias).unwrap();
+        let jiff_fin = naive_a_jiff(hoy).unwrap();
+        cx.update(|_, cx| {
+            calendario.update(cx, |_, cx| {
+                cx.emit(CalendarEvent::Selected(Date::Range(
+                    Some(jiff_inicio),
+                    None,
+                )));
+            });
+        });
+        dibujar(cx);
+        assert!(vista.read_with(cx, |v, _| v.popover_fechas_abierto));
+        assert!(cx.debug_bounds("mov-row-1").is_some());
+        assert!(cx.debug_bounds("mov-row-2").is_some());
+        assert!(cx.debug_bounds("mov-row-3").is_none());
+
+        cx.update(|_, cx| {
+            calendario.update(cx, |_, cx| {
+                cx.emit(CalendarEvent::Selected(Date::Range(
+                    Some(jiff_inicio),
+                    Some(jiff_fin),
+                )));
+            });
+        });
+        dibujar(cx);
+        assert!(vista.read_with(cx, |v, _| !v.popover_fechas_abierto));
+        assert!(cx.debug_bounds("mov-row-2").is_some());
+        assert!(cx.debug_bounds("mov-row-4").is_none());
+
+        // Eliminar una categoría filtrada la descarta sin romper la selección restante
+        vista.update(cx, |v, cx| {
+            v.filtro_categorias.establecer_categoria(cat_ocio, true);
+            v.filtro_categorias
+                .establecer_categoria(cat_transporte, true);
+            cx.notify();
+        });
+        store.update(cx, |s, cx| {
+            s.eliminar_categoria(cat_ocio, cx).unwrap();
+        });
+        dibujar(cx);
+        vista.read_with(cx, |v, _| {
+            assert!(!v.filtro_categorias.categorias.contains(&cat_ocio));
+            assert!(v.filtro_categorias.categorias.contains(&cat_transporte));
+        });
+
+        // Cambiar de base de datos limpia todos los filtros
+        store.update(cx, |s, cx| {
+            s.crear_base_datos("nueva", cx).unwrap();
+        });
+        dibujar(cx);
+        vista.read_with(cx, |v, _| {
+            assert!(v.filtro_categorias.esta_vacio());
+            assert!(v.filtro_fechas.esta_vacio());
+            assert_eq!(v.filtro_cuenta, None);
+        });
     }
 }

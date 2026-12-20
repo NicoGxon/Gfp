@@ -1105,3 +1105,84 @@ fn nombre_db_en_store_se_actualiza_al_crear_renombrar_y_cambiar(cx: &mut TestApp
         assert_eq!(s.nombre_db(), "principal");
     });
 }
+
+#[gpui_kit::test]
+fn store_consulta_movimientos_entre_fechas_y_existencia_de_categorias(cx: &mut TestAppContext) {
+    use gfp_dominio::entidades::{
+        ClasificacionTransaccion, Dinero, DireccionFlujo, EstadoTransaccion, NaiveDate,
+        NuevaCuenta, TipoCuenta,
+    };
+    use gfp_dominio::servicios::movimiento_servicio::SolicitudMovimiento;
+
+    let tmp = tempdir().unwrap();
+    let (_dir, store) = abrir_store(tmp.path(), cx);
+    let f = |y, m, d| NaiveDate::from_ymd_opt(y, m, d).unwrap();
+
+    store.update(cx, |s, cx| {
+        let cop = s.crear_moneda("COP".into(), 0, cx).unwrap();
+        let cta = s
+            .crear_cuenta(
+                NuevaCuenta {
+                    nombre: "Banco".into(),
+                    tipo: TipoCuenta::Banco,
+                    moneda: cop.clone(),
+                    saldo: 100_000,
+                },
+                cx,
+            )
+            .unwrap();
+        let cat_a = s
+            .crear_categoria("Comida".into(), DireccionFlujo::Salida, cx)
+            .unwrap();
+        let cat_b = s
+            .crear_categoria("Ocio".into(), DireccionFlujo::Salida, cx)
+            .unwrap();
+
+        assert!(s.existe_categoria(cat_a.id));
+        assert!(s.existe_categoria(cat_b.id));
+        s.eliminar_categoria(cat_b.id, cx).unwrap();
+        assert!(!s.existe_categoria(cat_b.id));
+        assert!(s.movimientos_entre_fechas(None, None).is_empty());
+
+        for fecha in [f(2026, 1, 5), f(2026, 1, 10), f(2026, 1, 10), f(2026, 2, 1)] {
+            s.registrar_movimiento(
+                SolicitudMovimiento {
+                    cuenta_id: cta.id,
+                    categoria_id: Some(cat_a.id),
+                    fecha,
+                    monto: Dinero {
+                        monto: 1_000,
+                        moneda: cop.clone(),
+                    },
+                    transaccion: ClasificacionTransaccion::Gasto,
+                    tipo: DireccionFlujo::Salida,
+                    descripcion: String::new(),
+                    estado: EstadoTransaccion::Completado,
+                    cuotas_totales: None,
+                },
+                cx,
+            )
+            .unwrap();
+        }
+
+        assert_eq!(s.movimientos_entre_fechas(None, None).len(), 4);
+        assert_eq!(
+            s.movimientos_entre_fechas(Some(f(2026, 1, 10)), Some(f(2026, 1, 10)))
+                .len(),
+            2
+        );
+        assert_eq!(
+            s.movimientos_entre_fechas(Some(f(2026, 1, 10)), None).len(),
+            3
+        );
+        assert_eq!(
+            s.movimientos_entre_fechas(None, Some(f(2026, 1, 10))).len(),
+            3
+        );
+        assert_eq!(
+            s.movimientos_entre_fechas(Some(f(2026, 2, 1)), Some(f(2026, 1, 10)))
+                .len(),
+            0
+        );
+    });
+}
