@@ -268,4 +268,46 @@ mod tests {
         let id: i64 = conn.query_row("SELECT id FROM ejemplo", [], |r| r.get(0)).unwrap();
         assert_eq!(id, 9);
     }
+
+    #[test]
+    fn abrir_existente_activa_pragma_foreign_keys() {
+        let dir = tempdir().unwrap();
+        let ruta = dir.path().join("fk.db");
+        BaseDatosSqlite::crear(&ruta).unwrap();
+
+        let reabierta = BaseDatosSqlite::abrir_existente(&ruta).unwrap();
+        let fk_activo: i64 = reabierta
+            .conn
+            .borrow()
+            .query_row("PRAGMA foreign_keys", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(fk_activo, 1);
+    }
+
+    #[test]
+    fn ejecutar_en_transaccion_confirma_en_ok_y_revierte_en_err() {
+        use gfp_dominio::repositorios::RepositorioMonedas;
+
+        let db = BaseDatosSqlite::en_memoria().unwrap();
+        let mut repo = db.monedas();
+
+        db.ejecutar_en_transaccion(|| {
+            repo.guardar(Moneda {
+                codigo: "USD".into(),
+                decimales: 2,
+            })
+        })
+        .unwrap();
+        assert!(repo.existe("USD").unwrap());
+
+        let err: Result<(), ErrorFinanzas> = db.ejecutar_en_transaccion(|| {
+            repo.guardar(Moneda {
+                codigo: "EUR".into(),
+                decimales: 2,
+            })?;
+            Err(ErrorFinanzas::Persistencia("fallo simulado".into()))
+        });
+        assert!(err.is_err());
+        assert!(!repo.existe("EUR").unwrap());
+    }
 }

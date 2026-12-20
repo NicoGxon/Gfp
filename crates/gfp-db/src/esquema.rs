@@ -144,67 +144,64 @@ pub fn validar_esquema(conn: &Connection) -> Result<(), ErrorFinanzas> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::HashSet;
 
     #[test]
-    fn crea_tablas_monedas_categorias_cuentas_y_movimientos() {
-        let conn = Connection::open_in_memory().expect("No se pudo abrir SQLite en memoria");
+    fn inicializar_esquema_crea_tablas_indice_fk_y_es_idempotente() {
+        let conn = Connection::open_in_memory().unwrap();
 
-        inicializar_esquema(&conn).expect("La inicialización del esquema debería tener éxito");
-
-        let mut stmt = conn
-            .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
-            .expect("Error al preparar consulta de tablas");
-        let tablas: HashSet<String> = stmt
-            .query_map([], |row| row.get(0))
-            .expect("Error al consultar tablas")
-            .map(|r| r.expect("Error al leer nombre de tabla"))
-            .collect();
-
-        assert!(tablas.contains("monedas"), "Debe existir la tabla 'monedas'");
-        assert!(
-            tablas.contains("categorias"),
-            "Debe existir la tabla 'categorias'"
-        );
-        assert!(tablas.contains("cuentas"), "Debe existir la tabla 'cuentas'");
-        assert!(
-            tablas.contains("movimientos"),
-            "Debe existir la tabla 'movimientos'"
-        );
-        assert!(
-            tablas.contains("presupuestos"),
-            "Debe existir la tabla 'presupuestos'"
-        );
-    }
-
-    #[test]
-    fn activa_pragma_foreign_keys() {
-        let conn = Connection::open_in_memory().expect("No se pudo abrir SQLite en memoria");
-
-        inicializar_esquema(&conn).expect("La inicialización del esquema debería tener éxito");
+        inicializar_esquema(&conn).unwrap();
+        inicializar_esquema(&conn).unwrap();
 
         let fk_activo: i64 = conn
             .query_row("PRAGMA foreign_keys", [], |row| row.get(0))
-            .expect("Error al consultar PRAGMA foreign_keys");
+            .unwrap();
+        assert_eq!(fk_activo, 1);
 
-        assert_eq!(fk_activo, 1, "PRAGMA foreign_keys debe estar activo (ON)");
-    }
+        let mut stmt = conn
+            .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
+            .unwrap();
+        let tablas: HashSet<String> = stmt
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        for (esperada, _) in ESQUEMA_REQUERIDO {
+            assert!(tablas.contains(esperada), "falta tabla '{esperada}'");
+        }
 
-    #[test]
-    fn inicializacion_es_idempotente() {
-        let conn = Connection::open_in_memory().expect("No se pudo abrir SQLite en memoria");
-
-        inicializar_esquema(&conn).expect("Primera inicialización debe tener éxito");
-        inicializar_esquema(&conn).expect("Segunda inicialización debe ser idempotente");
-
-        let conteo_tablas: i64 = conn
+        let existe_indice: bool = conn
             .query_row(
-                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('monedas', 'categorias', 'cuentas', 'movimientos', 'presupuestos')",
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_movimientos_deuda_id')",
                 [],
                 |row| row.get(0),
             )
-            .expect("Error al contar tablas");
+            .unwrap();
+        assert!(existe_indice, "debe existir idx_movimientos_deuda_id");
+    }
 
-        assert_eq!(conteo_tablas, 5);
+    #[test]
+    fn validar_esquema_acepta_valido_y_rechaza_tabla_o_columna_faltante() {
+        let valida = Connection::open_in_memory().unwrap();
+        inicializar_esquema(&valida).unwrap();
+        assert_eq!(validar_esquema(&valida), Ok(()));
+
+        // Falta tabla
+        let sin_tablas = Connection::open_in_memory().unwrap();
+        let err_tabla = validar_esquema(&sin_tablas).unwrap_err();
+        assert!(matches!(
+            err_tabla,
+            ErrorFinanzas::Persistencia(ref msg) if msg.contains("monedas")
+        ));
+
+        // Falta columna requerida
+        let sin_columna = Connection::open_in_memory().unwrap();
+        sin_columna
+            .execute_batch("CREATE TABLE monedas (codigo TEXT PRIMARY KEY);")
+            .unwrap();
+        let err_col = validar_esquema(&sin_columna).unwrap_err();
+        assert!(matches!(
+            err_col,
+            ErrorFinanzas::Persistencia(ref msg) if msg.contains("monedas.decimales")
+        ));
     }
 }

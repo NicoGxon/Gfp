@@ -314,21 +314,25 @@ mod tests {
     use super::*;
     use crate::BaseDatosSqlite;
     use gfp_dominio::entidades::{
-        ClasificacionTransaccion, DireccionFlujo, EstadoTransaccion, NaiveDate, NuevaCuenta,
-        TipoCuenta,
+        ClasificacionTransaccion, DireccionFlujo, EstadoTransaccion, NaiveDate, NuevaCategoria,
+        NuevaCuenta, TipoCuenta,
     };
-    use gfp_dominio::repositorios::{RepositorioCuentas, RepositorioMonedas};
+    use gfp_dominio::repositorios::{RepositorioCategorias, RepositorioCuentas, RepositorioMonedas};
+
+    fn fecha(anio: i32, mes: u32, dia: u32) -> NaiveDate {
+        NaiveDate::from_ymd_opt(anio, mes, dia).unwrap()
+    }
 
     fn preparar_moneda_y_cuentas(db: &BaseDatosSqlite) -> (Moneda, CuentaId, CuentaId) {
         let usd = Moneda {
-            codigo: "USD".to_string(),
+            codigo: "USD".into(),
             decimales: 2,
         };
         db.monedas().guardar(usd.clone()).unwrap();
         let cta1 = db
             .cuentas()
             .guardar(NuevaCuenta {
-                nombre: "Banco".to_string(),
+                nombre: "Banco".into(),
                 tipo: TipoCuenta::Banco,
                 moneda: usd.clone(),
                 saldo: 100_000,
@@ -337,7 +341,7 @@ mod tests {
         let cta2 = db
             .cuentas()
             .guardar(NuevaCuenta {
-                nombre: "Efectivo".to_string(),
+                nombre: "Efectivo".into(),
                 tipo: TipoCuenta::Efectivo,
                 moneda: usd.clone(),
                 saldo: 20_000,
@@ -346,181 +350,163 @@ mod tests {
         (usd, cta1.id, cta2.id)
     }
 
-    #[test]
-    fn ids_autoincrementales_son_unicos() {
-        let db = BaseDatosSqlite::en_memoria().expect("Error al abrir BD en memoria");
-        let (usd, cta1, _) = preparar_moneda_y_cuentas(&db);
-        let mut repo = db.movimientos();
-
-        let m1 = repo
-            .guardar(NuevoMovimiento {
-                fecha: NaiveDate::from_ymd_opt(2026, 3, 1).unwrap(),
-                monto: Dinero {
-                    monto: 1_000,
-                    moneda: usd.clone(),
-                },
-                cuenta_id: cta1,
-                categoria_id: None,
-                transaccion: ClasificacionTransaccion::Ingreso,
-                tipo: DireccionFlujo::Entrada,
-                descripcion: "Primero".to_string(),
-                estado: EstadoTransaccion::Completado,
-                movimiento_asociado_id: None,
-                deuda_id: None,
-                cuotas_totales: None,
-            })
-            .unwrap();
-
-        let m2 = repo
-            .guardar(NuevoMovimiento {
-                fecha: NaiveDate::from_ymd_opt(2026, 3, 2).unwrap(),
-                monto: Dinero {
-                    monto: 2_000,
-                    moneda: usd,
-                },
-                cuenta_id: cta1,
-                categoria_id: None,
-                transaccion: ClasificacionTransaccion::Ingreso,
-                tipo: DireccionFlujo::Entrada,
-                descripcion: "Segundo".to_string(),
-                estado: EstadoTransaccion::Completado,
-                movimiento_asociado_id: None,
-                deuda_id: None,
-                cuotas_totales: None,
-            })
-            .unwrap();
-
-        assert!(m1.id.0 > 0);
-        assert!(m2.id.0 > m1.id.0);
-    }
-
-    #[test]
-    fn guardar_listar_y_listar_por_cuenta() {
-        let db = BaseDatosSqlite::en_memoria().expect("Error al abrir BD en memoria");
-        let (usd, cta1, cta2) = preparar_moneda_y_cuentas(&db);
-        let mut repo = db.movimientos();
-
-        let mov1 = repo
-            .guardar(NuevoMovimiento {
-                fecha: NaiveDate::from_ymd_opt(2026, 3, 10).unwrap(),
-                monto: Dinero {
-                    monto: 5_000,
-                    moneda: usd.clone(),
-                },
-                cuenta_id: cta1,
-                categoria_id: None,
-                transaccion: ClasificacionTransaccion::Ingreso,
-                tipo: DireccionFlujo::Entrada,
-                descripcion: "Depósito".to_string(),
-                estado: EstadoTransaccion::Completado,
-                movimiento_asociado_id: None,
-                deuda_id: None,
-                cuotas_totales: None,
-            })
-            .expect("Debe guardar mov1");
-
-        let mov2 = repo
-            .guardar(NuevoMovimiento {
-                fecha: NaiveDate::from_ymd_opt(2026, 3, 11).unwrap(),
-                monto: Dinero {
-                    monto: 1_500,
-                    moneda: usd,
-                },
-                cuenta_id: cta2,
-                categoria_id: None,
-                transaccion: ClasificacionTransaccion::Gasto,
-                tipo: DireccionFlujo::Salida,
-                descripcion: "Café".to_string(),
-                estado: EstadoTransaccion::Pendiente,
-                movimiento_asociado_id: None,
-                deuda_id: None,
-                cuotas_totales: None,
-            })
-            .expect("Debe guardar mov2");
-
-        let todos = repo.listar().unwrap();
-        assert_eq!(todos.len(), 2);
-
-        let de_cta1 = repo.listar_por_cuenta(cta1).unwrap();
-        assert_eq!(de_cta1, vec![mov1]);
-
-        let de_cta2 = repo.listar_por_cuenta(cta2).unwrap();
-        assert_eq!(de_cta2, vec![mov2]);
-    }
-
-    #[test]
-    fn restriccion_fk_impide_guardar_movimiento_con_cuenta_inexistente() {
-        let db = BaseDatosSqlite::en_memoria().expect("Error al abrir BD en memoria");
-        let usd = Moneda {
-            codigo: "USD".to_string(),
-            decimales: 2,
-        };
-        db.monedas().guardar(usd.clone()).unwrap();
-
-        let mut repo = db.movimientos();
-        let resultado = repo.guardar(NuevoMovimiento {
-            fecha: NaiveDate::from_ymd_opt(2026, 3, 12).unwrap(),
-            monto: Dinero {
-                monto: 500,
-                moneda: usd,
-            },
-            cuenta_id: CuentaId(999),
+    fn nuevo_gasto(cuenta_id: CuentaId, moneda: Moneda, fecha: NaiveDate, monto: i64) -> NuevoMovimiento {
+        NuevoMovimiento {
+            fecha,
+            monto: Dinero { monto, moneda },
+            cuenta_id,
             categoria_id: None,
             transaccion: ClasificacionTransaccion::Gasto,
             tipo: DireccionFlujo::Salida,
-            descripcion: "Huérfano".to_string(),
+            descripcion: "Gasto".into(),
             estado: EstadoTransaccion::Completado,
             movimiento_asociado_id: None,
             deuda_id: None,
             cuotas_totales: None,
-        });
+        }
+    }
 
-        assert!(
-            matches!(resultado, Err(ErrorFinanzas::Persistencia(_))),
-            "La restricción FOREIGN KEY de SQLite debe rechazar un movimiento con cuenta_id inexistente"
+    #[test]
+    fn crud_consultas_y_errores_no_encontrado() {
+        let db = BaseDatosSqlite::en_memoria().unwrap();
+        let (usd, cta1, cta2) = preparar_moneda_y_cuentas(&db);
+        let cat = db
+            .categorias()
+            .guardar(NuevaCategoria {
+                nombre: "Comida".into(),
+                tipo: DireccionFlujo::Salida,
+            })
+            .unwrap();
+        let mut repo = db.movimientos();
+
+        assert!(!repo.existe_con_categoria(cat.id).unwrap());
+
+        let mut m1_nuevo = nuevo_gasto(cta1, usd.clone(), fecha(2026, 3, 10), 5_000);
+        m1_nuevo.categoria_id = Some(cat.id);
+        let mov1 = repo.guardar(m1_nuevo).unwrap();
+        let mov2 = repo
+            .guardar(nuevo_gasto(cta2, usd.clone(), fecha(2026, 3, 11), 1_500))
+            .unwrap();
+
+        assert!(mov1.id.0 > 0 && mov2.id > mov1.id);
+        assert_eq!(repo.obtener(mov1.id).unwrap(), Some(mov1.clone()));
+        assert_eq!(repo.obtener(MovimientoId(999)).unwrap(), None);
+        assert_eq!(repo.listar().unwrap(), vec![mov1.clone(), mov2.clone()]);
+        assert_eq!(repo.listar_por_cuenta(cta1).unwrap(), vec![mov1.clone()]);
+        assert_eq!(repo.listar_por_cuenta(cta2).unwrap(), vec![mov2.clone()]);
+        assert!(repo.existe_con_categoria(cat.id).unwrap());
+        assert!(!repo.existe_con_categoria(CategoriaId(999)).unwrap());
+
+        let mut editado = mov1.clone();
+        editado.cuenta_id = cta2;
+        editado.monto.monto = 6_500;
+        editado.descripcion = "Almuerzo ejecutivo".into();
+        editado.estado = EstadoTransaccion::Pendiente;
+        assert_eq!(repo.actualizar(editado.clone()).unwrap(), editado);
+        assert_eq!(repo.obtener(mov1.id).unwrap(), Some(editado.clone()));
+
+        let mut inexistente = editado;
+        inexistente.id = MovimientoId(999);
+        assert_eq!(
+            repo.actualizar(inexistente),
+            Err(ErrorFinanzas::MovimientoNoEncontrado(MovimientoId(999)))
+        );
+
+        let eliminado = repo.eliminar(mov2.id).unwrap();
+        assert_eq!(eliminado.id, mov2.id);
+        assert_eq!(repo.obtener(mov2.id).unwrap(), None);
+        assert_eq!(
+            repo.eliminar(mov2.id),
+            Err(ErrorFinanzas::MovimientoNoEncontrado(mov2.id))
         );
     }
 
     #[test]
-    fn obtener_actualizar_y_eliminar_movimiento() {
-        let db = BaseDatosSqlite::en_memoria().expect("Error al abrir BD en memoria");
-        let (usd, cta1, cta2) = preparar_moneda_y_cuentas(&db);
+    fn listar_por_deuda_ordena_por_fecha_y_detecta_pagos_vinculados() {
+        let db = BaseDatosSqlite::en_memoria().unwrap();
+        let (usd, cta1, _) = preparar_moneda_y_cuentas(&db);
         let mut repo = db.movimientos();
 
-        let creado = repo
-            .guardar(NuevoMovimiento {
-                fecha: NaiveDate::from_ymd_opt(2026, 3, 15).unwrap(),
-                monto: Dinero {
-                    monto: 4_000,
-                    moneda: usd.clone(),
-                },
-                cuenta_id: cta1,
-                categoria_id: None,
-                transaccion: ClasificacionTransaccion::Gasto,
-                tipo: DireccionFlujo::Salida,
-                descripcion: "Almuerzo".to_string(),
-                estado: EstadoTransaccion::Completado,
-                movimiento_asociado_id: None,
-                deuda_id: None,
-                cuotas_totales: None,
-            })
+        let mut sol_deuda = nuevo_gasto(cta1, usd.clone(), fecha(2026, 1, 10), 60_000);
+        sol_deuda.estado = EstadoTransaccion::Pendiente;
+        sol_deuda.cuotas_totales = Some(3);
+        let deuda = repo.guardar(sol_deuda).unwrap();
+
+        assert!(!repo.tiene_pagos_vinculados(deuda.id).unwrap());
+        assert!(repo.listar_por_deuda(deuda.id).unwrap().is_empty());
+
+        let mut pago = |f: NaiveDate, monto: i64| {
+            let mut p = nuevo_gasto(cta1, usd.clone(), f, monto);
+            p.transaccion = ClasificacionTransaccion::Transferencia;
+            p.tipo = DireccionFlujo::Entrada;
+            p.deuda_id = Some(deuda.id);
+            repo.guardar(p).unwrap()
+        };
+
+        // Insertados fuera de orden cronológico para comprobar ORDER BY fecha, id
+        let p_mar = pago(fecha(2026, 3, 15), 20_000);
+        let p_feb_1 = pago(fecha(2026, 2, 10), 10_000);
+        let p_feb_2 = pago(fecha(2026, 2, 10), 10_000);
+
+        assert!(repo.tiene_pagos_vinculados(deuda.id).unwrap());
+        let ids: Vec<_> = repo
+            .listar_por_deuda(deuda.id)
+            .unwrap()
+            .into_iter()
+            .map(|m| m.id)
+            .collect();
+        assert_eq!(ids, [p_feb_1.id, p_feb_2.id, p_mar.id]);
+    }
+
+    #[test]
+    fn restricciones_sqlite_fk_check_y_politicas_on_delete() {
+        let db = BaseDatosSqlite::en_memoria().unwrap();
+        let (usd, cta1, _) = preparar_moneda_y_cuentas(&db);
+        let mut repo = db.movimientos();
+
+        // FK cuenta inexistente
+        assert!(matches!(
+            repo.guardar(nuevo_gasto(CuentaId(999), usd.clone(), fecha(2026, 3, 12), 500)),
+            Err(ErrorFinanzas::Persistencia(_))
+        ));
+
+        // FK categoría inexistente
+        let mut con_cat_invalida = nuevo_gasto(cta1, usd.clone(), fecha(2026, 3, 12), 500);
+        con_cat_invalida.categoria_id = Some(CategoriaId(999));
+        assert!(matches!(
+            repo.guardar(con_cat_invalida),
+            Err(ErrorFinanzas::Persistencia(_))
+        ));
+
+        // CHECK cuotas_totales > 0
+        let mut cuotas_cero = nuevo_gasto(cta1, usd.clone(), fecha(2026, 3, 12), 500);
+        cuotas_cero.cuotas_totales = Some(0);
+        assert!(matches!(
+            repo.guardar(cuotas_cero),
+            Err(ErrorFinanzas::Persistencia(_))
+        ));
+
+        // ON DELETE SET NULL en movimiento_asociado_id
+        let m1 = repo
+            .guardar(nuevo_gasto(cta1, usd.clone(), fecha(2026, 3, 13), 1_000))
             .unwrap();
+        let mut m2_nuevo = nuevo_gasto(cta1, usd.clone(), fecha(2026, 3, 13), 1_000);
+        m2_nuevo.movimiento_asociado_id = Some(m1.id);
+        let m2 = repo.guardar(m2_nuevo).unwrap();
+        repo.eliminar(m1.id).unwrap();
+        assert_eq!(repo.obtener(m2.id).unwrap().unwrap().movimiento_asociado_id, None);
 
-        assert_eq!(repo.obtener(creado.id).unwrap(), Some(creado.clone()));
-
-        let mut editado = creado.clone();
-        editado.cuenta_id = cta2;
-        editado.monto.monto = 6_500;
-        editado.descripcion = "Almuerzo ejecutivo".to_string();
-        editado.estado = EstadoTransaccion::Pendiente;
-
-        let actualizado = repo.actualizar(editado.clone()).unwrap();
-        assert_eq!(actualizado, editado);
-        assert_eq!(repo.obtener(creado.id).unwrap(), Some(editado));
-
-        let eliminado = repo.eliminar(creado.id).unwrap();
-        assert_eq!(eliminado.id, creado.id);
-        assert_eq!(repo.obtener(creado.id).unwrap(), None);
+        // ON DELETE RESTRICT en deuda_id
+        let deuda = repo
+            .guardar(nuevo_gasto(cta1, usd.clone(), fecha(2026, 3, 14), 10_000))
+            .unwrap();
+        let mut pago = nuevo_gasto(cta1, usd, fecha(2026, 3, 15), 5_000);
+        pago.deuda_id = Some(deuda.id);
+        repo.guardar(pago).unwrap();
+        assert!(matches!(
+            repo.eliminar(deuda.id),
+            Err(ErrorFinanzas::Persistencia(_))
+        ));
     }
 
     #[test]
@@ -528,16 +514,16 @@ mod tests {
         let fila_con_cuotas = |cuotas: Option<i64>| -> FilaMovimiento {
             (
                 1,
-                "2026-03-15".to_string(),
+                "2026-03-15".into(),
                 10_000,
-                "USD".to_string(),
+                "USD".into(),
                 2,
                 1,
                 None,
-                "gasto".to_string(),
-                "salida".to_string(),
-                "Compra".to_string(),
-                "pendiente".to_string(),
+                "gasto".into(),
+                "salida".into(),
+                "Compra".into(),
+                "pendiente".into(),
                 None,
                 None,
                 cuotas,
@@ -545,11 +531,10 @@ mod tests {
         };
 
         for invalido in [0, -1, i64::from(u16::MAX) + 1] {
-            let res = fila_a_movimiento(fila_con_cuotas(Some(invalido)));
-            assert!(
-                matches!(res, Err(ErrorFinanzas::Persistencia(_))),
-                "cuotas_totales={invalido} debe rechazarse como error de persistencia"
-            );
+            assert!(matches!(
+                fila_a_movimiento(fila_con_cuotas(Some(invalido))),
+                Err(ErrorFinanzas::Persistencia(_))
+            ));
         }
 
         let valido = fila_a_movimiento(fila_con_cuotas(Some(3))).unwrap();

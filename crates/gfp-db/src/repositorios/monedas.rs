@@ -118,116 +118,84 @@ mod tests {
     use gfp_dominio::repositorios::RepositorioCuentas;
 
     #[test]
-    fn guardar_y_obtener_moneda() {
-        let db = BaseDatosSqlite::en_memoria().expect("Error al abrir BD en memoria");
+    fn crud_orden_y_errores_no_encontrado() {
+        let db = BaseDatosSqlite::en_memoria().unwrap();
         let mut repo = db.monedas();
 
-        let usd = Moneda {
-            codigo: "USD".to_string(),
-            decimales: 2,
-        };
+        assert!(repo.listar().unwrap().is_empty());
+        assert!(!repo.existe("USD").unwrap());
+        assert_eq!(repo.obtener("USD").unwrap(), None);
 
-        let guardada = repo.guardar(usd.clone()).expect("Debe guardar la moneda");
-        assert_eq!(guardada, usd);
-
-        let obtenida = repo.obtener("USD").expect("Debe consultar sin error");
-        assert_eq!(obtenida, Some(usd));
-
-        let inexistente = repo.obtener("XYZ").expect("Debe consultar sin error");
-        assert_eq!(inexistente, None);
-    }
-
-    #[test]
-    fn listar_y_existe_monedas() {
-        let db = BaseDatosSqlite::en_memoria().expect("Error al abrir BD en memoria");
-        let mut repo = db.monedas();
-
-        assert!(!repo.existe("USD").expect("Error en existe"));
-        assert!(repo.listar().expect("Error en listar").is_empty());
-
+        let usd = repo
+            .guardar(Moneda {
+                codigo: "USD".into(),
+                decimales: 2,
+            })
+            .unwrap();
         repo.guardar(Moneda {
-            codigo: "USD".to_string(),
+            codigo: "EUR".into(),
             decimales: 2,
         })
         .unwrap();
         repo.guardar(Moneda {
-            codigo: "JPY".to_string(),
+            codigo: "JPY".into(),
             decimales: 0,
         })
         .unwrap();
 
+        assert_eq!(repo.obtener("USD").unwrap(), Some(usd));
         assert!(repo.existe("USD").unwrap());
-        assert!(repo.existe("JPY").unwrap());
-        assert!(!repo.existe("EUR").unwrap());
-
-        let lista = repo.listar().unwrap();
-        assert_eq!(lista.len(), 2);
-    }
-
-    #[test]
-    fn actualizar_y_eliminar_moneda() {
-        let db = BaseDatosSqlite::en_memoria().expect("Error al abrir BD en memoria");
-        let mut repo = db.monedas();
-
-        repo.guardar(Moneda {
-            codigo: "EUR".to_string(),
-            decimales: 2,
-        })
-        .unwrap();
+        let codigos: Vec<_> = repo.listar().unwrap().into_iter().map(|m| m.codigo).collect();
+        assert_eq!(codigos, ["EUR", "JPY", "USD"]);
 
         let actualizada = repo
             .actualizar(Moneda {
-                codigo: "EUR".to_string(),
+                codigo: "EUR".into(),
                 decimales: 4,
             })
-            .expect("Debe actualizar moneda existente");
+            .unwrap();
         assert_eq!(actualizada.decimales, 4);
         assert_eq!(repo.obtener("EUR").unwrap().unwrap().decimales, 4);
-
-        let err_actualizar = repo.actualizar(Moneda {
-            codigo: "NOEXISTE".to_string(),
-            decimales: 2,
-        });
         assert_eq!(
-            err_actualizar,
-            Err(ErrorFinanzas::MonedaNoEncontrada("NOEXISTE".to_string()))
+            repo.actualizar(Moneda {
+                codigo: "NOEXISTE".into(),
+                decimales: 2,
+            }),
+            Err(ErrorFinanzas::MonedaNoEncontrada("NOEXISTE".into()))
         );
 
-        let eliminada = repo.eliminar("EUR").expect("Debe eliminar moneda libre");
+        let eliminada = repo.eliminar("EUR").unwrap();
         assert_eq!(eliminada.codigo, "EUR");
         assert!(!repo.existe("EUR").unwrap());
-
-        let err_eliminar = repo.eliminar("EUR");
         assert_eq!(
-            err_eliminar,
-            Err(ErrorFinanzas::MonedaNoEncontrada("EUR".to_string()))
+            repo.eliminar("EUR"),
+            Err(ErrorFinanzas::MonedaNoEncontrada("EUR".into()))
         );
     }
 
     #[test]
     fn restriccion_fk_impide_eliminar_moneda_en_uso() {
-        let db = BaseDatosSqlite::en_memoria().expect("Error al abrir BD en memoria");
+        let db = BaseDatosSqlite::en_memoria().unwrap();
         let mut repo_monedas = db.monedas();
         let mut repo_cuentas = db.cuentas();
 
         let usd = Moneda {
-            codigo: "USD".to_string(),
+            codigo: "USD".into(),
             decimales: 2,
         };
         repo_monedas.guardar(usd.clone()).unwrap();
         repo_cuentas
             .guardar(NuevaCuenta {
-                nombre: "Banco".to_string(),
+                nombre: "Banco".into(),
                 tipo: TipoCuenta::Banco,
                 moneda: usd,
                 saldo: 10_000,
             })
             .unwrap();
 
-        let resultado = repo_monedas.eliminar("USD");
-        assert!(
-            matches!(resultado, Err(ErrorFinanzas::Persistencia(_))),
-            "La restricción FOREIGN KEY de SQLite debe impedir eliminar una moneda referenciada por una cuenta"
-        );
+        assert!(matches!(
+            repo_monedas.eliminar("USD"),
+            Err(ErrorFinanzas::Persistencia(_))
+        ));
     }
 }

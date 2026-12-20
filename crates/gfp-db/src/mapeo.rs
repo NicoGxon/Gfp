@@ -91,133 +91,69 @@ mod tests {
     use super::*;
 
     #[test]
-    fn round_trip_tipo_cuenta() {
-        let variantes = [
+    fn round_trips_de_enums_y_fecha_iso8601() {
+        for tipo in [
             TipoCuenta::Efectivo,
             TipoCuenta::Banco,
             TipoCuenta::TarjetaCredito,
             TipoCuenta::Inversion,
-        ];
-
-        for variante in variantes {
-            let texto = tipo_cuenta_a_str(&variante);
-            let reconstruido = str_a_tipo_cuenta(texto)
-                .expect("El texto generado por tipo_cuenta_a_str debe ser válido");
-            assert_eq!(reconstruido, variante);
+        ] {
+            assert_eq!(str_a_tipo_cuenta(tipo_cuenta_a_str(&tipo)), Ok(tipo));
         }
-    }
 
-    #[test]
-    fn tipo_cuenta_invalido_devuelve_error_persistencia() {
-        assert!(matches!(
-            str_a_tipo_cuenta("cripto"),
-            Err(ErrorFinanzas::Persistencia(_))
-        ));
-        assert!(matches!(
-            str_a_tipo_cuenta(""),
-            Err(ErrorFinanzas::Persistencia(_))
-        ));
-    }
-
-    #[test]
-    fn round_trip_clasificacion_transaccion() {
-        let variantes = [
+        for clas in [
             ClasificacionTransaccion::Ingreso,
             ClasificacionTransaccion::Gasto,
             ClasificacionTransaccion::Transferencia,
-        ];
-
-        for variante in variantes {
-            let texto = clasificacion_a_str(&variante);
-            let reconstruido = str_a_clasificacion(texto)
-                .expect("El texto generado por clasificacion_a_str debe ser válido");
-            assert_eq!(reconstruido, variante);
+        ] {
+            assert_eq!(str_a_clasificacion(clasificacion_a_str(&clas)), Ok(clas));
         }
-    }
 
-    #[test]
-    fn clasificacion_invalida_devuelve_error_persistencia() {
-        assert!(matches!(
-            str_a_clasificacion("ajuste_desconocido"),
-            Err(ErrorFinanzas::Persistencia(_))
-        ));
-        assert!(matches!(
-            str_a_clasificacion(""),
-            Err(ErrorFinanzas::Persistencia(_))
-        ));
-    }
-
-    #[test]
-    fn round_trip_direccion_flujo() {
-        let variantes = [DireccionFlujo::Entrada, DireccionFlujo::Salida];
-
-        for variante in variantes {
-            let texto = direccion_a_str(&variante);
-            let reconstruido = str_a_direccion(texto)
-                .expect("El texto generado por direccion_a_str debe ser válido");
-            assert_eq!(reconstruido, variante);
+        for dir in [DireccionFlujo::Entrada, DireccionFlujo::Salida] {
+            assert_eq!(str_a_direccion(direccion_a_str(&dir)), Ok(dir));
         }
-    }
 
-    #[test]
-    fn direccion_invalida_devuelve_error_persistencia() {
-        assert!(matches!(
-            str_a_direccion("bidireccional"),
-            Err(ErrorFinanzas::Persistencia(_))
-        ));
-        assert!(matches!(
-            str_a_direccion(""),
-            Err(ErrorFinanzas::Persistencia(_))
-        ));
-    }
-
-    #[test]
-    fn round_trip_estado_transaccion() {
-        let variantes = [EstadoTransaccion::Pendiente, EstadoTransaccion::Completado];
-
-        for variante in variantes {
-            let texto = estado_a_str(&variante);
-            let reconstruido = str_a_estado(texto)
-                .expect("El texto generado por estado_a_str debe ser válido");
-            assert_eq!(reconstruido, variante);
+        for est in [EstadoTransaccion::Pendiente, EstadoTransaccion::Completado] {
+            assert_eq!(str_a_estado(estado_a_str(&est)), Ok(est));
         }
-    }
 
-    #[test]
-    fn estado_invalido_devuelve_error_persistencia() {
-        assert!(matches!(
-            str_a_estado("cancelado"),
-            Err(ErrorFinanzas::Persistencia(_))
-        ));
-        assert!(matches!(
-            str_a_estado(""),
-            Err(ErrorFinanzas::Persistencia(_))
-        ));
-    }
-
-    #[test]
-    fn round_trip_fecha_iso8601() {
-        let fecha = NaiveDate::from_ymd_opt(2026, 3, 15).expect("Fecha válida");
+        let fecha = NaiveDate::from_ymd_opt(2026, 3, 15).unwrap();
         let texto = fecha_a_str(&fecha);
         assert_eq!(texto, "2026-03-15");
-
-        let reconstruida = str_a_fecha(&texto).expect("Fecha ISO-8601 válida debe parsearse");
-        assert_eq!(reconstruida, fecha);
+        assert_eq!(str_a_fecha(&texto), Ok(fecha));
     }
 
     #[test]
-    fn fecha_invalida_devuelve_error_persistencia() {
-        assert!(matches!(
-            str_a_fecha("15/03/2026"),
-            Err(ErrorFinanzas::Persistencia(_))
-        ));
-        assert!(matches!(
-            str_a_fecha("2026-02-30"),
-            Err(ErrorFinanzas::Persistencia(_))
-        ));
-        assert!(matches!(
-            str_a_fecha("no-es-una-fecha"),
-            Err(ErrorFinanzas::Persistencia(_))
-        ));
+    fn valores_invalidos_devuelven_error_persistencia() {
+        for invalido in ["cripto", ""] {
+            assert!(matches!(
+                str_a_tipo_cuenta(invalido),
+                Err(ErrorFinanzas::Persistencia(_))
+            ));
+        }
+        for invalido in ["ajuste", ""] {
+            assert!(matches!(
+                str_a_clasificacion(invalido),
+                Err(ErrorFinanzas::Persistencia(_))
+            ));
+        }
+        for invalido in ["bidireccional", ""] {
+            assert!(matches!(
+                str_a_direccion(invalido),
+                Err(ErrorFinanzas::Persistencia(_))
+            ));
+        }
+        for invalido in ["cancelado", ""] {
+            assert!(matches!(
+                str_a_estado(invalido),
+                Err(ErrorFinanzas::Persistencia(_))
+            ));
+        }
+        for invalida in ["15/03/2026", "2026-02-30", "no-es-una-fecha"] {
+            assert!(matches!(
+                str_a_fecha(invalida),
+                Err(ErrorFinanzas::Persistencia(_))
+            ));
+        }
     }
 }

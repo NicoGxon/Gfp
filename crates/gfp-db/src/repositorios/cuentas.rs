@@ -184,7 +184,7 @@ mod tests {
 
     fn crear_moneda_usd(db: &BaseDatosSqlite) -> Moneda {
         let usd = Moneda {
-            codigo: "USD".to_string(),
+            codigo: "USD".into(),
             decimales: 2,
         };
         db.monedas().guardar(usd.clone()).unwrap();
@@ -192,35 +192,16 @@ mod tests {
     }
 
     #[test]
-    fn guardar_obtener_y_existe_cuenta() {
-        let db = BaseDatosSqlite::en_memoria().expect("Error al abrir BD en memoria");
+    fn crud_existe_con_moneda_y_errores_no_encontrado() {
+        let db = BaseDatosSqlite::en_memoria().unwrap();
         let usd = crear_moneda_usd(&db);
         let mut repo = db.cuentas();
 
-        let guardada = repo
-            .guardar(NuevaCuenta {
-                nombre: "Cuenta Nómina".to_string(),
-                tipo: TipoCuenta::Banco,
-                moneda: usd,
-                saldo: 50_000,
-            })
-            .expect("Debe guardar la cuenta");
-        assert!(guardada.id.0 > 0);
-        assert!(repo.existe(guardada.id).unwrap());
-        assert!(!repo.existe(CuentaId(999)).unwrap());
-        assert_eq!(repo.obtener(guardada.id).unwrap(), Some(guardada));
-        assert_eq!(repo.obtener(CuentaId(999)).unwrap(), None);
-    }
-
-    #[test]
-    fn listar_actualizar_y_eliminar_cuenta() {
-        let db = BaseDatosSqlite::en_memoria().expect("Error al abrir BD en memoria");
-        let usd = crear_moneda_usd(&db);
-        let mut repo = db.cuentas();
+        assert!(!repo.existe_con_moneda("USD").unwrap());
 
         let cta1 = repo
             .guardar(NuevaCuenta {
-                nombre: "Banco".to_string(),
+                nombre: "Banco".into(),
                 tipo: TipoCuenta::Banco,
                 moneda: usd.clone(),
                 saldo: 10_000,
@@ -228,71 +209,68 @@ mod tests {
             .unwrap();
         let cta2 = repo
             .guardar(NuevaCuenta {
-                nombre: "Efectivo".to_string(),
+                nombre: "Efectivo".into(),
                 tipo: TipoCuenta::Efectivo,
                 moneda: usd.clone(),
                 saldo: 2_500,
             })
             .unwrap();
 
-        assert_eq!(repo.listar().unwrap().len(), 2);
+        assert!(cta1.id.0 > 0);
+        assert!(repo.existe(cta1.id).unwrap());
+        assert!(!repo.existe(CuentaId(999)).unwrap());
+        assert!(repo.existe_con_moneda("USD").unwrap());
+        assert!(!repo.existe_con_moneda("EUR").unwrap());
+        assert_eq!(repo.obtener(cta1.id).unwrap(), Some(cta1.clone()));
+        assert_eq!(repo.obtener(CuentaId(999)).unwrap(), None);
+        assert_eq!(repo.listar().unwrap(), vec![cta1.clone(), cta2.clone()]);
 
         let actualizada = repo
             .actualizar(Cuenta {
                 id: cta1.id,
-                nombre: "Banco Renombrado".to_string(),
+                nombre: "Banco Renombrado".into(),
                 tipo: TipoCuenta::Inversion,
-                moneda: usd,
+                moneda: usd.clone(),
                 saldo: 99_000,
             })
-            .expect("Debe actualizar la cuenta");
+            .unwrap();
         assert_eq!(actualizada.nombre, "Banco Renombrado");
         assert_eq!(actualizada.tipo, TipoCuenta::Inversion);
         assert_eq!(actualizada.saldo, 99_000);
+        assert_eq!(
+            repo.actualizar(Cuenta {
+                id: CuentaId(999),
+                nombre: "X".into(),
+                tipo: TipoCuenta::Efectivo,
+                moneda: usd,
+                saldo: 0,
+            }),
+            Err(ErrorFinanzas::CuentaNoEncontrada(CuentaId(999)))
+        );
 
-        let eliminada = repo.eliminar(cta2.id).expect("Debe eliminar la cuenta");
+        let eliminada = repo.eliminar(cta2.id).unwrap();
         assert_eq!(eliminada.id, cta2.id);
+        assert_eq!(
+            repo.eliminar(cta2.id),
+            Err(ErrorFinanzas::CuentaNoEncontrada(cta2.id))
+        );
         assert_eq!(repo.listar().unwrap().len(), 1);
     }
 
     #[test]
-    fn existe_con_moneda_detecta_uso() {
-        let db = BaseDatosSqlite::en_memoria().expect("Error al abrir BD en memoria");
-        let usd = crear_moneda_usd(&db);
-        let mut repo = db.cuentas();
-
-        assert!(!repo.existe_con_moneda("USD").unwrap());
-
-        repo.guardar(NuevaCuenta {
-            nombre: "Banco".to_string(),
-            tipo: TipoCuenta::Banco,
-            moneda: usd,
-            saldo: 0,
-        })
-        .unwrap();
-
-        assert!(repo.existe_con_moneda("USD").unwrap());
-        assert!(!repo.existe_con_moneda("EUR").unwrap());
-    }
-
-    #[test]
     fn restriccion_fk_impide_guardar_cuenta_con_moneda_inexistente() {
-        let db = BaseDatosSqlite::en_memoria().expect("Error al abrir BD en memoria");
+        let db = BaseDatosSqlite::en_memoria().unwrap();
         let mut repo = db.cuentas();
 
         let resultado = repo.guardar(NuevaCuenta {
-            nombre: "Inválida".to_string(),
+            nombre: "Inválida".into(),
             tipo: TipoCuenta::Efectivo,
             moneda: Moneda {
-                codigo: "NOEXISTE".to_string(),
+                codigo: "NOEXISTE".into(),
                 decimales: 2,
             },
             saldo: 0,
         });
-
-        assert!(
-            matches!(resultado, Err(ErrorFinanzas::Persistencia(_))),
-            "La restricción FOREIGN KEY de SQLite debe rechazar una cuenta con moneda inexistente"
-        );
+        assert!(matches!(resultado, Err(ErrorFinanzas::Persistencia(_))));
     }
 }

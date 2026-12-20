@@ -141,71 +141,68 @@ mod tests {
     use gfp_dominio::repositorios::{RepositorioCuentas, RepositorioMonedas, RepositorioMovimientos};
 
     #[test]
-    fn guardar_obtener_y_existe_categoria() {
-        let db = BaseDatosSqlite::en_memoria().expect("Error al abrir BD en memoria");
+    fn crud_y_errores_no_encontrado() {
+        let db = BaseDatosSqlite::en_memoria().unwrap();
         let mut repo = db.categorias();
 
-        let guardada = repo
+        let salario = repo
             .guardar(NuevaCategoria {
-                nombre: "Salario".to_string(),
+                nombre: "Salario".into(),
                 tipo: DireccionFlujo::Entrada,
-            })
-            .expect("Debe guardar categoría");
-        assert!(guardada.id.0 > 0);
-        assert!(repo.existe(guardada.id).unwrap());
-        assert!(!repo.existe(CategoriaId(999)).unwrap());
-        assert_eq!(repo.obtener(guardada.id).unwrap(), Some(guardada));
-        assert_eq!(repo.obtener(CategoriaId(999)).unwrap(), None);
-    }
-
-    #[test]
-    fn listar_actualizar_y_eliminar_categoria() {
-        let db = BaseDatosSqlite::en_memoria().expect("Error al abrir BD en memoria");
-        let mut repo = db.categorias();
-
-        let renta = repo
-            .guardar(NuevaCategoria {
-                nombre: "Renta".to_string(),
-                tipo: DireccionFlujo::Salida,
             })
             .unwrap();
         let servicios = repo
             .guardar(NuevaCategoria {
-                nombre: "Servicios".to_string(),
+                nombre: "Servicios".into(),
                 tipo: DireccionFlujo::Salida,
             })
             .unwrap();
 
-        assert_eq!(repo.listar().unwrap().len(), 2);
+        assert!(salario.id.0 > 0);
+        assert!(repo.existe(salario.id).unwrap());
+        assert!(!repo.existe(CategoriaId(999)).unwrap());
+        assert_eq!(repo.obtener(salario.id).unwrap(), Some(salario.clone()));
+        assert_eq!(repo.obtener(CategoriaId(999)).unwrap(), None);
+        assert_eq!(repo.listar().unwrap(), vec![salario.clone(), servicios.clone()]);
 
         let actualizada = repo
             .actualizar(Categoria {
-                id: renta.id,
-                nombre: "Alquiler".to_string(),
-                tipo: DireccionFlujo::Salida,
+                id: salario.id,
+                nombre: "Nómina".into(),
+                tipo: DireccionFlujo::Entrada,
             })
-            .expect("Debe actualizar categoría");
-        assert_eq!(actualizada.nombre, "Alquiler");
+            .unwrap();
+        assert_eq!(actualizada.nombre, "Nómina");
+        assert_eq!(
+            repo.actualizar(Categoria {
+                id: CategoriaId(999),
+                nombre: "X".into(),
+                tipo: DireccionFlujo::Salida,
+            }),
+            Err(ErrorFinanzas::CategoriaNoEncontrada(CategoriaId(999)))
+        );
 
-        let eliminada = repo
-            .eliminar(servicios.id)
-            .expect("Debe eliminar categoría");
+        let eliminada = repo.eliminar(servicios.id).unwrap();
         assert_eq!(eliminada.id, servicios.id);
+        assert_eq!(
+            repo.eliminar(servicios.id),
+            Err(ErrorFinanzas::CategoriaNoEncontrada(servicios.id))
+        );
         assert_eq!(repo.listar().unwrap().len(), 1);
     }
 
     #[test]
     fn restriccion_fk_impide_eliminar_categoria_referenciada_por_movimiento() {
-        let db = BaseDatosSqlite::en_memoria().expect("Error al abrir BD en memoria");
+        let db = BaseDatosSqlite::en_memoria().unwrap();
         let usd = Moneda {
-            codigo: "USD".to_string(),
+            codigo: "USD".into(),
             decimales: 2,
         };
         db.monedas().guardar(usd.clone()).unwrap();
         let cuenta = db
             .cuentas()
             .guardar(NuevaCuenta {
-                nombre: "Banco".to_string(),
+                nombre: "Banco".into(),
                 tipo: TipoCuenta::Banco,
                 moneda: usd.clone(),
                 saldo: 10_000,
@@ -214,7 +211,7 @@ mod tests {
         let renta = db
             .categorias()
             .guardar(NuevaCategoria {
-                nombre: "Renta".to_string(),
+                nombre: "Renta".into(),
                 tipo: DireccionFlujo::Salida,
             })
             .unwrap();
@@ -229,7 +226,7 @@ mod tests {
                 categoria_id: Some(renta.id),
                 transaccion: ClasificacionTransaccion::Gasto,
                 tipo: DireccionFlujo::Salida,
-                descripcion: "Renta marzo".to_string(),
+                descripcion: "Renta marzo".into(),
                 estado: EstadoTransaccion::Completado,
                 movimiento_asociado_id: None,
                 deuda_id: None,
@@ -237,10 +234,9 @@ mod tests {
             })
             .unwrap();
 
-        let resultado = db.categorias().eliminar(renta.id);
-        assert!(
-            matches!(resultado, Err(ErrorFinanzas::Persistencia(_))),
-            "La restricción FOREIGN KEY debe impedir eliminar una categoría usada en movimientos"
-        );
+        assert!(matches!(
+            db.categorias().eliminar(renta.id),
+            Err(ErrorFinanzas::Persistencia(_))
+        ));
     }
 }

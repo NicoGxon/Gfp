@@ -242,7 +242,7 @@ mod tests {
     }
 
     #[test]
-    fn guardar_obtener_clave_listar_actualizar_y_eliminar() {
+    fn crud_consultas_orden_y_errores_no_encontrado() {
         let db = BaseDatosSqlite::en_memoria().unwrap();
         let (usd, cat_id) = preparar_moneda_y_categoria(&db);
         let mut repo = db.presupuestos();
@@ -250,17 +250,12 @@ mod tests {
         let dic = PeriodoMensual::nuevo(2026, 12).unwrap();
         let ene = PeriodoMensual::nuevo(2027, 1).unwrap();
 
-        let p1 = repo
-            .guardar(NuevoPresupuesto {
-                periodo: dic,
-                categoria_id: cat_id,
-                monto: Dinero {
-                    monto: 50_000,
-                    moneda: usd.clone(),
-                },
-            })
-            .unwrap();
-        let p2 = repo
+        assert!(!repo.existe_con_categoria(cat_id).unwrap());
+        assert!(!repo.existe_con_moneda("USD").unwrap());
+        assert_eq!(repo.obtener_por_clave(dic, cat_id, "USD").unwrap(), None);
+
+        // Guardar fuera de orden cronológico para verificar ORDER BY anio, mes, id
+        let p_ene = repo
             .guardar(NuevoPresupuesto {
                 periodo: ene,
                 categoria_id: cat_id,
@@ -270,26 +265,49 @@ mod tests {
                 },
             })
             .unwrap();
+        let p_dic = repo
+            .guardar(NuevoPresupuesto {
+                periodo: dic,
+                categoria_id: cat_id,
+                monto: Dinero {
+                    monto: 50_000,
+                    moneda: usd,
+                },
+            })
+            .unwrap();
 
-        assert_eq!(repo.obtener(p1.id).unwrap(), Some(p1.clone()));
+        assert_eq!(repo.obtener(p_dic.id).unwrap(), Some(p_dic.clone()));
+        assert_eq!(repo.obtener(PresupuestoId(999)).unwrap(), None);
         assert_eq!(
             repo.obtener_por_clave(dic, cat_id, "USD").unwrap(),
-            Some(p1.clone())
+            Some(p_dic.clone())
         );
-        assert_eq!(repo.listar().unwrap().len(), 2);
-        assert_eq!(repo.listar_por_periodo(dic).unwrap(), vec![p1.clone()]);
-        assert_eq!(repo.listar_por_periodo(ene).unwrap(), vec![p2.clone()]);
+        assert_eq!(repo.listar().unwrap(), vec![p_dic.clone(), p_ene.clone()]);
+        assert_eq!(repo.listar_por_periodo(dic).unwrap(), vec![p_dic.clone()]);
+        assert_eq!(repo.listar_por_periodo(ene).unwrap(), vec![p_ene.clone()]);
         assert!(repo.existe_con_categoria(cat_id).unwrap());
         assert!(repo.existe_con_moneda("USD").unwrap());
+        assert!(!repo.existe_con_categoria(CategoriaId(999)).unwrap());
+        assert!(!repo.existe_con_moneda("EUR").unwrap());
 
-        let mut editado = p1.clone();
+        let mut editado = p_dic.clone();
         editado.monto.monto = 62_000;
-        let actualizado = repo.actualizar(editado.clone()).unwrap();
-        assert_eq!(actualizado, editado);
-        assert_eq!(repo.obtener(p1.id).unwrap(), Some(editado));
+        assert_eq!(repo.actualizar(editado.clone()).unwrap(), editado);
+        assert_eq!(repo.obtener(p_dic.id).unwrap(), Some(editado.clone()));
 
-        let eliminado = repo.eliminar(p2.id).unwrap();
-        assert_eq!(eliminado.id, p2.id);
+        let mut inexistente = editado;
+        inexistente.id = PresupuestoId(999);
+        assert_eq!(
+            repo.actualizar(inexistente),
+            Err(ErrorFinanzas::PresupuestoNoEncontrado(PresupuestoId(999)))
+        );
+
+        let eliminado = repo.eliminar(p_ene.id).unwrap();
+        assert_eq!(eliminado.id, p_ene.id);
+        assert_eq!(
+            repo.eliminar(p_ene.id),
+            Err(ErrorFinanzas::PresupuestoNoEncontrado(p_ene.id))
+        );
         assert_eq!(repo.listar().unwrap().len(), 1);
     }
 
@@ -311,51 +329,64 @@ mod tests {
         .unwrap();
 
         // Duplicado por UNIQUE(anio, mes, categoria_id, moneda_codigo)
-        let dup = repo.guardar(NuevoPresupuesto {
-            periodo: dic,
-            categoria_id: cat_id,
-            monto: Dinero {
-                monto: 50_000,
-                moneda: usd.clone(),
-            },
-        });
-        assert!(matches!(dup, Err(ErrorFinanzas::Persistencia(_))));
+        assert!(matches!(
+            repo.guardar(NuevoPresupuesto {
+                periodo: dic,
+                categoria_id: cat_id,
+                monto: Dinero {
+                    monto: 50_000,
+                    moneda: usd.clone(),
+                },
+            }),
+            Err(ErrorFinanzas::Persistencia(_))
+        ));
 
         // Monto <= 0 rechazado por CHECK
         let ene = PeriodoMensual::nuevo(2027, 1).unwrap();
-        let monto_cero = repo.guardar(NuevoPresupuesto {
-            periodo: ene,
-            categoria_id: cat_id,
-            monto: Dinero {
-                monto: 0,
-                moneda: usd.clone(),
-            },
-        });
-        assert!(matches!(monto_cero, Err(ErrorFinanzas::Persistencia(_))));
-
-        // Categoría inexistente rechazada por FK
-        let fk_cat = repo.guardar(NuevoPresupuesto {
-            periodo: ene,
-            categoria_id: CategoriaId(999),
-            monto: Dinero {
-                monto: 10_000,
-                moneda: usd,
-            },
-        });
-        assert!(matches!(fk_cat, Err(ErrorFinanzas::Persistencia(_))));
-
-        // Moneda inexistente rechazada por FK
-        let fk_mon = repo.guardar(NuevoPresupuesto {
-            periodo: ene,
-            categoria_id: cat_id,
-            monto: Dinero {
-                monto: 10_000,
-                moneda: Moneda {
-                    codigo: "NOEXISTE".to_string(),
-                    decimales: 2,
+        assert!(matches!(
+            repo.guardar(NuevoPresupuesto {
+                periodo: ene,
+                categoria_id: cat_id,
+                monto: Dinero {
+                    monto: 0,
+                    moneda: usd.clone(),
                 },
-            },
-        });
-        assert!(matches!(fk_mon, Err(ErrorFinanzas::Persistencia(_))));
+            }),
+            Err(ErrorFinanzas::Persistencia(_))
+        ));
+
+        // Mes fuera de 1..=12 rechazado por CHECK en SQLite
+        let mes_invalido = repo.conn.borrow().execute(
+            "INSERT INTO presupuestos (anio, mes, categoria_id, moneda_codigo, monto) VALUES (2027, 13, ?1, 'USD', 1000)",
+            params![cat_id.0],
+        );
+        assert!(mes_invalido.is_err());
+
+        // Categoría y moneda inexistentes rechazadas por FK
+        assert!(matches!(
+            repo.guardar(NuevoPresupuesto {
+                periodo: ene,
+                categoria_id: CategoriaId(999),
+                monto: Dinero {
+                    monto: 10_000,
+                    moneda: usd,
+                },
+            }),
+            Err(ErrorFinanzas::Persistencia(_))
+        ));
+        assert!(matches!(
+            repo.guardar(NuevoPresupuesto {
+                periodo: ene,
+                categoria_id: cat_id,
+                monto: Dinero {
+                    monto: 10_000,
+                    moneda: Moneda {
+                        codigo: "NOEXISTE".into(),
+                        decimales: 2,
+                    },
+                },
+            }),
+            Err(ErrorFinanzas::Persistencia(_))
+        ));
     }
 }
