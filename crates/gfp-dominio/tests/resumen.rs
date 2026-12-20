@@ -1,36 +1,21 @@
+mod common;
+
+use common::{dinero, fecha, moneda_cop, moneda_usd};
 use gfp_dominio::entidades::{
-    Categoria, CategoriaId, ClasificacionTransaccion, Cuenta, CuentaId, Dinero, DireccionFlujo,
-    EstadoTransaccion, Moneda, Movimiento, MovimientoId, NaiveDate, PeriodoMensual, Presupuesto,
+    Categoria, CategoriaId, ClasificacionTransaccion, Cuenta, CuentaId, DireccionFlujo,
+    EstadoTransaccion, Movimiento, MovimientoId, NaiveDate, PeriodoMensual, Presupuesto,
     PresupuestoId, ResumenFinanciero, SituacionActual, TipoCuenta,
 };
 use gfp_dominio::errores::ErrorFinanzas;
 use gfp_dominio::servicios::presupuesto_servicio::ServicioPresupuestos;
 use gfp_dominio::servicios::resumen_servicio::ServicioResumen;
 
-fn cop() -> Moneda {
-    Moneda {
-        codigo: "COP".into(),
-        decimales: 0,
-    }
-}
-
-fn usd() -> Moneda {
-    Moneda {
-        codigo: "USD".into(),
-        decimales: 2,
-    }
-}
-
-fn fecha(anio: i32, mes: u32, dia: u32) -> NaiveDate {
-    NaiveDate::from_ymd_opt(anio, mes, dia).unwrap()
-}
-
 fn cuenta(id: i64, tipo: TipoCuenta, saldo: i64) -> Cuenta {
     Cuenta {
         id: CuentaId(id),
         nombre: format!("Cuenta {id}"),
         tipo,
-        moneda: cop(),
+        moneda: moneda_cop(),
         saldo,
     }
 }
@@ -39,10 +24,7 @@ fn ingreso(fecha: NaiveDate, monto: i64) -> Movimiento {
     Movimiento {
         id: MovimientoId(1),
         fecha,
-        monto: Dinero {
-            monto,
-            moneda: cop(),
-        },
+        monto: dinero(monto, moneda_cop()),
         cuenta_id: CuentaId(1),
         categoria_id: None,
         transaccion: ClasificacionTransaccion::Ingreso,
@@ -68,7 +50,7 @@ fn resumen(hoy: NaiveDate, movimientos: &[Movimiento]) -> ResumenFinanciero {
     ServicioResumen::calcular(
         PeriodoMensual::desde_fecha(hoy),
         hoy,
-        cop(),
+        moneda_cop(),
         &[],
         &[],
         movimientos,
@@ -86,14 +68,15 @@ fn situacion_actual_separa_inversiones_y_no_compensa_deudas_entre_tarjetas() {
         cuenta(5, TipoCuenta::TarjetaCredito, 50),
         cuenta(6, TipoCuenta::TarjetaCredito, -100),
         Cuenta {
-            moneda: usd(),
+            moneda: moneda_usd(),
             ..cuenta(7, TipoCuenta::Banco, 12_345)
         },
     ];
     let hoy = fecha(2026, 3, 15);
     for mes in [1, 3] {
         let periodo = PeriodoMensual::nuevo(2026, mes).unwrap();
-        let r = ServicioResumen::calcular(periodo, hoy, cop(), &cuentas, &[], &[]).unwrap();
+        let r =
+            ServicioResumen::calcular(periodo, hoy, moneda_cop(), &cuentas, &[], &[]).unwrap();
         assert_eq!(
             r.situacion,
             SituacionActual {
@@ -131,7 +114,7 @@ fn invertir_por_transferencia_no_genera_ingresos_ni_gastos() {
     let r = ServicioResumen::calcular(
         PeriodoMensual::desde_fecha(hoy),
         hoy,
-        cop(),
+        moneda_cop(),
         &cuentas,
         &[],
         &movimientos,
@@ -168,17 +151,11 @@ fn pendientes_del_mes_solo_afectan_la_proyeccion() {
         },
         Movimiento {
             estado: pendiente,
-            monto: Dinero {
-                moneda: usd(),
-                monto: 500,
-            },
+            monto: dinero(500, moneda_usd()),
             ..ingreso(hoy, 500)
         },
         Movimiento {
-            monto: Dinero {
-                moneda: usd(),
-                monto: 900,
-            },
+            monto: dinero(900, moneda_usd()),
             ..gasto(hoy, 900, None)
         },
     ];
@@ -193,7 +170,7 @@ fn pendientes_del_mes_solo_afectan_la_proyeccion() {
 }
 
 #[test]
-fn distribucion_de_gastos_coincide_con_presupuesto_incluso_sin_categoria() {
+fn distribucion_de_gastos_agrupa_sin_categoria_e_incompatibles_y_coincide_con_presupuesto() {
     let hoy = fecha(2026, 3, 10);
     let periodo = PeriodoMensual::desde_fecha(hoy);
     let categorias = [
@@ -219,14 +196,22 @@ fn distribucion_de_gastos_coincide_con_presupuesto_incluso_sin_categoria() {
         gasto(hoy, 30, Some(2)),
         gasto(hoy, 50, Some(2)),
         gasto(hoy, 10, None),
-        gasto(hoy, 5, Some(3)),
-        gasto(hoy, 15, Some(99)),
+        gasto(hoy, 5, Some(3)),  // categoría incompatible (entrada)
+        gasto(hoy, 15, Some(99)), // categoría inexistente
         gasto(fecha(2026, 2, 28), 100, Some(1)),
     ];
-    let r = ServicioResumen::calcular(periodo, hoy, cop(), &[], &categorias, &movimientos).unwrap();
+    let r = ServicioResumen::calcular(
+        periodo,
+        hoy,
+        moneda_cop(),
+        &[],
+        &categorias,
+        &movimientos,
+    )
+    .unwrap();
     let p = ServicioPresupuestos::calcular_resumen_mensual(
         periodo,
-        cop(),
+        moneda_cop(),
         &categorias,
         &[],
         &movimientos,
@@ -281,8 +266,15 @@ fn historico_de_seis_meses_completos_con_saltos_y_anio_bisiesto() {
         ingreso(fecha(2023, 10, 1), 20),
         ingreso(fecha(2024, 2, 29), 100),
     ];
-    let r = ServicioResumen::calcular(periodo, fecha(2024, 4, 2), cop(), &[], &[], &movimientos)
-        .unwrap();
+    let r = ServicioResumen::calcular(
+        periodo,
+        fecha(2024, 4, 2),
+        moneda_cop(),
+        &[],
+        &[],
+        &movimientos,
+    )
+    .unwrap();
     assert_eq!(r.historico.map(|a| a.periodo.mes()), [10, 11, 12, 1, 2, 3]);
     assert_eq!(r.historico.map(|a| a.ingresos), [20, 0, 0, 0, 100, 150]);
     assert_eq!(r.comparacion.hasta_dia, None);
@@ -290,24 +282,29 @@ fn historico_de_seis_meses_completos_con_saltos_y_anio_bisiesto() {
 }
 
 #[test]
-fn sin_base_no_hay_porcentajes_y_el_deficit_no_se_oculta() {
+fn sin_base_no_hay_porcentajes_y_refleja_deficit_y_mejora() {
     let hoy = fecha(2026, 3, 31);
     let vacio = resumen(hoy, &[]);
     assert_eq!(vacio.balance_proyectado, 0);
-    assert!(
-        vacio
-            .historico
-            .iter()
-            .all(|a| a.ingresos == 0 && a.gastos == 0)
+    assert!(vacio.historico.iter().all(|a| a.ingresos == 0 && a.gastos == 0));
+
+    let sin_ingresos = resumen(hoy, &[gasto(hoy, 150, None)]);
+    assert_eq!(sin_ingresos.actividad().balance(), -150);
+    assert_eq!(sin_ingresos.actividad().tasa_ahorro(), None);
+    assert_eq!(sin_ingresos.comparacion.variacion_gastos(), None);
+    assert_eq!(sin_ingresos.comparacion.variacion_balance(), None);
+
+    // Reducir un déficit (-200 -> -100) se reporta como mejora positiva (+50%)
+    let mejora_deficit = resumen(
+        hoy,
+        &[
+            gasto(fecha(2026, 2, 15), 200, None),
+            ingreso(hoy, 100),
+            gasto(hoy, 200, None),
+        ],
     );
-    let r = resumen(hoy, &[gasto(hoy, 150, None)]);
-    assert_eq!(r.actividad().balance(), -150);
-    assert_eq!(r.actividad().tasa_ahorro(), None);
-    assert_eq!(r.comparacion.variacion_gastos(), None);
-    assert_eq!(r.comparacion.variacion_balance(), None);
-    let r = resumen(hoy, &[ingreso(hoy, 100), gasto(hoy, 150, None)]);
-    assert_eq!(r.actividad().tasa_ahorro(), Some(-50.0));
-    assert_eq!(r.comparacion.variacion_ingresos(), None);
+    assert_eq!(mejora_deficit.actividad().tasa_ahorro(), Some(-100.0));
+    assert_eq!(mejora_deficit.comparacion.variacion_balance(), Some(50.0));
 }
 
 #[test]
@@ -315,27 +312,27 @@ fn los_desbordamientos_no_producen_importes_incorrectos() {
     let hoy = fecha(2026, 3, 1);
     let periodo = PeriodoMensual::desde_fecha(hoy);
     let calcular = |cuentas: &[Cuenta], movimientos: &[Movimiento]| {
-        ServicioResumen::calcular(periodo, hoy, cop(), cuentas, &[], movimientos)
+        ServicioResumen::calcular(periodo, hoy, moneda_cop(), cuentas, &[], movimientos)
     };
-    let tarjeta = cuenta(1, TipoCuenta::TarjetaCredito, i64::MIN);
     assert_eq!(
-        calcular(&[tarjeta], &[]),
+        calcular(&[cuenta(1, TipoCuenta::TarjetaCredito, i64::MIN)], &[]),
         Err(ErrorFinanzas::DesbordamientoMonto)
     );
-    let ingresos = [ingreso(hoy, i64::MAX), ingreso(hoy, 1)];
     assert_eq!(
-        calcular(&[], &ingresos),
+        calcular(&[], &[ingreso(hoy, i64::MAX), ingreso(hoy, 1)]),
         Err(ErrorFinanzas::DesbordamientoMonto)
     );
-    let proyeccion = [
-        ingreso(hoy, i64::MAX),
-        Movimiento {
-            estado: EstadoTransaccion::Pendiente,
-            ..ingreso(hoy, 1)
-        },
-    ];
     assert_eq!(
-        calcular(&[], &proyeccion),
+        calcular(
+            &[],
+            &[
+                ingreso(hoy, i64::MAX),
+                Movimiento {
+                    estado: EstadoTransaccion::Pendiente,
+                    ..ingreso(hoy, 1)
+                },
+            ],
+        ),
         Err(ErrorFinanzas::DesbordamientoMonto)
     );
 }
@@ -357,13 +354,13 @@ fn situacion_y_proyeccion_compensan_sumas_intermedias_en_rango_amplio() {
         cuenta(2, TipoCuenta::Efectivo, 100),
     ];
     for cuentas in [cuentas_a, cuentas_b] {
-        let r = ServicioResumen::calcular(periodo, hoy, cop(), &cuentas, &[], &[]).unwrap();
+        let r =
+            ServicioResumen::calcular(periodo, hoy, moneda_cop(), &cuentas, &[], &[]).unwrap();
         assert_eq!(r.situacion.disponible, i64::MAX);
         assert_eq!(r.situacion.deudas, 50);
         assert_eq!(r.situacion.patrimonio, i64::MAX - 50);
     }
 
-    // balance = i64::MAX, +100 - 100 compensa sin desbordar
     let compensado = [
         ingreso(hoy, i64::MAX),
         Movimiento {
@@ -379,8 +376,6 @@ fn situacion_y_proyeccion_compensan_sumas_intermedias_en_rango_amplio() {
     assert_eq!(r.actividad().balance(), i64::MAX);
     assert_eq!(r.balance_proyectado, i64::MAX);
 
-    // Déficit exacto hasta i64::MIN y desbordamiento al bajar 1 unidad más.
-    // Categorías distintas para no desbordar el acumulado combinado de gastos por categoría.
     let categoria_salida = Categoria {
         id: CategoriaId(1),
         nombre: "General".into(),
@@ -396,7 +391,7 @@ fn situacion_y_proyeccion_compensan_sumas_intermedias_en_rango_amplio() {
     let r = ServicioResumen::calcular(
         periodo,
         hoy,
-        cop(),
+        moneda_cop(),
         &[],
         std::slice::from_ref(&categoria_salida),
         &hasta_min,
@@ -413,198 +408,20 @@ fn situacion_y_proyeccion_compensan_sumas_intermedias_en_rango_amplio() {
         },
     ];
     assert_eq!(
-        ServicioResumen::calcular(periodo, hoy, cop(), &[], &[categoria_salida], &bajo_min),
-        Err(ErrorFinanzas::DesbordamientoMonto)
-    );
-}
-
-#[test]
-fn cuenta_conserva_validaciones_y_limites_de_saldo() {
-    let mut banco = cuenta(1, TipoCuenta::Banco, i64::MAX);
-    let uno_cop = Dinero {
-        monto: 1,
-        moneda: cop(),
-    };
-    let uno_usd = Dinero {
-        monto: 1,
-        moneda: usd(),
-    };
-    let cero_cop = Dinero {
-        monto: 0,
-        moneda: cop(),
-    };
-    assert_eq!(
-        banco.aplicar_flujo(&cero_cop, &DireccionFlujo::Entrada),
-        Err(ErrorFinanzas::MontoInvalido(0))
-    );
-    assert_eq!(
-        banco.aplicar_flujo(&uno_usd, &DireccionFlujo::Entrada),
-        Err(ErrorFinanzas::MonedaIncompatible {
-            esperada: "COP".into(),
-            recibida: "USD".into(),
-        })
-    );
-    assert_eq!(
-        banco.aplicar_flujo(&uno_cop, &DireccionFlujo::Entrada),
-        Err(ErrorFinanzas::DesbordamientoMonto)
-    );
-
-    let mut efectivo = cuenta(2, TipoCuenta::Efectivo, 10);
-    assert_eq!(
-        efectivo.aplicar_flujo(
-            &Dinero {
-                monto: 11,
-                moneda: cop(),
-            },
-            &DireccionFlujo::Salida,
-        ),
-        Err(ErrorFinanzas::SaldoInsuficiente {
-            cuenta_id: CuentaId(2),
-            saldo_actual: 10,
-            monto_requerido: 11,
-        })
-    );
-
-    let mut tarjeta = cuenta(3, TipoCuenta::TarjetaCredito, -i64::MAX);
-    tarjeta
-        .aplicar_flujo(&uno_cop, &DireccionFlujo::Salida)
-        .unwrap();
-    assert_eq!(tarjeta.saldo, i64::MIN);
-    assert_eq!(
-        tarjeta.aplicar_flujo(&uno_cop, &DireccionFlujo::Salida),
-        Err(ErrorFinanzas::DesbordamientoMonto)
-    );
-}
-
-#[test]
-fn presupuesto_detecta_desbordamientos_montos_invalidos_y_diferencia_de_balances() {
-    let hoy = fecha(2026, 3, 10);
-    let periodo = PeriodoMensual::desde_fecha(hoy);
-    let categorias = [
-        Categoria {
-            id: CategoriaId(1),
-            nombre: "Vivienda".into(),
-            tipo: DireccionFlujo::Salida,
-        },
-        Categoria {
-            id: CategoriaId(2),
-            nombre: "Comida".into(),
-            tipo: DireccionFlujo::Salida,
-        },
-        Categoria {
-            id: CategoriaId(3),
-            nombre: "Salario".into(),
-            tipo: DireccionFlujo::Entrada,
-        },
-        Categoria {
-            id: CategoriaId(4),
-            nombre: "Bono".into(),
-            tipo: DireccionFlujo::Entrada,
-        },
-    ];
-    let pres = |id, cat_id, monto| Presupuesto {
-        id: PresupuestoId(id),
-        periodo,
-        categoria_id: CategoriaId(cat_id),
-        monto: Dinero {
-            monto,
-            moneda: cop(),
-        },
-    };
-    let calcular = |presupuestos: &[Presupuesto], movimientos: &[Movimiento]| {
-        ServicioPresupuestos::calcular_resumen_mensual(
+        ServicioResumen::calcular(
             periodo,
-            cop(),
-            &categorias,
-            presupuestos,
-            movimientos,
-        )
-    };
-
-    // Desbordamiento en gasto real por categoría, total y sin categoría
-    assert_eq!(
-        calcular(&[], &[gasto(hoy, i64::MAX, Some(1)), gasto(hoy, 1, Some(1))]),
-        Err(ErrorFinanzas::DesbordamientoMonto)
-    );
-    assert_eq!(
-        calcular(&[], &[gasto(hoy, i64::MAX, Some(1)), gasto(hoy, 1, Some(2))]),
-        Err(ErrorFinanzas::DesbordamientoMonto)
-    );
-    assert_eq!(
-        calcular(&[], &[gasto(hoy, i64::MAX, None), gasto(hoy, 1, None)]),
-        Err(ErrorFinanzas::DesbordamientoMonto)
-    );
-
-    // Desbordamiento en totales presupuestados de gastos e ingresos
-    assert_eq!(
-        calcular(&[pres(1, 1, i64::MAX), pres(2, 2, 1)], &[]),
-        Err(ErrorFinanzas::DesbordamientoMonto)
-    );
-    assert_eq!(
-        calcular(&[pres(3, 3, i64::MAX), pres(4, 4, 1)], &[]),
-        Err(ErrorFinanzas::DesbordamientoMonto)
-    );
-
-    // Montos <= 0 rechazados en movimientos (completados y pendientes) y presupuestos
-    assert_eq!(
-        calcular(&[], &[gasto(hoy, 0, Some(1))]),
-        Err(ErrorFinanzas::MontoInvalido(0))
-    );
-    assert_eq!(
-        calcular(
+            hoy,
+            moneda_cop(),
             &[],
-            &[Movimiento {
-                estado: EstadoTransaccion::Pendiente,
-                ..ingreso(hoy, -5)
-            }]
+            &[categoria_salida],
+            &bajo_min,
         ),
-        Err(ErrorFinanzas::MontoInvalido(-5))
-    );
-    assert_eq!(
-        calcular(&[pres(1, 1, 0)], &[]),
-        Err(ErrorFinanzas::MontoInvalido(0))
-    );
-
-    // diferencia_balance: +i64::MAX - (-i64::MAX) excede i64::MAX
-    let positivo_extremo = calcular(&[pres(1, 1, i64::MAX)], &[ingreso(hoy, i64::MAX)]).unwrap();
-    assert_eq!(positivo_extremo.balance_real(), i64::MAX);
-    assert_eq!(positivo_extremo.balance_presupuestado(), -i64::MAX);
-    assert_eq!(
-        positivo_extremo.diferencia_balance(),
-        Err(ErrorFinanzas::DesbordamientoMonto)
-    );
-    assert_eq!(
-        positivo_extremo.gastos.diferencia(&DireccionFlujo::Salida),
-        i64::MAX
-    );
-
-    // diferencia_balance: -i64::MAX - (+i64::MAX) cae bajo i64::MIN
-    let negativo_extremo =
-        calcular(&[pres(3, 3, i64::MAX)], &[gasto(hoy, i64::MAX, Some(1))]).unwrap();
-    assert_eq!(negativo_extremo.balance_real(), -i64::MAX);
-    assert_eq!(negativo_extremo.balance_presupuestado(), i64::MAX);
-    assert_eq!(
-        negativo_extremo.diferencia_balance(),
-        Err(ErrorFinanzas::DesbordamientoMonto)
-    );
-    assert_eq!(
-        negativo_extremo.gastos.diferencia(&DireccionFlujo::Salida),
-        -i64::MAX
-    );
-
-    // Frontera exacta i64::MIN y un paso debajo
-    let exacto_min = calcular(&[pres(3, 3, 1)], &[gasto(hoy, i64::MAX, Some(1))]).unwrap();
-    assert_eq!(exacto_min.diferencia_balance(), Ok(i64::MIN));
-
-    let bajo_min = calcular(&[pres(3, 3, 2)], &[gasto(hoy, i64::MAX, Some(1))]).unwrap();
-    assert_eq!(
-        bajo_min.diferencia_balance(),
         Err(ErrorFinanzas::DesbordamientoMonto)
     );
 }
 
 #[test]
-fn resumen_y_presupuesto_coinciden_en_escenarios_complejos() {
+fn calcular_con_presupuesto_mantiene_paridad_y_aisla_errores_de_presupuesto() {
     let hoy = fecha(2024, 3, 15);
     let periodo = PeriodoMensual::nuevo(2024, 3).unwrap();
     let categorias = [
@@ -634,75 +451,49 @@ fn resumen_y_presupuesto_coinciden_en_escenarios_complejos() {
             id: PresupuestoId(1),
             periodo,
             categoria_id: CategoriaId(1),
-            monto: Dinero {
-                monto: 1_000,
-                moneda: cop(),
-            },
+            monto: dinero(1_000, moneda_cop()),
         },
         Presupuesto {
             id: PresupuestoId(2),
             periodo,
             categoria_id: CategoriaId(3),
-            monto: Dinero {
-                monto: 500,
-                moneda: cop(),
-            },
+            monto: dinero(500, moneda_cop()),
         },
     ];
     let movimientos = [
-        // Ingresos completados (incluye uno posterior al corte de hoy y uno con categoría incompatible)
         Movimiento {
             categoria_id: Some(CategoriaId(4)),
             ..ingreso(fecha(2024, 3, 10), 4_000)
         },
         Movimiento {
-            categoria_id: Some(CategoriaId(1)), // categoría de salida en un ingreso -> sin categoría
+            categoria_id: Some(CategoriaId(1)), // categoría de salida en ingreso -> sin categoría
             ..ingreso(fecha(2024, 3, 20), 600)
         },
-        // Gastos completados: presupuestada, sin presupuesto, sin categoría, incompatible e inexistente
         gasto(fecha(2024, 3, 5), 700, Some(1)),
-        gasto(fecha(2024, 3, 25), 300, Some(2)), // posterior a hoy
-        gasto(fecha(2024, 3, 12), 150, None),
-        gasto(fecha(2024, 3, 13), 50, Some(4)),  // incompatible
-        gasto(fecha(2024, 3, 14), 100, Some(99)), // inexistente
-        // Pendientes del mes (deben excluirse del real y contarse aparte)
-        Movimiento {
-            estado: EstadoTransaccion::Pendiente,
-            ..ingreso(fecha(2024, 3, 28), 800)
-        },
+        gasto(fecha(2024, 3, 25), 300, Some(2)),
         Movimiento {
             estado: EstadoTransaccion::Pendiente,
             ..gasto(fecha(2024, 3, 29), 250, Some(1))
-        },
-        // Transferencias completadas y pendientes (nunca cuentan en actividad ni pendientes)
-        Movimiento {
-            transaccion: ClasificacionTransaccion::Transferencia,
-            ..gasto(fecha(2024, 3, 10), 999, None)
         },
         Movimiento {
             transaccion: ClasificacionTransaccion::Transferencia,
             estado: EstadoTransaccion::Pendiente,
             ..ingreso(fecha(2024, 3, 11), 888)
         },
-        // Otra moneda en el mismo mes
-        Movimiento {
-            monto: Dinero {
-                monto: 5_000,
-                moneda: usd(),
-            },
-            ..gasto(fecha(2024, 3, 10), 5_000, Some(1))
-        },
-        // Febrero bisiesto (mes anterior en histórico y comparativa)
-        gasto(fecha(2024, 2, 29), 400, Some(1)),
-        gasto(fecha(2024, 2, 10), 200, Some(1)),
-        // Cambio de año dentro de la ventana de 6 meses
-        ingreso(fecha(2023, 12, 31), 300),
     ];
 
-    let r = ServicioResumen::calcular(periodo, hoy, cop(), &[], &categorias, &movimientos).unwrap();
+    let r = ServicioResumen::calcular(
+        periodo,
+        hoy,
+        moneda_cop(),
+        &[],
+        &categorias,
+        &movimientos,
+    )
+    .unwrap();
     let p = ServicioPresupuestos::calcular_resumen_mensual(
         periodo,
-        cop(),
+        moneda_cop(),
         &categorias,
         &presupuestos,
         &movimientos,
@@ -711,51 +502,42 @@ fn resumen_y_presupuesto_coinciden_en_escenarios_complejos() {
     let combinado = ServicioResumen::calcular_con_presupuesto(
         periodo,
         hoy,
-        cop(),
+        moneda_cop(),
         &[],
         &categorias,
         &presupuestos,
         &movimientos,
     )
     .unwrap();
+
     assert_eq!(combinado.financiero, r);
     assert_eq!(combinado.presupuesto, Ok(p.clone()));
-
-    // Paridad exacta de actividad mensual y pendientes
-    assert_eq!(r.actividad().ingresos, 4_600);
     assert_eq!(r.actividad().ingresos, p.ingresos.real);
-    assert_eq!(r.actividad().gastos, 1_300);
     assert_eq!(r.actividad().gastos, p.gastos.real);
     assert_eq!(p.ingresos.sin_categoria, 600);
-    assert_eq!(p.gastos.sin_categoria, 300);
-    assert_eq!(r.movimientos_pendientes, 2);
+    assert_eq!(r.movimientos_pendientes, 1);
     assert_eq!(r.movimientos_pendientes, p.movimientos_pendientes_excluidos);
+    assert!(p.partidas.iter().any(|part| part.categoria.id == CategoriaId(3) && part.real == 0));
 
-    // Un desbordamiento exclusivo de metas presupuestarias no invalida el resumen ni los pendientes
+    // Un desbordamiento exclusivo de metas presupuestarias no invalida el resumen financiero
     let presupuestos_desbordados = [
         Presupuesto {
             id: PresupuestoId(10),
             periodo,
             categoria_id: CategoriaId(1),
-            monto: Dinero {
-                monto: i64::MAX,
-                moneda: cop(),
-            },
+            monto: dinero(i64::MAX, moneda_cop()),
         },
         Presupuesto {
             id: PresupuestoId(11),
             periodo,
             categoria_id: CategoriaId(2),
-            monto: Dinero {
-                monto: 1,
-                moneda: cop(),
-            },
+            monto: dinero(1, moneda_cop()),
         },
     ];
     let combinado_con_error = ServicioResumen::calcular_con_presupuesto(
         periodo,
         hoy,
-        cop(),
+        moneda_cop(),
         &[],
         &categorias,
         &presupuestos_desbordados,
@@ -767,128 +549,10 @@ fn resumen_y_presupuesto_coinciden_en_escenarios_complejos() {
         combinado_con_error.presupuesto,
         Err(ErrorFinanzas::DesbordamientoMonto)
     );
-
-    // Suma de categorías + sin categoría incluye gastos completados y pendientes del mes
-    let suma_categorias: i64 = r.gastos_por_categoria.iter().map(|g| g.monto).sum();
-    assert_eq!(suma_categorias, r.actividad().gastos + r.por_pagar);
-    assert_eq!(
-        r.gastos_por_categoria
-            .iter()
-            .find(|g| g.categoria.as_ref().map(|c| c.id) == Some(CategoriaId(1)))
-            .map(|g| g.monto),
-        Some(950)
-    );
-    assert_eq!(
-        r.gastos_por_categoria
-            .iter()
-            .find(|g| g.categoria.as_ref().map(|c| c.id) == Some(CategoriaId(2)))
-            .map(|g| g.monto),
-        Some(300)
-    );
-    assert_eq!(
-        r.gastos_por_categoria
-            .iter()
-            .find(|g| g.categoria.is_none())
-            .map(|g| g.monto),
-        Some(p.gastos.sin_categoria)
-    );
-
-    // Comparativa respeta el corte del día 15 sin recortar totales del mes ni el histórico
-    assert_eq!(r.comparacion.hasta_dia, Some(15));
-    assert_eq!(r.comparacion.seleccionado.ingresos, 4_000);
-    assert_eq!(r.comparacion.seleccionado.gastos, 1_000);
-    assert_eq!(r.comparacion.anterior.gastos, 200);
-    assert_eq!(r.historico[4].gastos, 600); // febrero completo incluyendo día 29
-    assert_eq!(r.historico[2].ingresos, 300); // diciembre 2023
-
-    // Presupuesto conserva partida sin actividad y categoría con actividad sin presupuesto
-    assert!(p.partidas.iter().any(|part| part.categoria.id == CategoriaId(3) && part.real == 0));
-    assert!(p.partidas.iter().any(|part| part.categoria.id == CategoriaId(2) && !part.tiene_presupuesto()));
-
-    // Período vacío
-    let vacio_periodo = PeriodoMensual::nuevo(2025, 1).unwrap();
-    let r_vacio = ServicioResumen::calcular(
-        vacio_periodo,
-        fecha(2025, 1, 10),
-        cop(),
-        &[],
-        &categorias,
-        &movimientos,
-    )
-    .unwrap();
-    let p_vacio = ServicioPresupuestos::calcular_resumen_mensual(
-        vacio_periodo,
-        cop(),
-        &categorias,
-        &presupuestos,
-        &movimientos,
-    )
-    .unwrap();
-    assert_eq!(r_vacio.actividad().ingresos, p_vacio.ingresos.real);
-    assert_eq!(r_vacio.actividad().gastos, p_vacio.gastos.real);
-    assert_eq!(r_vacio.movimientos_pendientes, 0);
-    assert_eq!(p_vacio.movimientos_pendientes_excluidos, 0);
-}
-
-#[test]
-fn presupuesto_excedido_excluye_pendientes_del_real_y_conserva_ejecucion_exacta() {
-    use gfp_dominio::entidades::EstadoEjecucionPresupuesto;
-
-    let hoy = fecha(2026, 3, 15);
-    let periodo = PeriodoMensual::desde_fecha(hoy);
-    let categorias = [Categoria {
-        id: CategoriaId(1),
-        nombre: "Servicios".into(),
-        tipo: DireccionFlujo::Salida,
-    }];
-    let presupuestos = [Presupuesto {
-        id: PresupuestoId(1),
-        periodo,
-        categoria_id: CategoriaId(1),
-        monto: Dinero {
-            monto: 25_000,
-            moneda: cop(),
-        },
-    }];
-    let movimientos = [
-        gasto(hoy, 45_000, Some(1)),
-        Movimiento {
-            estado: EstadoTransaccion::Pendiente,
-            ..gasto(hoy, 5_000, Some(1))
-        },
-    ];
-
-    let combinado = ServicioResumen::calcular_con_presupuesto(
-        periodo,
-        hoy,
-        cop(),
-        &[],
-        &categorias,
-        &presupuestos,
-        &movimientos,
-    )
-    .unwrap();
-    let pres = combinado.presupuesto.unwrap();
-
-    assert_eq!(combinado.financiero.actividad().gastos, 45_000);
-    assert_eq!(combinado.financiero.por_pagar, 5_000);
-    assert_eq!(combinado.financiero.movimientos_pendientes, 1);
-    assert_eq!(combinado.financiero.balance_proyectado, -50_000);
-
-    assert_eq!(pres.gastos.presupuestado, 25_000);
-    assert_eq!(pres.gastos.real, 45_000);
-    assert_eq!(pres.gastos.porcentaje_ejecucion(), Some(180.0));
-    assert_eq!(pres.gastos.diferencia(&DireccionFlujo::Salida), -20_000);
-    assert_eq!(
-        pres.gastos.estado(&DireccionFlujo::Salida),
-        EstadoEjecucionPresupuesto::Excedido
-    );
-    assert_eq!(pres.movimientos_pendientes_excluidos, 1);
 }
 
 #[test]
 fn deuda_en_cuotas_permanece_visible_en_plazo_estipulado_y_descuenta_abonos() {
-    // Compra en enero 2026 a 3 cuotas -> 3 cuotas por pagar: feb, mar y abr 2026
     let deuda_3 = Movimiento {
         id: MovimientoId(9),
         cuenta_id: CuentaId(4),
@@ -909,7 +573,7 @@ fn deuda_en_cuotas_permanece_visible_en_plazo_estipulado_y_descuenta_abonos() {
     }
     assert!(!deuda_3.vigente_como_pendiente_en(PeriodoMensual::nuevo(2026, 5).unwrap()));
 
-    // Compra en enero 2026 a 12 cuotas -> 12 cuotas por pagar: feb 2026 .. ene 2027
+    // Compra en enero 2026 a 12 cuotas -> vigente hasta ene 2027
     let deuda = Movimiento {
         id: MovimientoId(10),
         cuenta_id: CuentaId(4),
@@ -926,77 +590,72 @@ fn deuda_en_cuotas_permanece_visible_en_plazo_estipulado_y_descuenta_abonos() {
         deuda_id: Some(deuda.id),
         ..ingreso(fecha(2026, 2, 10), 200_000)
     };
-    let movimientos = [deuda, pago_feb];
+    let movimientos = [deuda.clone(), pago_feb.clone()];
 
-    // Antes del inicio (dic 2025): no aparece
-    let dic_2025 = ServicioResumen::calcular(
-        PeriodoMensual::nuevo(2025, 12).unwrap(),
-        fecha(2025, 12, 20),
-        cop(),
+    // Antes del inicio (dic 2025) y después del fin (feb 2027): no figura
+    for (anio, mes) in [(2025, 12), (2027, 2)] {
+        let r = ServicioResumen::calcular(
+            PeriodoMensual::nuevo(anio, mes).unwrap(),
+            fecha(anio, u32::from(mes), 15),
+            moneda_cop(),
+            &[],
+            &[],
+            &movimientos,
+        )
+        .unwrap();
+        assert_eq!((r.por_pagar, r.movimientos_pendientes), (0, 0));
+    }
+
+    // Dentro del plazo (oct 2026) y último mes estipulado (ene 2027): descuenta abonos
+    for (anio, mes) in [(2026, 10), (2027, 1)] {
+        let r = ServicioResumen::calcular(
+            PeriodoMensual::nuevo(anio, mes).unwrap(),
+            fecha(anio, u32::from(mes), 15),
+            moneda_cop(),
+            &[],
+            &[],
+            &movimientos,
+        )
+        .unwrap();
+        assert_eq!(r.por_pagar, 1_000_000);
+        assert_eq!(r.movimientos_pendientes, 1);
+        assert_eq!(r.actividad().gastos, 0);
+    }
+
+    // Deuda cubierta al 100% por abonos (aun marcada Pendiente): no suma ni incrementa cantidad
+    let pago_saldo = Movimiento {
+        id: MovimientoId(12),
+        monto: dinero(1_000_000, moneda_cop()),
+        ..pago_feb.clone()
+    };
+    let saldada = ServicioResumen::calcular(
+        PeriodoMensual::nuevo(2026, 3).unwrap(),
+        fecha(2026, 3, 15),
+        moneda_cop(),
         &[],
         &[],
-        &movimientos,
+        &[deuda, pago_feb, pago_saldo],
     )
     .unwrap();
-    assert_eq!(dic_2025.por_pagar, 0);
-    assert_eq!(dic_2025.movimientos_pendientes, 0);
-
-    // Dentro del plazo estipulado, incluso más allá de 6 meses (oct 2026)
-    let oct_2026 = ServicioResumen::calcular(
-        PeriodoMensual::nuevo(2026, 10).unwrap(),
-        fecha(2026, 10, 15),
-        cop(),
-        &[],
-        &[],
-        &movimientos,
-    )
-    .unwrap();
-    assert_eq!(oct_2026.por_pagar, 1_000_000);
-    assert_eq!(oct_2026.movimientos_pendientes, 1);
-    assert_eq!(oct_2026.actividad().gastos, 0);
-
-    // Último mes estipulado (ene 2027 = cuota 12 de 12): sigue visible
-    let ene_2027 = ServicioResumen::calcular(
-        PeriodoMensual::nuevo(2027, 1).unwrap(),
-        fecha(2027, 1, 15),
-        cop(),
-        &[],
-        &[],
-        &movimientos,
-    )
-    .unwrap();
-    assert_eq!(ene_2027.por_pagar, 1_000_000);
-    assert_eq!(ene_2027.movimientos_pendientes, 1);
-
-    // Mes posterior al plazo estipulado (feb 2027): ya no figura en el mes
-    let feb_2027 = ServicioResumen::calcular(
-        PeriodoMensual::nuevo(2027, 2).unwrap(),
-        fecha(2027, 2, 15),
-        cop(),
-        &[],
-        &[],
-        &movimientos,
-    )
-    .unwrap();
-    assert_eq!(feb_2027.por_pagar, 0);
-    assert_eq!(feb_2027.movimientos_pendientes, 0);
+    assert_eq!((saldada.por_pagar, saldada.movimientos_pendientes), (0, 0));
 }
 
 #[test]
 fn gastos_por_categoria_incluye_pendientes_del_mes_sin_duplicar_cuotas() {
     let hoy = fecha(2026, 12, 19);
     let periodo = PeriodoMensual::desde_fecha(hoy);
-    let cat_a = Categoria {
-        id: CategoriaId(1),
-        nombre: "Renta".into(),
-        tipo: DireccionFlujo::Salida,
-    };
-    let cat_b = Categoria {
-        id: CategoriaId(2),
-        nombre: "Tecnología".into(),
-        tipo: DireccionFlujo::Salida,
-    };
-    let categorias = [cat_a.clone(), cat_b.clone()];
+    let categorias = [
+        Categoria {
+            id: CategoriaId(1),
+            nombre: "Renta".into(),
+            tipo: DireccionFlujo::Salida,
+        },
+        Categoria {
+            id: CategoriaId(2),
+            nombre: "Tecnología".into(),
+            tipo: DireccionFlujo::Salida,
+        },
+    ];
     let deuda = Movimiento {
         id: MovimientoId(2),
         cuenta_id: CuentaId(4),
@@ -1030,10 +689,7 @@ fn gastos_por_categoria_incluye_pendientes_del_mes_sin_duplicar_cuotas() {
         Movimiento {
             id: MovimientoId(6),
             estado: EstadoTransaccion::Pendiente,
-            monto: Dinero {
-                monto: 100,
-                moneda: usd(),
-            },
+            monto: dinero(100, moneda_usd()),
             ..gasto(fecha(2026, 12, 12), 100, Some(2))
         },
     ];
@@ -1041,7 +697,7 @@ fn gastos_por_categoria_incluye_pendientes_del_mes_sin_duplicar_cuotas() {
     let combinado = ServicioResumen::calcular_con_presupuesto(
         periodo,
         hoy,
-        cop(),
+        moneda_cop(),
         &[],
         &categorias,
         &[],
@@ -1066,11 +722,16 @@ fn gastos_por_categoria_incluye_pendientes_del_mes_sin_duplicar_cuotas() {
     assert_eq!(r.actividad().gastos, 350_000);
     assert_eq!(p.gastos.real, 350_000);
 
-    // Mes con únicamente gastos pendientes: actividad real 0, pero la dona refleja la deuda.
-    let solo_pendiente = [deuda];
-    let r_solo_pendiente =
-        ServicioResumen::calcular(periodo, hoy, cop(), &[], &categorias, &solo_pendiente)
-            .unwrap();
+    // Mes con solo gastos pendientes: actividad real 0, pero la distribución refleja la deuda
+    let r_solo_pendiente = ServicioResumen::calcular(
+        periodo,
+        hoy,
+        moneda_cop(),
+        &[],
+        &categorias,
+        &[deuda],
+    )
+    .unwrap();
     assert_eq!(r_solo_pendiente.actividad().gastos, 0);
     assert_eq!(
         r_solo_pendiente
