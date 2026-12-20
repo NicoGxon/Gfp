@@ -7,6 +7,14 @@ members = [
 ]
 resolver = "3"
 
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+authors = ["Nicolas Gonzalez <nico.gxon@gmail.com>"]
+license = "MIT"
+repository = "https://github.com/NicoGxon/Gfp"
+
 [workspace.dependencies]
 chrono = "0.4"
 gpui-kit = "0.13"
@@ -14,8 +22,16 @@ tracing = "0.1"
 
 [package]
 name = "gfp"
-version = "0.1.0"
-edition = "2024"
+description = "Gestor de finanzas personales de escritorio construido en Rust con GPUI y SQLite"
+readme = "README.md"
+keywords = ["finance", "personal-finance", "budget", "gpui", "sqlite"]
+categories = ["finance", "gui"]
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
 
 [dependencies]
 gfp-config = { path = "crates/gfp-config" }
@@ -34,3 +50,8 @@ taffy = { opt-level = 3 }
 resvg = { opt-level = 3 }
 ttf-parser = { opt-level = 3 }
 smol = { opt-level = 3 }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
