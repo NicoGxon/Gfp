@@ -30,6 +30,8 @@ use gpui_kit::*;
 
 use crate::RecargadorNivelLog;
 
+use self::cuentas::ResumenCuentas;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AppStoreEvent {
     Actualizado,
@@ -77,6 +79,7 @@ pub(super) struct DatosCargados {
     categorias_por_id: HashMap<CategoriaId, usize>,
     cuentas: Vec<Cuenta>,
     cuentas_por_id: HashMap<CuentaId, usize>,
+    resumen_cuentas: ResumenCuentas,
     movimientos: Vec<Movimiento>,
     indices_movimientos: IndicesMovimientos,
     presupuestos: Vec<Presupuesto>,
@@ -92,6 +95,7 @@ pub struct AppStore {
     categorias_por_id: HashMap<CategoriaId, usize>,
     cuentas: Vec<Cuenta>,
     cuentas_por_id: HashMap<CuentaId, usize>,
+    resumen_cuentas: ResumenCuentas,
     movimientos: Vec<Movimiento>,
     indices_movimientos: IndicesMovimientos,
     presupuestos: Vec<Presupuesto>,
@@ -120,6 +124,7 @@ impl AppStore {
             categorias_por_id: HashMap::new(),
             cuentas: Vec::new(),
             cuentas_por_id: HashMap::new(),
+            resumen_cuentas: ResumenCuentas::default(),
             movimientos: Vec::new(),
             indices_movimientos: IndicesMovimientos::default(),
             presupuestos: Vec::new(),
@@ -339,12 +344,14 @@ impl AppStore {
             .enumerate()
             .map(|(idx, c)| (c.id, idx))
             .collect();
+        let resumen_cuentas = ResumenCuentas::construir(&cuentas);
         Ok(DatosCargados {
             monedas: ServicioMonedas::listar(&repo_monedas)?,
             categorias,
             categorias_por_id,
             cuentas,
             cuentas_por_id,
+            resumen_cuentas,
             movimientos,
             indices_movimientos,
             presupuestos: ServicioPresupuestos::listar(&repo_presupuestos)?,
@@ -357,6 +364,7 @@ impl AppStore {
         self.categorias_por_id = datos.categorias_por_id;
         self.cuentas = datos.cuentas;
         self.cuentas_por_id = datos.cuentas_por_id;
+        self.resumen_cuentas = datos.resumen_cuentas;
         self.movimientos = datos.movimientos;
         self.indices_movimientos = datos.indices_movimientos;
         self.presupuestos = datos.presupuestos;

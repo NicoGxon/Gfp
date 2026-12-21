@@ -21,37 +21,6 @@ enum ModoInversion {
     Retirar,
 }
 
-pub(crate) fn es_cuenta_liquida(tipo: &TipoCuenta) -> bool {
-    matches!(tipo, TipoCuenta::Banco | TipoCuenta::Efectivo)
-}
-
-pub(crate) fn hay_cuentas_inversion(cuentas: &[Cuenta]) -> bool {
-    cuentas.iter().any(|c| c.tipo == TipoCuenta::Inversion)
-}
-
-pub(crate) fn puede_operar_cuenta_inversion(cuentas: &[Cuenta], inversion: &Cuenta) -> bool {
-    inversion.tipo == TipoCuenta::Inversion
-        && cuentas
-            .iter()
-            .any(|c| es_cuenta_liquida(&c.tipo) && c.moneda.codigo == inversion.moneda.codigo)
-}
-
-pub(crate) fn puede_operar_inversion(cuentas: &[Cuenta]) -> bool {
-    cuentas
-        .iter()
-        .any(|c| puede_operar_cuenta_inversion(cuentas, c))
-}
-
-pub(crate) fn motivo_inversion_no_disponible(cuentas: &[Cuenta]) -> Option<&'static str> {
-    if !hay_cuentas_inversion(cuentas) {
-        Some("Crea una cuenta de tipo Inversión en Cuentas primero")
-    } else if !puede_operar_inversion(cuentas) {
-        Some("Registra una cuenta de Banco o Efectivo en la misma moneda de tu inversión")
-    } else {
-        None
-    }
-}
-
 pub struct InversionForm {
     store: Entity<AppStore>,
     modo: ModoInversion,
@@ -81,7 +50,7 @@ impl InversionForm {
                 .collect::<Vec<_>>();
             let liquidas = todas
                 .iter()
-                .filter(|c| es_cuenta_liquida(&c.tipo))
+                .filter(|c| c.tipo.es_liquida())
                 .cloned()
                 .collect::<Vec<_>>();
             (inversiones, liquidas, s.configuracion().formato.clone())
@@ -474,13 +443,10 @@ pub(crate) fn abrir_dialog_inversion(
 mod tests {
     use gfp_dominio::entidades::{Cuenta, CuentaId, Moneda, TipoCuenta};
 
-    use super::{
-        es_cuenta_liquida, hay_cuentas_inversion, puede_operar_cuenta_inversion,
-        puede_operar_inversion, seleccionar_cuentas_iniciales,
-    };
+    use super::seleccionar_cuentas_iniciales;
 
     #[test]
-    fn seleccion_inversion_excluye_tarjetas_y_prioriza_banco_compatible() {
+    fn seleccion_inversion_prioriza_inversion_compatible_y_banco() {
         let cop = Moneda {
             codigo: "COP".into(),
             decimales: 0,
@@ -497,34 +463,10 @@ mod tests {
             saldo: 0,
         };
 
-        let visa = cuenta(1, "Visa", TipoCuenta::TarjetaCredito, &cop);
         let efectivo = cuenta(2, "Efectivo", TipoCuenta::Efectivo, &cop);
         let banco = cuenta(3, "Banco", TipoCuenta::Banco, &cop);
         let fondo_usd = cuenta(4, "ETF USD", TipoCuenta::Inversion, &usd);
         let fondo_cop = cuenta(5, "CDT COP", TipoCuenta::Inversion, &cop);
-
-        assert!(!es_cuenta_liquida(&TipoCuenta::TarjetaCredito));
-        assert!(!es_cuenta_liquida(&TipoCuenta::Inversion));
-        assert!(es_cuenta_liquida(&TipoCuenta::Banco));
-        assert!(es_cuenta_liquida(&TipoCuenta::Efectivo));
-
-        // Con tarjeta de crédito + inversión en misma moneda NO se puede operar.
-        let solo_tarjeta_e_inv = vec![visa.clone(), fondo_cop.clone()];
-        assert!(hay_cuentas_inversion(&solo_tarjeta_e_inv));
-        assert!(!puede_operar_inversion(&solo_tarjeta_e_inv));
-        assert!(!puede_operar_cuenta_inversion(&solo_tarjeta_e_inv, &fondo_cop));
-
-        // Con efectivo, banco e inversiones en distintas monedas prioriza inversión compatible y Banco.
-        let todas = vec![
-            visa,
-            efectivo.clone(),
-            banco.clone(),
-            fondo_usd.clone(),
-            fondo_cop.clone(),
-        ];
-        assert!(puede_operar_inversion(&todas));
-        assert!(!puede_operar_cuenta_inversion(&todas, &fondo_usd));
-        assert!(puede_operar_cuenta_inversion(&todas, &fondo_cop));
 
         let inversiones = vec![fondo_usd.clone(), fondo_cop.clone()];
         let liquidas = vec![efectivo, banco];

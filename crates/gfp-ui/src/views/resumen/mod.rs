@@ -18,9 +18,7 @@ use crate::components::{EmptyState, PageHeader};
 use crate::format::fecha_actual;
 use crate::store::{AppStore, AppStoreEvent};
 
-use super::movimientos::inversion::{
-    abrir_dialog_inversion, hay_cuentas_inversion, motivo_inversion_no_disponible,
-};
+use super::movimientos::inversion::abrir_dialog_inversion;
 use super::{FiltroMensual, FiltroMovimientos, SeleccionMensual};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -78,8 +76,7 @@ impl Render for ResumenView {
         let store_nuevo = self.store.clone();
         let store_invertir = self.store.clone();
         let store_ref = self.store.clone();
-        let hay_inversiones = hay_cuentas_inversion(store.cuentas());
-        let motivo_inversion = motivo_inversion_no_disponible(store.cuentas());
+        let disponibilidad_inv = store.disponibilidad_inversion();
 
         let pagina = v_flex()
             .size_full()
@@ -98,16 +95,17 @@ impl Render for ResumenView {
                                 store_ref.update(cx, |s, cx| s.recargar(cx));
                             }),
                     )
-                    .when(hay_inversiones, |header| {
+                    .when(disponibilidad_inv.hay_cuentas_inversion(), |header| {
                         header.action(
                             Button::new("resumen-invertir")
                                 .debug_selector(|| "resumen-invertir".into())
                                 .outline()
                                 .icon(IconName::TrendingUp)
                                 .label("Invertir")
-                                .when_some(motivo_inversion, |b, motivo| {
-                                    b.disabled(true).tooltip(motivo)
-                                })
+                                .when_some(
+                                    disponibilidad_inv.motivo_no_disponible(),
+                                    |b, motivo| b.disabled(true).tooltip(motivo),
+                                )
                                 .on_click(move |_, window, cx| {
                                     abrir_dialog_inversion(
                                         store_invertir.clone(),

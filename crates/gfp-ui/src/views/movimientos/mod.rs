@@ -22,9 +22,9 @@ use crate::store::{AppStore, AppStoreEvent};
 
 use self::filtros::{AtajoFecha, FiltroCategorias, FiltroFechas, jiff_a_naive};
 use self::formulario::abrir_dialog_movimiento;
-use self::inversion::{abrir_dialog_inversion, motivo_inversion_no_disponible};
+use self::inversion::abrir_dialog_inversion;
 use self::tabla::{ColumnasVisibles, FilaMovimiento, render_tabla_movimientos};
-use self::transferencia::{abrir_dialog_transferencia, puede_transferir_entre_cuentas};
+use self::transferencia::abrir_dialog_transferencia;
 use super::FiltroMovimientos;
 
 pub struct MovimientosView {
@@ -252,7 +252,8 @@ impl Render for MovimientosView {
         let store_transferir = self.store.clone();
         let store_invertir = self.store.clone();
         let store_nuevo = self.store.clone();
-        let motivo_inversion = motivo_inversion_no_disponible(store.cuentas());
+        let puede_transferir = store.puede_transferir();
+        let motivo_inversion = store.disponibilidad_inversion().motivo_no_disponible();
 
         v_flex()
             .size_full()
@@ -286,7 +287,7 @@ impl Render for MovimientosView {
                             .outline()
                             .icon(IconName::ArrowLeftRight)
                             .label("Transferir")
-                            .when(!puede_transferir_entre_cuentas(store.cuentas()), |b| {
+                            .when(!puede_transferir, |b| {
                                 b.disabled(true).tooltip(
                                     "Registra dos cuentas operativas (no inversión) para transferir",
                                 )

@@ -229,20 +229,12 @@ impl TransferenciaForm {
     }
 }
 
-pub(super) fn cuentas_transferibles(cuentas: &[Cuenta]) -> Vec<Cuenta> {
+fn cuentas_transferibles(cuentas: &[Cuenta]) -> Vec<Cuenta> {
     cuentas
         .iter()
-        .filter(|c| c.tipo != TipoCuenta::Inversion)
+        .filter(|c| c.tipo.es_operativa())
         .cloned()
         .collect()
-}
-
-pub(super) fn puede_transferir_entre_cuentas(cuentas: &[Cuenta]) -> bool {
-    cuentas
-        .iter()
-        .filter(|c| c.tipo != TipoCuenta::Inversion)
-        .count()
-        >= 2
 }
 
 fn seleccionar_cuentas_para_deuda(cuentas: &[Cuenta], deuda: &Movimiento) -> (usize, usize) {
@@ -488,8 +480,7 @@ mod tests {
     };
 
     use super::{
-        cuentas_transferibles, puede_transferir_entre_cuentas, seleccionar_cuentas_para_deuda,
-        seleccionar_cuentas_por_defecto,
+        cuentas_transferibles, seleccionar_cuentas_para_deuda, seleccionar_cuentas_por_defecto,
     };
 
     #[test]
@@ -567,14 +558,6 @@ mod tests {
                 .all(|c| c.tipo != TipoCuenta::Inversion)
         );
         assert_eq!(seleccionar_cuentas_por_defecto(&transferibles), (0, 2));
-
-        // Con una sola cuenta operativa y una de inversión no se habilita Transferir.
-        let solo_banco_e_inversion = vec![
-            cuenta(1, "Banco COP", TipoCuenta::Banco, &cop),
-            cuenta(2, "Fondo COP", TipoCuenta::Inversion, &cop),
-        ];
-        assert!(!puede_transferir_entre_cuentas(&solo_banco_e_inversion));
-        assert!(puede_transferir_entre_cuentas(&cuentas_mixtas));
     }
 
     #[cfg(debug_assertions)]

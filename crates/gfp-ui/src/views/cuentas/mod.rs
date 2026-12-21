@@ -1,6 +1,7 @@
 mod formulario;
 
-use gfp_dominio::entidades::{Cuenta, TipoCuenta};
+use gfp_config::FormatoNumero;
+use gfp_dominio::entidades::Cuenta;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::scroll::ScrollableElement;
@@ -12,7 +13,7 @@ use crate::components::badges::{icono_tipo_cuenta, tag_tipo_cuenta};
 use crate::components::{EmptyState, PageHeader, RowActions};
 use crate::format::formatear_dinero;
 use crate::store::{AppStore, AppStoreEvent};
-use crate::views::movimientos::inversion::{abrir_dialog_inversion, puede_operar_cuenta_inversion};
+use crate::views::movimientos::inversion::abrir_dialog_inversion;
 
 use self::formulario::{abrir_dialog_cuenta, abrir_dialog_eliminar_cuenta};
 
@@ -35,8 +36,10 @@ impl CuentasView {
 
 impl Render for CuentasView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let cuentas = self.store.read(cx).cuentas().to_vec();
+        let store = self.store.read(cx);
+        let cuentas = store.cuentas();
         let total = cuentas.len();
+        let formato = store.formato_numero();
         let store_recargar = self.store.clone();
         let store_nueva = self.store.clone();
 
@@ -51,11 +54,16 @@ impl Render for CuentasView {
                 .flex_1()
                 .gap_3()
                 .overflow_y_scrollbar()
-                .children(
-                    cuentas
-                        .into_iter()
-                        .map(|cuenta| render_tarjeta_cuenta(store_lista.clone(), cuenta, cx)),
-                )
+                .children(cuentas.iter().map(|cuenta| {
+                    let puede_invertir = store.puede_operar_cuenta_inversion(cuenta);
+                    render_tarjeta_cuenta(
+                        store_lista.clone(),
+                        cuenta,
+                        formato,
+                        puede_invertir,
+                        cx,
+                    )
+                }))
                 .into_any_element()
         };
 
@@ -92,20 +100,19 @@ impl Render for CuentasView {
     }
 }
 
-fn render_tarjeta_cuenta(store: Entity<AppStore>, cuenta: Cuenta, cx: &App) -> impl IntoElement {
+fn render_tarjeta_cuenta(
+    store: Entity<AppStore>,
+    cuenta: &Cuenta,
+    formato: FormatoNumero,
+    puede_invertir: bool,
+    cx: &App,
+) -> impl IntoElement {
     let theme = cx.theme();
-    let (formato, puede_invertir) = {
-        let s = store.read(cx);
-        (
-            s.formato_numero(),
-            puede_operar_cuenta_inversion(s.cuentas(), &cuenta),
-        )
-    };
-    let accion_inversion = (cuenta.tipo == TipoCuenta::Inversion).then(|| {
-        let cuenta_id = cuenta.id;
+    let cuenta_id = cuenta.id;
+    let accion_inversion = cuenta.tipo.es_inversion().then(|| {
         let moneda_codigo = cuenta.moneda.codigo.clone();
         let store_invertir = store.clone();
-        Button::new(("cta-invertir", cuenta.id.0 as usize))
+        Button::new(("cta-invertir", cuenta_id.0 as usize))
             .debug_selector(move || format!("cta-invertir-{}", cuenta_id.0))
             .outline()
             .small()
@@ -121,8 +128,6 @@ fn render_tarjeta_cuenta(store: Entity<AppStore>, cuenta: Cuenta, cx: &App) -> i
                 abrir_dialog_inversion(store_invertir.clone(), Some(cuenta_id), window, cx);
             })
     });
-    let cuenta_editar = cuenta.clone();
-    let cuenta_eliminar = cuenta.clone();
     let store_editar = store.clone();
     let store_eliminar = store;
 
@@ -152,7 +157,7 @@ fn render_tarjeta_cuenta(store: Entity<AppStore>, cuenta: Cuenta, cx: &App) -> i
                         .overflow_hidden()
                         .whitespace_nowrap()
                         .text_ellipsis()
-                        .child(cuenta.nombre),
+                        .child(cuenta.nombre.clone()),
                 )
                 .child(tag_tipo_cuenta(&cuenta.tipo)),
         )
@@ -180,22 +185,16 @@ fn render_tarjeta_cuenta(store: Entity<AppStore>, cuenta: Cuenta, cx: &App) -> i
         )
         .when_some(accion_inversion, |el, btn| el.child(btn))
         .child(
-            RowActions::new("cta", cuenta.id.0 as usize)
+            RowActions::new("cta", cuenta_id.0 as usize)
                 .on_edit(move |window, cx| {
-                    abrir_dialog_cuenta(
-                        store_editar.clone(),
-                        Some(cuenta_editar.clone()),
-                        window,
-                        cx,
-                    );
+                    if let Some(actual) = store_editar.read(cx).cuenta(cuenta_id).cloned() {
+                        abrir_dialog_cuenta(store_editar.clone(), Some(actual), window, cx);
+                    }
                 })
                 .on_delete(move |window, cx| {
-                    abrir_dialog_eliminar_cuenta(
-                        store_eliminar.clone(),
-                        cuenta_eliminar.clone(),
-                        window,
-                        cx,
-                    );
+                    if let Some(actual) = store_eliminar.read(cx).cuenta(cuenta_id).cloned() {
+                        abrir_dialog_eliminar_cuenta(store_eliminar.clone(), actual, window, cx);
+                    }
                 }),
         );
 
