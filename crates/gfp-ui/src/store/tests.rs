@@ -675,3 +675,108 @@ fn store_indexa_deudas_en_cuotas_y_las_incluye_en_resumen_mas_alla_de_seis_meses
         assert_eq!(pres.movimientos_pendientes_excluidos, 1);
     });
 }
+
+#[gpui_kit::test]
+fn store_actualiza_disponibilidad_inversion_y_pagos_al_mutar_cuentas(cx: &mut TestAppContext) {
+    use super::cuentas::DisponibilidadInversion;
+
+    let (_tmp, store) = abrir_store_en_memoria(cx);
+
+    // Base vacía: sin inversiones ni transferencias posibles.
+    store.read_with(cx, |s, _| {
+        assert!(!s.puede_transferir());
+        assert_eq!(
+            s.disponibilidad_inversion(),
+            DisponibilidadInversion::SinCuentasInversion
+        );
+    });
+
+    // Tarjeta de crédito + inversión en la misma moneda no habilitan invertir, transferir ni pagar deuda.
+    let (cop, visa_id, fondo) = store.update(cx, |s, cx| {
+        let cop = s.crear_moneda("COP".into(), 0, cx).unwrap();
+        let visa = s
+            .crear_cuenta(
+                NuevaCuenta {
+                    nombre: "Visa".into(),
+                    tipo: TipoCuenta::TarjetaCredito,
+                    moneda: cop.clone(),
+                    saldo: 0,
+                },
+                cx,
+            )
+            .unwrap();
+        let fondo = s
+            .crear_cuenta(
+                NuevaCuenta {
+                    nombre: "ETF COP".into(),
+                    tipo: TipoCuenta::Inversion,
+                    moneda: cop.clone(),
+                    saldo: 0,
+                },
+                cx,
+            )
+            .unwrap();
+        (cop, visa.id, fondo)
+    });
+
+    store.read_with(cx, |s, _| {
+        assert!(!s.puede_transferir());
+        assert_eq!(
+            s.disponibilidad_inversion(),
+            DisponibilidadInversion::SinContraparteLiquida
+        );
+        assert!(!s.puede_operar_cuenta_inversion(&fondo));
+        assert!(!s.tiene_cuenta_operativa_para_pago(visa_id, &cop));
+    });
+
+    // Al añadir una cuenta líquida en la misma moneda se habilitan todas las operaciones.
+    let banco_id = store.update(cx, |s, cx| {
+        s.crear_cuenta(
+            NuevaCuenta {
+                nombre: "Banco".into(),
+                tipo: TipoCuenta::Banco,
+                moneda: cop.clone(),
+                saldo: 500_000,
+            },
+            cx,
+        )
+        .unwrap()
+        .id
+    });
+
+    store.read_with(cx, |s, _| {
+        assert!(s.puede_transferir());
+        assert_eq!(
+            s.disponibilidad_inversion(),
+            DisponibilidadInversion::Disponible
+        );
+        assert!(s.puede_operar_cuenta_inversion(&fondo));
+        assert!(s.tiene_cuenta_operativa_para_pago(visa_id, &cop));
+    });
+
+    // Eliminar la cuenta líquida revierte la disponibilidad en el índice.
+    store.update(cx, |s, cx| {
+        s.eliminar_cuenta(banco_id, cx).unwrap();
+    });
+    store.read_with(cx, |s, _| {
+        assert!(!s.puede_transferir());
+        assert_eq!(
+            s.disponibilidad_inversion(),
+            DisponibilidadInversion::SinContraparteLiquida
+        );
+        assert!(!s.puede_operar_cuenta_inversion(&fondo));
+        assert!(!s.tiene_cuenta_operativa_para_pago(visa_id, &cop));
+    });
+
+    // Cambiar de base de datos reinicia el resumen de cuentas.
+    store.update(cx, |s, cx| {
+        s.crear_base_datos("vacia", cx).unwrap();
+    });
+    store.read_with(cx, |s, _| {
+        assert!(!s.puede_transferir());
+        assert_eq!(
+            s.disponibilidad_inversion(),
+            DisponibilidadInversion::SinCuentasInversion
+        );
+    });
+}

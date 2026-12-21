@@ -284,6 +284,7 @@ impl Render for MovimientosView {
                     )
                     .action(
                         Button::new("mov-transferir")
+                            .debug_selector(|| "mov-transferir".into())
                             .outline()
                             .icon(IconName::ArrowLeftRight)
                             .label("Transferir")
@@ -692,5 +693,70 @@ mod tests {
             assert!(v.filtro_fechas.esta_vacio());
             assert_eq!(v.filtro_cuenta, None);
         });
+    }
+
+    #[gpui_kit::test]
+    fn acciones_transferir_e_invertir_respetan_disponibilidad_de_cuentas(cx: &mut TestAppContext) {
+        use gpui_kit::component::Root;
+        use gpui_kit::AppContext;
+
+        let (_tmp, store) = abrir_store_en_memoria(cx);
+        let cop = store.update(cx, |s, cx| {
+            let cop = s.crear_moneda("COP".into(), 0, cx).unwrap();
+            s.crear_cuenta(
+                NuevaCuenta {
+                    nombre: "Visa".into(),
+                    tipo: TipoCuenta::TarjetaCredito,
+                    moneda: cop.clone(),
+                    saldo: 0,
+                },
+                cx,
+            )
+            .unwrap();
+            s.crear_cuenta(
+                NuevaCuenta {
+                    nombre: "Fondo".into(),
+                    tipo: TipoCuenta::Inversion,
+                    moneda: cop.clone(),
+                    saldo: 0,
+                },
+                cx,
+            )
+            .unwrap();
+            cop
+        });
+
+        cx.update(gpui_kit::init);
+        let (_root, cx) = cx.add_window_view(|window, cx| {
+            let vista = cx.new(|cx| MovimientosView::new(store.clone(), cx));
+            Root::new(vista, window, cx)
+        });
+        cx.simulate_resize(size(px(1200.), px(900.)));
+        dibujar(cx);
+
+        // Con 1 operativa (Visa) + 1 inversión (Fondo): ambos botones están deshabilitados.
+        pulsar(cx, "mov-invertir");
+        assert!(cx.debug_bounds("inv-modo-aportar").is_none());
+        pulsar(cx, "mov-transferir");
+        assert!(cx.debug_bounds("dialog-form-guardar").is_none());
+
+        // Al añadir una cuenta de Banco en COP, tanto Invertir como Transferir se habilitan.
+        store.update(cx, |s, cx| {
+            s.crear_cuenta(
+                NuevaCuenta {
+                    nombre: "Banco".into(),
+                    tipo: TipoCuenta::Banco,
+                    moneda: cop,
+                    saldo: 500_000,
+                },
+                cx,
+            )
+            .unwrap();
+        });
+        dibujar(cx);
+
+        pulsar(cx, "mov-invertir");
+        assert!(cx.debug_bounds("inv-modo-aportar").is_some());
+        assert!(cx.debug_bounds("inv-modo-retirar").is_some());
     }
 }

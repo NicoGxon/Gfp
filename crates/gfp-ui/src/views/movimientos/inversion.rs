@@ -589,4 +589,124 @@ mod tests {
             assert_eq!(movs[3].descripcion, "Retiro desde Fondo S&P 500");
         });
     }
+
+    #[cfg(debug_assertions)]
+    #[gpui_kit::test]
+    fn seleccionar_inversion_actualiza_contraparte_y_rechaza_sin_liquida(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use gfp_dominio::entidades::NuevaCuenta;
+        use gpui_kit::component::Root;
+        use gpui_kit::AppContext;
+
+        use super::InversionForm;
+        use crate::components::dialogs::FormularioDialog;
+        use crate::test_support::abrir_store_en_memoria;
+
+        let (_tmp, store) = abrir_store_en_memoria(cx);
+        let (efectivo_id, banco_id, fondo_cop_1, fondo_cop_2, fondo_usd) =
+            store.update(cx, |s, cx| {
+                let cop = s.crear_moneda("COP".into(), 0, cx).unwrap();
+                let usd = s.crear_moneda("USD".into(), 2, cx).unwrap();
+                let efectivo = s
+                    .crear_cuenta(
+                        NuevaCuenta {
+                            nombre: "Efectivo".into(),
+                            tipo: TipoCuenta::Efectivo,
+                            moneda: cop.clone(),
+                            saldo: 200_000,
+                        },
+                        cx,
+                    )
+                    .unwrap();
+                let banco = s
+                    .crear_cuenta(
+                        NuevaCuenta {
+                            nombre: "Banco".into(),
+                            tipo: TipoCuenta::Banco,
+                            moneda: cop.clone(),
+                            saldo: 500_000,
+                        },
+                        cx,
+                    )
+                    .unwrap();
+                let fondo_cop_1 = s
+                    .crear_cuenta(
+                        NuevaCuenta {
+                            nombre: "CDT 1".into(),
+                            tipo: TipoCuenta::Inversion,
+                            moneda: cop.clone(),
+                            saldo: 0,
+                        },
+                        cx,
+                    )
+                    .unwrap();
+                let fondo_cop_2 = s
+                    .crear_cuenta(
+                        NuevaCuenta {
+                            nombre: "CDT 2".into(),
+                            tipo: TipoCuenta::Inversion,
+                            moneda: cop,
+                            saldo: 0,
+                        },
+                        cx,
+                    )
+                    .unwrap();
+                let fondo_usd = s
+                    .crear_cuenta(
+                        NuevaCuenta {
+                            nombre: "ETF USD".into(),
+                            tipo: TipoCuenta::Inversion,
+                            moneda: usd,
+                            saldo: 0,
+                        },
+                        cx,
+                    )
+                    .unwrap();
+                (
+                    efectivo.id,
+                    banco.id,
+                    fondo_cop_1.id,
+                    fondo_cop_2.id,
+                    fondo_usd.id,
+                )
+            });
+
+        cx.update(gpui_kit::init);
+        let (_root, cx) = cx.add_window_view(|window, cx| {
+            let vista = cx.new(|_| gpui_kit::Empty);
+            Root::new(vista, window, cx)
+        });
+
+        cx.update(|window, cx| {
+            let form = cx.new(|cx| InversionForm::new(store.clone(), Some(fondo_cop_1), window, cx));
+            form.update(cx, |f, cx| {
+                assert_eq!(f.inversion_id, Some(fondo_cop_1));
+                assert_eq!(f.liquida_id, Some(banco_id));
+
+                // Al cambiar a otra inversión en la misma moneda se conserva la líquida elegida.
+                f.liquida_id = Some(efectivo_id);
+                f.seleccionar_inversion(fondo_cop_2);
+                assert_eq!(f.inversion_id, Some(fondo_cop_2));
+                assert_eq!(f.liquida_id, Some(efectivo_id));
+
+                // Provocar un error de monto y cambiar a inversión en USD sin contraparte líquida.
+                f.operacion.establecer_monto("12.50".into(), window, cx);
+                assert!(f.guardar(cx).is_err());
+                assert!(f.operacion.tiene_errores());
+
+                f.seleccionar_inversion(fondo_usd);
+                assert_eq!(f.inversion_id, Some(fondo_usd));
+                assert_eq!(f.liquida_id, None);
+                assert!(!f.operacion.tiene_errores());
+
+                let err = f.guardar(cx).unwrap_err();
+                assert!(err.contains("USD"));
+
+                // Al volver a una inversión en COP selecciona Banco por defecto.
+                f.seleccionar_inversion(fondo_cop_1);
+                assert_eq!(f.liquida_id, Some(banco_id));
+            });
+        });
+    }
 }

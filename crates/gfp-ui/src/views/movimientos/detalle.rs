@@ -339,3 +339,91 @@ pub(super) fn abrir_dialog_detalle(
             ))
     });
 }
+
+#[cfg(all(test, debug_assertions))]
+mod tests {
+    use gfp_dominio::entidades::{
+        ClasificacionTransaccion, Dinero, DireccionFlujo, EstadoTransaccion, NaiveDate,
+        NuevaCuenta, TipoCuenta,
+    };
+    use gfp_dominio::servicios::movimiento_servicio::SolicitudMovimiento;
+    use gpui_kit::TestAppContext;
+
+    use super::preparar_contexto_detalle;
+    use crate::test_support::abrir_store_en_memoria;
+
+    #[gpui_kit::test]
+    fn preparar_contexto_detalle_excluye_cuentas_inversion_como_origen_de_pago(
+        cx: &mut TestAppContext,
+    ) {
+        let (_tmp, store) = abrir_store_en_memoria(cx);
+        let (cop, deuda) = store.update(cx, |s, cx| {
+            let cop = s.crear_moneda("COP".into(), 0, cx).unwrap();
+            let visa = s
+                .crear_cuenta(
+                    NuevaCuenta {
+                        nombre: "Visa".into(),
+                        tipo: TipoCuenta::TarjetaCredito,
+                        moneda: cop.clone(),
+                        saldo: 0,
+                    },
+                    cx,
+                )
+                .unwrap();
+            s.crear_cuenta(
+                NuevaCuenta {
+                    nombre: "CDT".into(),
+                    tipo: TipoCuenta::Inversion,
+                    moneda: cop.clone(),
+                    saldo: 1_000_000,
+                },
+                cx,
+            )
+            .unwrap();
+            let deuda = s
+                .registrar_movimiento(
+                    SolicitudMovimiento {
+                        cuenta_id: visa.id,
+                        categoria_id: None,
+                        fecha: NaiveDate::from_ymd_opt(2026, 12, 10).unwrap(),
+                        monto: Dinero {
+                            monto: 200_000,
+                            moneda: cop.clone(),
+                        },
+                        transaccion: ClasificacionTransaccion::Gasto,
+                        tipo: DireccionFlujo::Salida,
+                        descripcion: "Compra".into(),
+                        estado: EstadoTransaccion::Pendiente,
+                        cuotas_totales: Some(2),
+                    },
+                    cx,
+                )
+                .unwrap();
+            (cop, deuda)
+        });
+
+        // Solo con tarjeta e inversión en la misma moneda no se habilita el pago.
+        store.read_with(cx, |s, _| {
+            let ctx = preparar_contexto_detalle(s, &deuda);
+            assert!(!ctx.detalle_deuda.unwrap().puede_pagar);
+        });
+
+        // Al registrar una cuenta operativa en COP ya se puede pagar la deuda.
+        store.update(cx, |s, cx| {
+            s.crear_cuenta(
+                NuevaCuenta {
+                    nombre: "Banco".into(),
+                    tipo: TipoCuenta::Banco,
+                    moneda: cop,
+                    saldo: 500_000,
+                },
+                cx,
+            )
+            .unwrap();
+        });
+        store.read_with(cx, |s, _| {
+            let ctx = preparar_contexto_detalle(s, &deuda);
+            assert!(ctx.detalle_deuda.unwrap().puede_pagar);
+        });
+    }
+}
