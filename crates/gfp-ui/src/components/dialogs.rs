@@ -5,6 +5,7 @@ use gpui_kit::component::notification::Notification;
 use gpui_kit::component::{WindowExt, h_flex};
 use gpui_kit::*;
 
+use crate::components::ButtonEtiquetaExt;
 use crate::components::escala::rem_seguro;
 
 /// Anchos semánticos reutilizables para diálogos en unidades `rem`.
@@ -69,7 +70,7 @@ pub fn abrir_dialog_formulario<F: FormularioDialog>(
                     .child(
                         Button::new("dialog-form-cancelar")
                             .outline()
-                            .label("Cancelar")
+                            .etiqueta("Cancelar")
                             .on_click(|_, window, cx| {
                                 window.close_dialog(cx);
                             }),
@@ -78,7 +79,7 @@ pub fn abrir_dialog_formulario<F: FormularioDialog>(
                         Button::new("dialog-form-guardar")
                             .debug_selector(|| "dialog-form-guardar".into())
                             .primary()
-                            .label(accion)
+                            .etiqueta(accion)
                             .on_click(move |_, window, cx| {
                                 if confirmar_formulario(&form_click, window, cx) {
                                     window.close_dialog(cx);
@@ -120,7 +121,7 @@ pub fn abrir_dialog_confirmar_accion(
 
     window.open_dialog(cx, move |dialog, window, _cx| {
         let on_confirm = Rc::clone(&on_confirm);
-        let boton_confirmar = Button::new("dialog-confirm-ok").label(texto_confirmar.clone());
+        let boton_confirmar = Button::new("dialog-confirm-ok").etiqueta(texto_confirmar.clone());
         let boton_confirmar = match estilo {
             EstiloConfirmacion::Primario => boton_confirmar.primary(),
             EstiloConfirmacion::Peligro => boton_confirmar.danger(),
@@ -139,7 +140,7 @@ pub fn abrir_dialog_confirmar_accion(
                     .child(
                         Button::new("dialog-confirm-cancelar")
                             .outline()
-                            .label("Cancelar")
+                            .etiqueta("Cancelar")
                             .on_click(|_, window, cx| {
                                 window.close_dialog(cx);
                             }),

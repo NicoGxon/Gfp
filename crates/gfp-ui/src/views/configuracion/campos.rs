@@ -12,6 +12,7 @@ use gpui_kit::component::{Disableable, Sizable};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
+use crate::components::ButtonEtiquetaExt;
 use crate::components::escala::altura_maxima_menu;
 use crate::store::AppStore;
 
@@ -205,9 +206,9 @@ impl Campos {
                 .when(!vertical, |this| {
                     this.max_w(GeometriaConfiguracion::desde_ventana(window).max_ancho_selector)
                 })
-                .accessibility_label(format!("{titulo}: {etiqueta_actual}"))
                 .tooltip(etiqueta_actual.clone())
-                .label(etiqueta_actual)
+                .etiqueta_con_tamano(etiqueta_actual.clone(), options.size())
+                .accessibility_label(format!("{titulo}: {etiqueta_actual}"))
                 .dropdown_caret(true)
                 .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, window, _| {
                     construir_menu_selector(menu, window, &grupos_menu, &actual, &actualizar_menu)
@@ -321,7 +322,7 @@ pub(super) fn abrir_carpeta(titulo: &'static str, ruta: PathBuf) -> SettingItem 
                 .outline()
                 .small()
                 .icon(IconName::FolderOpen)
-                .label("Abrir carpeta")
+                .etiqueta("Abrir carpeta")
                 .on_click(move |_, _, cx| cx.open_with_system(&ruta))
         }),
     )

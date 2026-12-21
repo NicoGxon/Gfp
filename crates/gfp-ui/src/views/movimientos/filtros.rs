@@ -12,10 +12,11 @@ use gpui_kit::component::calendar::{Calendar, Date};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::scroll::ScrollableElement;
-use gpui_kit::component::{ActiveTheme, Selectable, Sizable, StyledExt, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, Selectable, Sizable, Size, StyledExt, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
+use crate::components::ButtonEtiquetaExt;
 use crate::components::escala::{altura_maxima_menu, limite_en_viewport, rem_seguro};
 use crate::components::form::desplegable;
 use crate::format::fecha_actual;
@@ -311,7 +312,7 @@ pub(super) fn render(vista: &MovimientosView, cx: &Context<MovimientosView>) -> 
                     .debug_selector(|| "mov-limpiar-filtros".into())
                     .ghost()
                     .small()
-                    .label("Limpiar filtros")
+                    .etiqueta("Limpiar filtros")
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.limpiar_filtros_manuales(window, cx);
                     })),
@@ -327,7 +328,7 @@ pub(super) fn render(vista: &MovimientosView, cx: &Context<MovimientosView>) -> 
                 Button::new("mov-quitar-filtro-mes")
                     .debug_selector(|| "mov-quitar-filtro-mes".into())
                     .outline()
-                    .label("Quitar filtro")
+                    .etiqueta("Quitar filtro")
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.filtro_mes = None;
                         cx.notify();
@@ -362,7 +363,7 @@ fn render_popover_categorias(
                     .outline()
                     .w_full()
                     .tooltip(tooltip)
-                    .label(etiqueta)
+                    .etiqueta(etiqueta)
                     .dropdown_caret(true),
             )
             .content(move |_, window, cx| {
@@ -415,7 +416,7 @@ fn render_popover_categorias(
                                         .debug_selector(|| "filtro-cat-limpiar".into())
                                         .ghost()
                                         .xsmall()
-                                        .label("Limpiar")
+                                        .etiqueta_con_tamano("Limpiar", Size::XSmall)
                                         .on_click(move |_, _, cx| {
                                             let _ = vista_limpiar.update(cx, |this, cx| {
                                                 this.filtro_categorias.limpiar();
@@ -584,7 +585,7 @@ fn render_popover_fechas(
                     .w_full()
                     .icon(IconName::Calendar)
                     .tooltip(tooltip)
-                    .label(etiqueta)
+                    .etiqueta(etiqueta)
                     .dropdown_caret(true),
             )
             .content(move |_, window, cx| {
@@ -621,7 +622,7 @@ fn render_popover_fechas(
                         .small()
                         .when(horizontal, |b| b.w_full())
                         .selected(filtro.esta_vacio())
-                        .label("Todas las fechas")
+                        .etiqueta("Todas las fechas")
                         .on_click(move |_, window, cx| {
                             let _ = vista_todas.update(cx, |this, cx| {
                                 this.limpiar_filtro_fechas(window, cx);
@@ -640,7 +641,7 @@ fn render_popover_fechas(
                             .small()
                             .when(horizontal, |b| b.w_full())
                             .selected(filtro.atajo == Some(atajo))
-                            .label(atajo.etiqueta())
+                            .etiqueta(atajo.etiqueta())
                             .on_click(move |_, window, cx| {
                                 let _ = vista_atajo.update(cx, |this, cx| {
                                     this.aplicar_atajo_fecha(atajo, fecha_actual(), window, cx);
@@ -698,7 +699,7 @@ fn render_popover_fechas(
                                         .debug_selector(|| "filtro-fecha-limpiar".into())
                                         .ghost()
                                         .xsmall()
-                                        .label("Limpiar")
+                                        .etiqueta_con_tamano("Limpiar", Size::XSmall)
                                         .on_click(move |_, window, cx| {
                                             let _ = vista_limpiar.update(cx, |this, cx| {
                                                 this.limpiar_filtro_fechas(window, cx);

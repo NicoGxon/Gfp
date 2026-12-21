@@ -15,6 +15,7 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
+use crate::components::ButtonEtiquetaExt;
 use crate::components::dialogs::{
     ANCHO_COMPACTO, FormularioDialog, abrir_dialog_confirmar, abrir_dialog_formulario,
 };
@@ -292,7 +293,7 @@ fn render_fila_database(
                             .outline()
                             .small()
                             .icon(IconName::Check)
-                            .label("Activar")
+                            .etiqueta("Activar")
                             .tooltip("Usar esta base de datos")
                             .on_click(move |_, window, cx| {
                                 let res = store_activar.update(cx, |s, cx| {
@@ -448,7 +449,7 @@ impl Render for CrearBaseDatosView {
                         Button::new("cfg-crear-db")
                             .primary()
                             .icon(IconName::Plus)
-                            .label("Crear")
+                            .etiqueta("Crear")
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.crear(window, cx);
                             })),

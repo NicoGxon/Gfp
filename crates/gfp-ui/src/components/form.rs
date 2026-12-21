@@ -4,6 +4,7 @@ use gpui_kit::component::{ActiveTheme, Selectable, StyledExt, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
+use crate::components::ButtonEtiquetaExt;
 use crate::components::escala::{altura_maxima_menu, rem_seguro};
 
 /// La selección se identifica por su valor, no por el texto visible.
@@ -25,7 +26,7 @@ pub fn desplegable<T: 'static, V: Clone + PartialEq + 'static>(
         .outline()
         .w_full()
         .tooltip(etiqueta.clone())
-        .label(etiqueta)
+        .etiqueta(etiqueta)
         .dropdown_caret(true)
         .dropdown_menu(move |mut menu, window, _| {
             let rem = rem_seguro(window.rem_size());
@@ -120,6 +121,6 @@ pub fn toggle_button(
         .selected(seleccionado)
         .compact()
         .when_some(icono, |b, ic| b.icon(ic))
-        .label(etiqueta)
+        .etiqueta(etiqueta)
         .on_click(on_click)
 }

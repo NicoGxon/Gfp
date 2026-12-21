@@ -7,7 +7,7 @@ use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::{Icon, v_flex};
 use gpui_kit::*;
 
-use crate::components::PageHeader;
+use crate::components::{ButtonEtiquetaExt, PageHeader};
 use crate::store::{AppStore, AppStoreEvent};
 
 use self::categorias::{abrir_dialog_categoria, render_lista_categorias};
@@ -84,7 +84,7 @@ impl Render for CatalogosView {
                         Button::new("catalogos-recargar")
                             .outline()
                             .icon(IconName::RefreshCw)
-                            .label("Recargar")
+                            .etiqueta("Recargar")
                             .on_click(move |_, _, cx| {
                                 store_recargar.update(cx, |s, cx| s.recargar(cx));
                             }),
@@ -93,7 +93,7 @@ impl Render for CatalogosView {
                         Button::new("catalogos-nuevo")
                             .primary()
                             .icon(IconName::Plus)
-                            .label(tab_activa.etiqueta_nuevo())
+                            .etiqueta(tab_activa.etiqueta_nuevo())
                             .on_click(move |_, window, cx| match tab_activa {
                                 TabCatalogo::Categorias => {
                                     abrir_dialog_categoria(store_nuevo.clone(), None, window, cx);

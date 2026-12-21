@@ -14,7 +14,7 @@ use gpui_kit::*;
 
 use crate::components::filtros::{selector_moneda, selector_periodo};
 use crate::components::form::error_banner;
-use crate::components::{EmptyState, PageHeader};
+use crate::components::{ButtonEtiquetaExt, EmptyState, PageHeader};
 use crate::format::fecha_actual;
 use crate::store::{AppStore, AppStoreEvent};
 
@@ -90,7 +90,7 @@ impl Render for ResumenView {
                         Button::new("resumen-recargar")
                             .outline()
                             .icon(IconName::RefreshCw)
-                            .label("Recargar")
+                            .etiqueta("Recargar")
                             .on_click(move |_, _, cx| {
                                 store_ref.update(cx, |s, cx| s.recargar(cx));
                             }),
@@ -101,7 +101,7 @@ impl Render for ResumenView {
                                 .debug_selector(|| "resumen-invertir".into())
                                 .outline()
                                 .icon(IconName::TrendingUp)
-                                .label("Invertir")
+                                .etiqueta("Invertir")
                                 .when_some(
                                     disponibilidad_inv.motivo_no_disponible(),
                                     |b, motivo| b.disabled(true).tooltip(motivo),
@@ -121,7 +121,7 @@ impl Render for ResumenView {
                             Button::new("resumen-nuevo")
                                 .primary()
                                 .icon(IconName::Plus)
-                                .label("Nuevo movimiento")
+                                .etiqueta("Nuevo movimiento")
                                 .on_click(move |_, window, cx| {
                                     super::movimientos::formulario::abrir_dialog_movimiento(
                                         store_nuevo.clone(),

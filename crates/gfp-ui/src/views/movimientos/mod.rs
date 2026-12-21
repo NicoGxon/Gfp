@@ -16,7 +16,7 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use crate::components::escala::sincronizar_por_ancho_util;
-use crate::components::{EmptyState, PageHeader};
+use crate::components::{ButtonEtiquetaExt, EmptyState, PageHeader};
 use crate::format::{etiqueta_pago_deuda, formatear_dinero, subtitulo_progreso_deuda};
 use crate::store::{AppStore, AppStoreEvent};
 
@@ -277,7 +277,7 @@ impl Render for MovimientosView {
                         Button::new("mov-recargar")
                             .outline()
                             .icon(IconName::RefreshCw)
-                            .label("Recargar")
+                            .etiqueta("Recargar")
                             .on_click(move |_, _, cx| {
                                 store_recargar.update(cx, |s, cx| s.recargar(cx));
                             }),
@@ -287,7 +287,7 @@ impl Render for MovimientosView {
                             .debug_selector(|| "mov-transferir".into())
                             .outline()
                             .icon(IconName::ArrowLeftRight)
-                            .label("Transferir")
+                            .etiqueta("Transferir")
                             .when(!puede_transferir, |b| {
                                 b.disabled(true).tooltip(
                                     "Registra dos cuentas operativas (no inversión) para transferir",
@@ -302,7 +302,7 @@ impl Render for MovimientosView {
                             .debug_selector(|| "mov-invertir".into())
                             .outline()
                             .icon(IconName::TrendingUp)
-                            .label("Invertir")
+                            .etiqueta("Invertir")
                             .when_some(motivo_inversion, |b, motivo| {
                                 b.disabled(true).tooltip(motivo)
                             })
@@ -314,7 +314,7 @@ impl Render for MovimientosView {
                         Button::new("mov-nuevo")
                             .primary()
                             .icon(IconName::Plus)
-                            .label("Nuevo movimiento")
+                            .etiqueta("Nuevo movimiento")
                             .when(store.cuentas().is_empty(), |b| {
                                 b.disabled(true).tooltip("Crea una cuenta primero")
                             })

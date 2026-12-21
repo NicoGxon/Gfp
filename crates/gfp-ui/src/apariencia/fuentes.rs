@@ -4,6 +4,8 @@ use gpui_kit::{App, Pixels, font, px};
 
 const TAMANO_MEDICION: Pixels = px(16.);
 const TOLERANCIA_MONO: f32 = 0.01;
+const UMBRAL_DESPLAZAMIENTO_OPTICO_EM: f32 = 0.01;
+const MAX_DESPLAZAMIENTO_OPTICO_EM: f32 = 0.25;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum TipoFuente {
@@ -69,6 +71,51 @@ fn clasificar_por_avances(mut avance: impl FnMut(char) -> Option<f32>) -> Option
     }
 }
 
+/// Calcula el desplazamiento vertical óptico (en unidades `em`) necesario para
+/// centrar las mayúsculas de `familia` dentro de controles de una sola línea.
+///
+/// GPUI centra cada línea usando `ascent + descent`, lo que sube visualmente el
+/// texto en fuentes cuyas métricas dejan poco o ningún margen sobre `cap_height`
+/// (por ejemplo fuentes PostScript/URW Base35 como URW Gothic).
+pub(super) fn desplazamiento_optico_em(familia: &str, cx: &App) -> f32 {
+    let text_system = cx.text_system();
+    let id = text_system.resolve_font(&font(familia.to_owned()));
+    let ascent = f32::from(text_system.ascent(id, TAMANO_MEDICION));
+    let descent = f32::from(text_system.descent(id, TAMANO_MEDICION));
+    let cap_height = f32::from(text_system.cap_height(id, TAMANO_MEDICION));
+    desplazamiento_optico_em_desde_metricas(
+        ascent,
+        descent,
+        cap_height,
+        f32::from(TAMANO_MEDICION),
+    )
+}
+
+fn desplazamiento_optico_em_desde_metricas(
+    ascent: f32,
+    descent: f32,
+    cap_height: f32,
+    tamano: f32,
+) -> f32 {
+    if !tamano.is_finite()
+        || tamano <= 0.0
+        || !ascent.is_finite()
+        || ascent <= 0.0
+        || !descent.is_finite()
+        || !cap_height.is_finite()
+        || cap_height <= 0.0
+    {
+        return 0.0;
+    }
+
+    let desplazamiento = (cap_height + descent.abs() - ascent) / (2.0 * tamano);
+    if desplazamiento < UMBRAL_DESPLAZAMIENTO_OPTICO_EM {
+        0.0
+    } else {
+        desplazamiento.min(MAX_DESPLAZAMIENTO_OPTICO_EM)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -131,5 +178,42 @@ mod tests {
             _ => Some(8.0),
         });
         assert_eq!(invalida, None);
+    }
+
+    #[test]
+    fn desplazamiento_optico_compensa_fuentes_sin_margen_superior_y_respeta_modernas() {
+        // URW Gothic (UPM=1000: ascent=739, descent=-261, cap_height=739) -> +0.1305 em.
+        let urw = desplazamiento_optico_em_desde_metricas(739.0, -261.0, 739.0, 1000.0);
+        assert!((urw - 0.1305).abs() < 1e-4, "esperado ~0.1305, obtuvo {urw}");
+
+        // También tolera `descent` positivo si otra plataforma cambia la convención de signo.
+        let urw_pos = desplazamiento_optico_em_desde_metricas(739.0, 261.0, 739.0, 1000.0);
+        assert!((urw_pos - urw).abs() < 1e-6);
+
+        // Adwaita Sans (UPM=2048: ascent=1984, descent=-494, cap_height=1490) -> 0.
+        assert_eq!(
+            desplazamiento_optico_em_desde_metricas(1984.0, -494.0, 1490.0, 2048.0),
+            0.0
+        );
+
+        // Noto Sans (UPM=1000: ascent=1069, descent=-293, cap_height=714) -> 0 (no sube el texto).
+        assert_eq!(
+            desplazamiento_optico_em_desde_metricas(1069.0, -293.0, 714.0, 1000.0),
+            0.0
+        );
+
+        // Sin cap_height o con valores inválidos devuelve 0; valores extremos se acotan.
+        assert_eq!(
+            desplazamiento_optico_em_desde_metricas(800.0, -200.0, 0.0, 1000.0),
+            0.0
+        );
+        assert_eq!(
+            desplazamiento_optico_em_desde_metricas(f32::NAN, -200.0, 700.0, 1000.0),
+            0.0
+        );
+        assert_eq!(
+            desplazamiento_optico_em_desde_metricas(500.0, -400.0, 900.0, 1000.0),
+            MAX_DESPLAZAMIENTO_OPTICO_EM
+        );
     }
 }

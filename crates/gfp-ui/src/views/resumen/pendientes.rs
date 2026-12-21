@@ -6,6 +6,7 @@ use gpui_kit::component::{ActiveTheme, Disableable, Sizable, h_flex, v_flex};
 use gpui_kit::*;
 
 use super::{FiltroMensual, FiltroMovimientos, ResumenEvent, ResumenView, fila_metrica, panel};
+use crate::components::ButtonEtiquetaExt;
 use crate::components::badges::color_diferencia_presupuesto;
 use crate::format::formatear_diferencia_con_signo;
 
@@ -31,7 +32,7 @@ pub(super) fn render(
         .outline()
         .small()
         .icon(IconName::ArrowLeftRight)
-        .label("Ver pendientes")
+        .etiqueta("Ver pendientes")
         .disabled(cantidad_pendientes == 0)
         .on_click(cx.listener(move |_, _, _, cx| cx.emit(ir_pendientes.clone())));
 

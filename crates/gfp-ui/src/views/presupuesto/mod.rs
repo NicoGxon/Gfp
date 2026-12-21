@@ -13,7 +13,7 @@ use gpui_kit::*;
 use crate::components::escala::sincronizar_por_ancho_util;
 use crate::components::filtros::{selector_moneda, selector_periodo};
 use crate::components::form::{error_banner, segmentos, toggle_button};
-use crate::components::{EmptyState, PageHeader, StatCard};
+use crate::components::{ButtonEtiquetaExt, EmptyState, PageHeader, StatCard};
 use crate::format::{
     fecha_actual, formatear_diferencia_con_signo, formatear_dinero, formatear_periodo,
     mensaje_pendientes_excluidos, periodo_actual, resumen_meta_flujo,
@@ -191,7 +191,7 @@ impl Render for PresupuestoView {
                 Button::new("pres-recargar")
                     .outline()
                     .icon(IconName::RefreshCw)
-                    .label("Recargar")
+                    .etiqueta("Recargar")
                     .on_click(move |_, _, cx| {
                         store_recargar.update(cx, |s, cx| s.recargar(cx));
                     }),
@@ -202,7 +202,7 @@ impl Render for PresupuestoView {
                     Button::new("pres-copiar-mes")
                         .outline()
                         .icon(IconName::Copy)
-                        .label("Copiar mes anterior")
+                        .etiqueta("Copiar mes anterior")
                         .on_click(move |_, window, cx| {
                             abrir_dialog_copiar_mes(
                                 store_copiar.clone(),
@@ -221,7 +221,7 @@ impl Render for PresupuestoView {
                     Button::new("pres-asignar")
                         .primary()
                         .icon(IconName::Plus)
-                        .label("Asignar presupuesto")
+                        .etiqueta("Asignar presupuesto")
                         .on_click(move |_, window, cx| {
                             abrir_dialog_presupuesto(
                                 store_asignar.clone(),

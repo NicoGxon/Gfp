@@ -8,6 +8,7 @@ use gpui_kit::component::setting::{SettingField, SettingItem, SettingPage};
 use gpui_kit::component::{ActiveTheme, Sizable};
 use gpui_kit::*;
 
+use crate::components::ButtonEtiquetaExt;
 use crate::components::escala::{altura_maxima_menu, rem_seguro};
 use crate::store::{AppStore, AppStoreEvent};
 
@@ -172,7 +173,7 @@ impl Render for SelectorMoneda {
             .outline()
             .small()
             .min_w(rems(7.5))
-            .label(actual.clone())
+            .etiqueta(actual.clone())
             .dropdown_caret(true)
             .dropdown_menu(move |mut menu, window, _| {
                 let rem = rem_seguro(window.rem_size());

@@ -5,11 +5,19 @@ mod temas;
 use std::rc::Rc;
 
 use gfp_config::{AparienciaConfig, DirectorioApp};
+use gpui_kit::component::ActiveTheme;
 use gpui_kit::component::theme::Theme;
-use gpui_kit::{App, BorrowAppContext, px};
+use gpui_kit::{App, BorrowAppContext, Global, SharedString, px};
 
 pub(crate) use catalogo::CatalogoApariencia;
 pub(crate) use temas::TemaDisponible;
+
+struct AjusteOpticoFuenteUi {
+    familia: SharedString,
+    desplazamiento_em: f32,
+}
+
+impl Global for AjusteOpticoFuenteUi {}
 
 pub(crate) fn inicializar(directorio: &DirectorioApp, config: &AparienciaConfig, cx: &mut App) {
     let mut catalogo = CatalogoApariencia::new(cx);
@@ -20,6 +28,28 @@ pub(crate) fn inicializar(directorio: &DirectorioApp, config: &AparienciaConfig,
 
 pub(crate) fn actualizar_catalogo(directorio: &DirectorioApp, cx: &mut App) {
     cx.update_global(|catalogo: &mut CatalogoApariencia, cx| catalogo.actualizar(directorio, cx));
+}
+
+/// Devuelve el desplazamiento óptico vertical (en `em`) para la fuente UI activa.
+/// Reutiliza el valor en caché calculado al aplicar apariencia y solo consulta al
+/// motor de texto si la familia activa cambió fuera del flujo estándar.
+pub(crate) fn desplazamiento_optico_em(cx: &App) -> f32 {
+    let familia = &cx.theme().font_family;
+    if let Some(ajuste) = cx.try_global::<AjusteOpticoFuenteUi>()
+        && ajuste.familia == *familia
+    {
+        return ajuste.desplazamiento_em;
+    }
+    fuentes::desplazamiento_optico_em(familia, cx)
+}
+
+#[cfg(test)]
+pub(crate) fn establecer_desplazamiento_optico_prueba(desplazamiento_em: f32, cx: &mut App) {
+    let familia = cx.theme().font_family.clone();
+    cx.set_global(AjusteOpticoFuenteUi {
+        familia,
+        desplazamiento_em,
+    });
 }
 
 pub(crate) fn aplicar_apariencia(config: &AparienciaConfig, cx: &mut App) {
@@ -45,6 +75,12 @@ pub(crate) fn aplicar_apariencia(config: &AparienciaConfig, cx: &mut App) {
     tema.notification.placement = gpui_kit::Anchor::TopCenter;
     tema.radius = px(radio);
     tema.radius_lg = px(grande);
+    let familia_ui = tema.font_family.clone();
+    let desplazamiento_em = fuentes::desplazamiento_optico_em(&familia_ui, cx);
+    cx.set_global(AjusteOpticoFuenteUi {
+        familia: familia_ui,
+        desplazamiento_em,
+    });
     instalar_tema(tema, cx);
 }
 

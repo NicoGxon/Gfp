@@ -5,6 +5,7 @@ use gpui_kit::component::{Sizable, h_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
+use crate::components::ButtonEtiquetaExt;
 use crate::components::form::desplegable;
 use crate::format::nombre_mes;
 
@@ -107,7 +108,7 @@ pub fn selector_periodo<T: 'static>(
                     .debug_selector(|| "mes-actual".into())
                     .ghost()
                     .small()
-                    .label("Hoy")
+                    .etiqueta("Hoy")
                     .tooltip("Volver al mes actual")
                     .on_click(cambiar(hoy)),
             )

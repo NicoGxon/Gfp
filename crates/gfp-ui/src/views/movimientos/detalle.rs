@@ -8,6 +8,7 @@ use gpui_kit::component::{ActiveTheme, StyledExt, WindowExt, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
+use crate::components::ButtonEtiquetaExt;
 use crate::components::badges::barra_progreso;
 use crate::components::dialogs::ANCHO_DETALLE;
 use crate::components::escala::rem_seguro;
@@ -220,7 +221,7 @@ fn render_footer_detalle(puede_pagar: bool, store: Entity<AppStore>, mov: Movimi
             .child(
                 Button::new("mov-detalle-cerrar")
                     .outline()
-                    .label("Cerrar")
+                    .etiqueta("Cerrar")
                     .on_click(|_, window, cx| {
                         window.close_dialog(cx);
                     }),
@@ -229,7 +230,7 @@ fn render_footer_detalle(puede_pagar: bool, store: Entity<AppStore>, mov: Movimi
                 Button::new("mov-detalle-pagar")
                     .primary()
                     .icon(IconName::ArrowLeftRight)
-                    .label("Registrar pago")
+                    .etiqueta("Registrar pago")
                     .on_click(move |_, window, cx| {
                         window.close_dialog(cx);
                         abrir_dialog_pago_deuda(store.clone(), mov.clone(), window, cx);
@@ -239,7 +240,7 @@ fn render_footer_detalle(puede_pagar: bool, store: Entity<AppStore>, mov: Movimi
         h_flex().w_full().justify_end().child(
             Button::new("mov-detalle-cerrar")
                 .primary()
-                .label("Cerrar")
+                .etiqueta("Cerrar")
                 .on_click(|_, window, cx| {
                     window.close_dialog(cx);
                 }),

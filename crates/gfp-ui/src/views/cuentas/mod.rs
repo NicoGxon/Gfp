@@ -10,7 +10,7 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use crate::components::badges::{icono_tipo_cuenta, tag_tipo_cuenta};
-use crate::components::{EmptyState, PageHeader, RowActions};
+use crate::components::{ButtonEtiquetaExt, EmptyState, PageHeader, RowActions};
 use crate::format::formatear_dinero;
 use crate::store::{AppStore, AppStoreEvent};
 use crate::views::movimientos::inversion::abrir_dialog_inversion;
@@ -81,7 +81,7 @@ impl Render for CuentasView {
                         Button::new("cuentas-recargar")
                             .outline()
                             .icon(IconName::RefreshCw)
-                            .label("Recargar")
+                            .etiqueta("Recargar")
                             .on_click(move |_, _, cx| {
                                 store_recargar.update(cx, |s, cx| s.recargar(cx));
                             }),
@@ -90,7 +90,7 @@ impl Render for CuentasView {
                         Button::new("cuentas-nueva")
                             .primary()
                             .icon(IconName::Plus)
-                            .label("Nueva cuenta")
+                            .etiqueta("Nueva cuenta")
                             .on_click(move |_, window, cx| {
                                 abrir_dialog_cuenta(store_nueva.clone(), None, window, cx);
                             }),
@@ -117,7 +117,7 @@ fn render_tarjeta_cuenta(
             .outline()
             .small()
             .icon(IconName::TrendingUp)
-            .label("Invertir")
+            .etiqueta("Invertir")
             .when(!puede_invertir, |b| {
                 b.disabled(true).tooltip(format!(
                     "Registra una cuenta de Banco o Efectivo en {moneda_codigo} para aportar o retirar"

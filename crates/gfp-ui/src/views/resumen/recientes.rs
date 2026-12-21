@@ -6,7 +6,7 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use super::{FiltroMensual, FiltroMovimientos, ResumenEvent, ResumenView};
-use crate::components::EmptyState;
+use crate::components::{ButtonEtiquetaExt, EmptyState};
 use crate::components::badges::{tag_clasificacion, tag_estado};
 use crate::format::formatear_dinero;
 use crate::store::AppStore;
@@ -57,7 +57,7 @@ pub(super) fn render(
                     .debug_selector(|| "resumen-ver-todos".into())
                     .outline()
                     .small()
-                    .label("Ver todos")
+                    .etiqueta("Ver todos")
                     .icon(IconName::ChevronRight)
                     .on_click(cx.listener(move |_, _, _, cx| {
                         cx.emit(ResumenEvent::IrAMovimientos(filtro.clone()));

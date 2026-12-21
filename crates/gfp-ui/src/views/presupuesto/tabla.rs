@@ -4,11 +4,11 @@ use gfp_dominio::entidades::{
     PeriodoMensual, Presupuesto, TotalesFlujoPresupuesto,
 };
 use gpui_kit::component::button::Button;
-use gpui_kit::component::{ActiveTheme, Sizable, StyledExt, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, Sizable, Size, StyledExt, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
-use crate::components::RowActions;
+use crate::components::{ButtonEtiquetaExt, RowActions};
 use crate::components::badges::{
     barra_progreso_presupuesto, color_diferencia_presupuesto, tag_estado_presupuesto, tag_flujo,
 };
@@ -303,7 +303,7 @@ fn render_fila_partida(
         Button::new(("pres-asignar-cat", cat_id.0 as usize))
             .outline()
             .xsmall()
-            .label("Asignar")
+            .etiqueta_con_tamano("Asignar", Size::XSmall)
             .on_click(move |_, window, cx| {
                 abrir_dialog_presupuesto(
                     store_asignar.clone(),

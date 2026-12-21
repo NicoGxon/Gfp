@@ -11,6 +11,7 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use super::{FiltroMensual, ResumenEvent, ResumenView, fila_metrica, panel};
+use crate::components::ButtonEtiquetaExt;
 use crate::components::badges::{barra_progreso_presupuesto, color_diferencia_presupuesto};
 use crate::components::form::error_banner;
 use crate::format::{
@@ -35,7 +36,7 @@ pub(super) fn render(
         .outline()
         .small()
         .icon(IconName::ChartPie)
-        .label(etiqueta_presupuesto)
+        .etiqueta(etiqueta_presupuesto)
         .on_click(cx.listener(move |_, _, _, cx| cx.emit(ir_presupuesto.clone())));
     let cuerpo = match presupuesto {
         Ok(p) => ejecucion(p, formato, cx),
