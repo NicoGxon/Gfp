@@ -1,6 +1,5 @@
-use super::campos::CamposOperacion;
+use super::campos::{CamposOperacion, etiqueta_cuenta};
 use crate::components::form::{desplegable, fila_campos, segmentos};
-use chrono::Local;
 use gfp_dominio::entidades::{
     Categoria, CategoriaId, ClasificacionTransaccion, Cuenta, Dinero, DireccionFlujo,
     EstadoTransaccion, Movimiento, MovimientoId, TipoCuenta,
@@ -16,7 +15,9 @@ use crate::components::dialogs::{
     ANCHO_FORMULARIO, FormularioDialog, abrir_dialog_confirmar, abrir_dialog_formulario,
 };
 use crate::components::form::{error_banner, form_field, toggle_button};
-use crate::format::{formatear_dinero, formatear_monto_editable, parsear_cuotas_opcional};
+use crate::format::{
+    fecha_actual, formatear_dinero, formatear_monto_editable, parsear_cuotas_opcional,
+};
 use crate::store::AppStore;
 
 pub struct MovimientoForm {
@@ -65,9 +66,7 @@ impl MovimientoForm {
             .map(|m| m.estado.clone())
             .unwrap_or(EstadoTransaccion::Completado);
 
-        let fecha_inicial = inicial
-            .map(|m| m.fecha)
-            .unwrap_or_else(|| Local::now().date_naive());
+        let fecha_inicial = inicial.map(|m| m.fecha).unwrap_or_else(fecha_actual);
 
         let monto_inicial = inicial
             .map(|m| {
@@ -178,7 +177,7 @@ impl MovimientoForm {
             .cuentas
             .iter()
             .enumerate()
-            .map(|(idx, cuenta)| (idx, format!("{} ({})", cuenta.nombre, cuenta.moneda.codigo)))
+            .map(|(idx, cuenta)| (idx, etiqueta_cuenta(cuenta)))
             .collect();
         desplegable(
             "mov-cuenta",
@@ -333,10 +332,7 @@ impl FormularioDialog for MovimientoForm {
 
 impl Render for MovimientoForm {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let etiqueta_monto = match self.cuentas.get(self.cuenta_idx) {
-            Some(c) => format!("Monto ({})", c.moneda.codigo),
-            None => "Monto".to_string(),
-        };
+        let moneda = self.cuentas.get(self.cuenta_idx).map(|c| &c.moneda);
 
         v_flex()
             .gap_3()
@@ -352,7 +348,7 @@ impl Render for MovimientoForm {
                     cx,
                 ),
             ))
-            .child(self.operacion.fila(etiqueta_monto, cx))
+            .child(self.operacion.fila_para_moneda(moneda, cx))
             .when(self.admite_cuotas(), |el| {
                 el.child(self.render_campo_cuotas(cx))
             })

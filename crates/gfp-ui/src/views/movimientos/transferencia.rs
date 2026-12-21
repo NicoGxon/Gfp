@@ -1,5 +1,4 @@
-use super::campos::CamposOperacion;
-use chrono::Local;
+use super::campos::{CamposOperacion, etiqueta_cuenta, texto_saldo_cuenta};
 use gfp_config::FormatoNumero;
 use gfp_dominio::entidades::{Cuenta, Movimiento, MovimientoId, ProgresoDeuda, TipoCuenta};
 use gfp_dominio::servicios::transferencia_servicio::SolicitudTransferencia;
@@ -11,7 +10,8 @@ use gpui_kit::*;
 use crate::components::dialogs::{ANCHO_FORMULARIO, FormularioDialog, abrir_dialog_formulario};
 use crate::components::form::{desplegable, error_banner, fila_campos, form_field};
 use crate::format::{
-    etiqueta_conteo_pagos, formatear_dinero, formatear_monto_editable, sugerir_descripcion_pago,
+    etiqueta_conteo_pagos, fecha_actual, formatear_dinero, formatear_monto_editable,
+    sugerir_descripcion_pago,
 };
 use crate::store::AppStore;
 
@@ -71,13 +71,7 @@ impl TransferenciaForm {
             }
         };
 
-        let operacion = CamposOperacion::new(
-            Local::now().date_naive(),
-            monto_inicial,
-            formato_cfg,
-            window,
-            cx,
-        );
+        let operacion = CamposOperacion::new(fecha_actual(), monto_inicial, formato_cfg, window, cx);
 
         let descripcion_input = cx.new(|cx| {
             let mut state =
@@ -141,7 +135,7 @@ impl TransferenciaForm {
             .cuentas
             .iter()
             .enumerate()
-            .map(|(idx, cuenta)| (idx, format!("{} ({})", cuenta.nombre, cuenta.moneda.codigo)))
+            .map(|(idx, cuenta)| (idx, etiqueta_cuenta(cuenta)))
             .collect();
         desplegable(
             id_prefix,
@@ -247,13 +241,13 @@ fn seleccionar_cuentas_para_deuda(cuentas: &[Cuenta], deuda: &Movimiento) -> (us
         .iter()
         .position(|c| {
             c.id != deuda.cuenta_id
-                && c.moneda == deuda.monto.moneda
-                && c.tipo != TipoCuenta::TarjetaCredito
+                && c.misma_moneda(&deuda.monto.moneda)
+                && c.tipo.es_liquida()
         })
         .or_else(|| {
             cuentas
                 .iter()
-                .position(|c| c.id != deuda.cuenta_id && c.moneda == deuda.monto.moneda)
+                .position(|c| c.id != deuda.cuenta_id && c.misma_moneda(&deuda.monto.moneda))
         })
         .unwrap_or(0);
     (origen_idx, destino_idx)
@@ -265,7 +259,7 @@ fn seleccionar_cuentas_por_defecto(cuentas: &[Cuenta]) -> (usize, usize) {
         .and_then(|origen| {
             cuentas
                 .iter()
-                .position(|c| c.id != origen.id && c.moneda == origen.moneda)
+                .position(|c| c.id != origen.id && c.misma_moneda(&origen.moneda))
         })
         .unwrap_or(usize::from(cuentas.len() > 1));
     (0, destino_idx)
@@ -333,7 +327,7 @@ impl FormularioDialog for TransferenciaForm {
         if origen.id == destino.id {
             return Err("Elige una cuenta de destino distinta de la de origen.".into());
         }
-        if origen.moneda.codigo != destino.moneda.codigo {
+        if !origen.misma_moneda(&destino.moneda) {
             return Err("Las cuentas deben tener la misma moneda.".into());
         }
 
@@ -392,19 +386,7 @@ impl Render for TransferenciaForm {
                 .into_any_element();
         }
         let formato = self.store.read(cx).formato_numero();
-        let saldo = |cuenta: &Cuenta| {
-            div()
-                .text_sm()
-                .text_color(cx.theme().muted_foreground)
-                .child(format!(
-                    "Saldo: {}",
-                    formatear_dinero(cuenta.saldo, &cuenta.moneda, formato)
-                ))
-        };
-        let etiqueta_monto = match self.cuentas.get(self.origen_idx) {
-            Some(c) => format!("Monto ({})", c.moneda.codigo),
-            None => "Monto".to_string(),
-        };
+        let moneda_origen = self.cuentas.get(self.origen_idx).map(|c| &c.moneda);
         let selector_deuda = self
             .cuentas
             .get(self.destino_idx)
@@ -420,7 +402,7 @@ impl Render for TransferenciaForm {
                         self.render_selector_cuentas("trf-origen", self.origen_idx, true, cx),
                         cx,
                     ))
-                    .child(saldo(&self.cuentas[self.origen_idx])),
+                    .child(texto_saldo_cuenta(&self.cuentas[self.origen_idx], formato, cx)),
                 v_flex()
                     .gap_1()
                     .child(form_field(
@@ -428,10 +410,10 @@ impl Render for TransferenciaForm {
                         self.render_selector_cuentas("trf-destino", self.destino_idx, false, cx),
                         cx,
                     ))
-                    .child(saldo(&self.cuentas[self.destino_idx])),
+                    .child(texto_saldo_cuenta(&self.cuentas[self.destino_idx], formato, cx)),
             ))
             .when_some(selector_deuda, |el, selector| el.child(selector))
-            .child(self.operacion.fila(etiqueta_monto, cx))
+            .child(self.operacion.fila_para_moneda(moneda_origen, cx))
             .child(form_field(
                 "Descripción",
                 Input::new(&self.descripcion_input),

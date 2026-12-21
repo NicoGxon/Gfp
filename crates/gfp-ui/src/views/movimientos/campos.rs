@@ -1,15 +1,16 @@
 use chrono::NaiveDate;
-use gfp_config::FormatoConfig;
-use gfp_dominio::entidades::Moneda;
+use gfp_config::{FormatoConfig, FormatoNumero};
+use gfp_dominio::entidades::{Cuenta, Moneda};
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::{ActiveTheme, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use crate::components::{fecha::CampoFecha, form::form_field, money_input::campo_monto};
-use crate::format::parsear_monto;
+use crate::format::{formatear_dinero, parsear_monto};
 
-/// Los dos formularios comparten la entrada y validación de fecha e importe.
+/// Los formularios de movimientos, transferencias e inversiones comparten
+/// la entrada y validación de fecha e importe.
 pub(super) struct CamposOperacion {
     fecha: Entity<CampoFecha>,
     monto: Entity<InputState>,
@@ -60,6 +61,11 @@ impl CamposOperacion {
         self.error_fecha.is_some() || self.error_monto.is_some()
     }
 
+    pub fn limpiar_errores(&mut self) {
+        self.error_fecha = None;
+        self.error_monto = None;
+    }
+
     pub fn establecer_monto(&mut self, valor: String, window: &mut Window, cx: &mut App) {
         self.monto.update(cx, |estado, cx| {
             estado.replace_all(valor, window, cx);
@@ -67,7 +73,15 @@ impl CamposOperacion {
         self.error_monto = None;
     }
 
-    pub fn fila(&self, etiqueta_monto: String, cx: &App) -> impl IntoElement {
+    pub fn fila_para_moneda(&self, moneda: Option<&Moneda>, cx: &App) -> impl IntoElement {
+        let etiqueta_monto = match moneda {
+            Some(m) => format!("Monto ({})", m.codigo),
+            None => "Monto".to_string(),
+        };
+        self.fila(etiqueta_monto, cx)
+    }
+
+    fn fila(&self, etiqueta_monto: String, cx: &App) -> impl IntoElement {
         let columna = |control: AnyElement, error: Option<String>| {
             v_flex()
                 .flex_1()
@@ -90,4 +104,18 @@ impl CamposOperacion {
             .child(columna(fecha.into_any_element(), self.error_fecha.clone()))
             .child(columna(monto.into_any_element(), self.error_monto.clone()))
     }
+}
+
+pub(super) fn etiqueta_cuenta(cuenta: &Cuenta) -> String {
+    format!("{} ({})", cuenta.nombre, cuenta.moneda.codigo)
+}
+
+pub(super) fn texto_saldo_cuenta(cuenta: &Cuenta, formato: FormatoNumero, cx: &App) -> Div {
+    div()
+        .text_sm()
+        .text_color(cx.theme().muted_foreground)
+        .child(format!(
+            "Saldo: {}",
+            formatear_dinero(cuenta.saldo, &cuenta.moneda, formato)
+        ))
 }
