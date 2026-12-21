@@ -139,30 +139,23 @@ fn formatear_descripciones_transferencia(
     descripcion: &str,
 ) -> (String, String) {
     let limpia = descripcion.trim();
-    let (base_salida, base_entrada) = match (&origen.tipo, &destino.tipo) {
-        (TipoCuenta::Inversion, TipoCuenta::Inversion) => (
-            format!("Transferencia hacia {}", destino.nombre),
-            format!("Transferencia desde {}", origen.nombre),
-        ),
-        (_, TipoCuenta::Inversion) => (
-            format!("Inversión en {}", destino.nombre),
-            format!("Aporte desde {}", origen.nombre),
-        ),
-        (TipoCuenta::Inversion, _) => (
-            format!("Retiro hacia {}", destino.nombre),
-            format!("Retiro desde {}", origen.nombre),
-        ),
-        _ => (
-            format!("Transferencia hacia {}", destino.nombre),
-            format!("Transferencia desde {}", origen.nombre),
-        ),
+    let (prefijo_salida, prefijo_entrada) = match (origen.tipo, destino.tipo) {
+        (TipoCuenta::Inversion, TipoCuenta::Inversion) => {
+            ("Transferencia hacia", "Transferencia desde")
+        }
+        (_, TipoCuenta::Inversion) => ("Inversión en", "Aporte desde"),
+        (TipoCuenta::Inversion, _) => ("Retiro hacia", "Retiro desde"),
+        _ => ("Transferencia hacia", "Transferencia desde"),
     };
-    let con_sufijo = |base: String| {
+    let construir = |prefijo: &str, contraparte: &str| {
         if limpia.is_empty() {
-            base
+            format!("{prefijo} {contraparte}")
         } else {
-            format!("{base}: {limpia}")
+            format!("{prefijo} {contraparte}: {limpia}")
         }
     };
-    (con_sufijo(base_salida), con_sufijo(base_entrada))
+    (
+        construir(prefijo_salida, &destino.nombre),
+        construir(prefijo_entrada, &origen.nombre),
+    )
 }

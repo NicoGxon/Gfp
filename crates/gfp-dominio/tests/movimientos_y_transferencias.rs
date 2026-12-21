@@ -347,6 +347,33 @@ fn transferencia_exitosa_actualiza_saldos_vincula_y_formatea_descripcion() {
         .unwrap();
     assert_eq!(sal_ret_vacio.descripcion, "Retiro hacia Cuenta Nómina");
     assert_eq!(ent_ret_vacio.descripcion, "Retiro desde Fondo S&P 500");
+
+    // Transferencia entre dos cuentas de inversión conserva el formato estándar
+    let otro_fondo = ctx.crear_cuenta("ETF Bonos", TipoCuenta::Inversion, moneda_usd(), 0);
+    let mut sol_rebalanceo = transferencia(fondo.id, otro_fondo.id, fecha(2026, 12, 16), 4_000);
+    sol_rebalanceo.descripcion = "  Rebalanceo  ".into();
+    let (sal_reb, ent_reb) = ctx.transferir(sol_rebalanceo).unwrap();
+    assert_eq!(ctx.saldo(fondo.id), 6_000);
+    assert_eq!(ctx.saldo(otro_fondo.id), 4_000);
+    assert_eq!(sal_reb.descripcion, "Transferencia hacia ETF Bonos: Rebalanceo");
+    assert_eq!(
+        ent_reb.descripcion,
+        "Transferencia desde Fondo S&P 500: Rebalanceo"
+    );
+
+    let (sal_reb_vacio, ent_reb_vacio) = ctx
+        .transferir(transferencia(
+            fondo.id,
+            otro_fondo.id,
+            fecha(2026, 12, 17),
+            1_000,
+        ))
+        .unwrap();
+    assert_eq!(sal_reb_vacio.descripcion, "Transferencia hacia ETF Bonos");
+    assert_eq!(
+        ent_reb_vacio.descripcion,
+        "Transferencia desde Fondo S&P 500"
+    );
 }
 
 #[test]

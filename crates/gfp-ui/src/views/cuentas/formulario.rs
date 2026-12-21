@@ -51,7 +51,7 @@ impl CuentaForm {
             .unwrap_or(0);
         let editar_id = inicial.map(|c| c.id);
         let nombre_inicial = inicial.map(|c| c.nombre.clone()).unwrap_or_default();
-        let tipo = inicial.map(|c| c.tipo.clone()).unwrap_or(TipoCuenta::Banco);
+        let tipo = inicial.map(|c| c.tipo).unwrap_or(TipoCuenta::Banco);
         let resumen_edicion = inicial.map(|c| {
             format!(
                 "Moneda: {} · Saldo actual: {} (el saldo solo cambia mediante movimientos o transferencias)",
@@ -90,21 +90,20 @@ impl CuentaForm {
     }
 
     fn render_selector_tipo(&self, cx: &Context<Self>) -> impl IntoElement {
-        let tipo_actual = self.tipo.clone();
+        let tipo_actual = self.tipo;
 
         h_flex()
             .flex_wrap()
             .gap_2()
             .children(TIPOS_CUENTA.into_iter().enumerate().map(|(idx, tipo)| {
                 let seleccionado = tipo_actual == tipo;
-                let tipo_click = tipo.clone();
                 toggle_button(
                     ("cta-tipo", idx),
                     etiqueta_tipo_cuenta(&tipo),
                     Some(icono_tipo_cuenta(&tipo)),
                     seleccionado,
                     cx.listener(move |this, _, _, cx| {
-                        this.tipo = tipo_click.clone();
+                        this.tipo = tipo;
                         cx.notify();
                     }),
                 )
@@ -175,7 +174,7 @@ impl FormularioDialog for CuentaForm {
             return Err("El nombre de la cuenta es obligatorio.".to_string());
         }
 
-        let tipo = self.tipo.clone();
+        let tipo = self.tipo;
 
         if let Some(id) = self.editar_id {
             return self

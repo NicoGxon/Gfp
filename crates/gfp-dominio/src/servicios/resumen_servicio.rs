@@ -108,7 +108,7 @@ fn construir_resumen_financiero(
 fn situacion_actual(cuentas: &[Cuenta], moneda: &Moneda) -> Result<SituacionActual, ErrorFinanzas> {
     // Acumular con signo en i128 evita depender del orden al compensar activos y deudas.
     let (mut disponible, mut inversiones, mut deudas, mut patrimonio) = (0, 0, 0, 0);
-    for cuenta in cuentas.iter().filter(|c| c.moneda.codigo == moneda.codigo) {
+    for cuenta in cuentas.iter().filter(|c| c.misma_moneda(moneda)) {
         let saldo = i128::from(cuenta.saldo);
         patrimonio += saldo;
         match cuenta.tipo {

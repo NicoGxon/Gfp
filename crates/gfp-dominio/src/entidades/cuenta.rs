@@ -14,12 +14,26 @@ impl fmt::Display for CuentaId {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TipoCuenta {
     Efectivo,
     Banco,
     TarjetaCredito,
     Inversion,
+}
+
+impl TipoCuenta {
+    pub fn es_liquida(self) -> bool {
+        matches!(self, Self::Efectivo | Self::Banco)
+    }
+
+    pub fn es_inversion(self) -> bool {
+        matches!(self, Self::Inversion)
+    }
+
+    pub fn es_operativa(self) -> bool {
+        !self.es_inversion()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,8 +54,12 @@ pub struct NuevaCuenta {
 }
 
 impl Cuenta {
+    pub fn misma_moneda(&self, moneda: &Moneda) -> bool {
+        self.moneda.codigo == moneda.codigo
+    }
+
     pub fn validar_moneda(&self, moneda: &Moneda) -> Result<(), ErrorFinanzas> {
-        if self.moneda.codigo != moneda.codigo {
+        if !self.misma_moneda(moneda) {
             return Err(ErrorFinanzas::MonedaIncompatible {
                 esperada: self.moneda.codigo.clone(),
                 recibida: moneda.codigo.clone(),
@@ -108,8 +126,30 @@ mod tests {
     }
 
     #[test]
+    fn clasificacion_de_tipos_de_cuenta() {
+        assert!(TipoCuenta::Efectivo.es_liquida());
+        assert!(TipoCuenta::Banco.es_liquida());
+        assert!(!TipoCuenta::TarjetaCredito.es_liquida());
+        assert!(!TipoCuenta::Inversion.es_liquida());
+
+        assert!(TipoCuenta::Inversion.es_inversion());
+        assert!(!TipoCuenta::Inversion.es_operativa());
+
+        for tipo in [
+            TipoCuenta::Efectivo,
+            TipoCuenta::Banco,
+            TipoCuenta::TarjetaCredito,
+        ] {
+            assert!(!tipo.es_inversion());
+            assert!(tipo.es_operativa());
+        }
+    }
+
+    #[test]
     fn validar_moneda_acepta_igual_y_rechaza_distinta() {
         let cta = cuenta_de(TipoCuenta::Banco, 0);
+        assert!(cta.misma_moneda(&cop()));
+        assert!(!cta.misma_moneda(&usd()));
         assert_eq!(cta.validar_moneda(&cop()), Ok(()));
         assert_eq!(
             cta.validar_moneda(&usd()),
