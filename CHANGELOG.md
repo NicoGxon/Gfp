@@ -4,6 +4,21 @@ Todos los cambios relevantes de **GFP** se documentan en este archivo.
 
 El formato está basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
 
+## [0.1.1] - 2026-12-21
+
+### Añadido
+
+- **Inversiones:** flujo dedicado «Invertir» en Resumen, Movimientos y tarjetas de Cuentas para aportar y retirar fondos entre cuentas operativas (Banco o Efectivo) y cuentas de inversión, excluyendo las cuentas de inversión de transferencias generales y pagos de deuda.
+
+### Corregido
+
+- **Botones:** centrado vertical óptico del texto de los botones calculado a partir de las métricas reales (`ascent`, `descent` y `cap_height`) de la fuente de interfaz activa, alineando etiquetas e iconos en fuentes como `URW Gothic` sin alterar fuentes modernas.
+- **Acción de inversión:** disponibilidad precalculada en `AppStore`, manejo consistente del cambio de moneda y estado deshabilitado con explicación clara cuando faltan cuentas compatibles.
+
+### Cambiado
+
+- Refactorización de predicados en `TipoCuenta` y de los formularios de movimientos/inversiones para compartir helpers y reducir asignaciones, junto con nueva cobertura de pruebas de interfaz y dominio.
+
 ## [0.1.0] - 2026-12-20
 
 ### Añadido
