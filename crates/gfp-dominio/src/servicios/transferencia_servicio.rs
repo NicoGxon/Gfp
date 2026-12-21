@@ -53,17 +53,8 @@ impl ServicioTransferencias {
             validar_deuda_destino(repo_movimientos, &destino, deuda_id)?;
         }
 
-        let descripcion_limpia = solicitud.descripcion.trim();
-        let desc_salida = if descripcion_limpia.is_empty() {
-            format!("Transferencia hacia {}", destino.nombre)
-        } else {
-            format!("Transferencia hacia {}: {}", destino.nombre, descripcion_limpia)
-        };
-        let desc_entrada = if descripcion_limpia.is_empty() {
-            format!("Transferencia desde {}", origen.nombre)
-        } else {
-            format!("Transferencia desde {}: {}", origen.nombre, descripcion_limpia)
-        };
+        let (desc_salida, desc_entrada) =
+            formatear_descripciones_transferencia(&origen, &destino, &solicitud.descripcion);
 
         let mut mov_salida = ServicioMovimientos::registrar_interno(
             repo_cuentas,
@@ -140,4 +131,38 @@ fn validar_deuda_destino<M: RepositorioMovimientos>(
         return Err(ErrorFinanzas::DeudaNoElegible(deuda_id));
     }
     Ok(())
+}
+
+fn formatear_descripciones_transferencia(
+    origen: &Cuenta,
+    destino: &Cuenta,
+    descripcion: &str,
+) -> (String, String) {
+    let limpia = descripcion.trim();
+    let (base_salida, base_entrada) = match (&origen.tipo, &destino.tipo) {
+        (TipoCuenta::Inversion, TipoCuenta::Inversion) => (
+            format!("Transferencia hacia {}", destino.nombre),
+            format!("Transferencia desde {}", origen.nombre),
+        ),
+        (_, TipoCuenta::Inversion) => (
+            format!("Inversión en {}", destino.nombre),
+            format!("Aporte desde {}", origen.nombre),
+        ),
+        (TipoCuenta::Inversion, _) => (
+            format!("Retiro hacia {}", destino.nombre),
+            format!("Retiro desde {}", origen.nombre),
+        ),
+        _ => (
+            format!("Transferencia hacia {}", destino.nombre),
+            format!("Transferencia desde {}", origen.nombre),
+        ),
+    };
+    let con_sufijo = |base: String| {
+        if limpia.is_empty() {
+            base
+        } else {
+            format!("{base}: {limpia}")
+        }
+    };
+    (con_sufijo(base_salida), con_sufijo(base_entrada))
 }

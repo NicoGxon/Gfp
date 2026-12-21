@@ -1,6 +1,6 @@
 use gfp_config::FormatoNumero;
 use gfp_dominio::entidades::{
-    ClasificacionTransaccion, EstadoTransaccion, Moneda, Movimiento, ProgresoDeuda,
+    ClasificacionTransaccion, EstadoTransaccion, Moneda, Movimiento, ProgresoDeuda, TipoCuenta,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
@@ -63,10 +63,11 @@ fn preparar_contexto_detalle(store: &AppStore, mov: &Movimiento) -> ContextoDeta
             })
             .collect();
         let puede_pagar = mov.estado == EstadoTransaccion::Pendiente
-            && store
-                .cuentas()
-                .iter()
-                .any(|c| c.id != mov.cuenta_id && c.moneda == mov.monto.moneda);
+            && store.cuentas().iter().any(|c| {
+                c.id != mov.cuenta_id
+                    && c.moneda == mov.monto.moneda
+                    && c.tipo != TipoCuenta::Inversion
+            });
         DetalleDeuda {
             progreso,
             pagos,

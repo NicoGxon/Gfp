@@ -40,7 +40,7 @@ impl TransferenciaForm {
     ) -> Self {
         let (cuentas, formato_cfg, monto_inicial, desc_inicial, origen_idx, destino_idx, deuda_id) = {
             let s = store.read(cx);
-            let cuentas = s.cuentas().to_vec();
+            let cuentas = cuentas_transferibles(s.cuentas());
             let formato_cfg = s.configuracion().formato.clone();
 
             if let Some(deuda) = deuda_inicial {
@@ -229,6 +229,22 @@ impl TransferenciaForm {
     }
 }
 
+pub(super) fn cuentas_transferibles(cuentas: &[Cuenta]) -> Vec<Cuenta> {
+    cuentas
+        .iter()
+        .filter(|c| c.tipo != TipoCuenta::Inversion)
+        .cloned()
+        .collect()
+}
+
+pub(super) fn puede_transferir_entre_cuentas(cuentas: &[Cuenta]) -> bool {
+    cuentas
+        .iter()
+        .filter(|c| c.tipo != TipoCuenta::Inversion)
+        .count()
+        >= 2
+}
+
 fn seleccionar_cuentas_para_deuda(cuentas: &[Cuenta], deuda: &Movimiento) -> (usize, usize) {
     let destino_idx = cuentas
         .iter()
@@ -318,7 +334,7 @@ impl FormularioDialog for TransferenciaForm {
             self.cuentas.get(self.origen_idx).cloned(),
             self.cuentas.get(self.destino_idx).cloned(),
         ) else {
-            return Err("Necesitas al menos 2 cuentas registradas.".to_string());
+            return Err("Necesitas al menos 2 cuentas operativas registradas.".to_string());
         };
 
         let (fecha, monto) = self.operacion.validar(&origen.moneda, cx)?;
@@ -378,7 +394,7 @@ impl Render for TransferenciaForm {
             return v_flex()
                 .py_2()
                 .child(error_banner(
-                    "Registra dos cuentas de la misma moneda para poder transferir.",
+                    "Registra dos cuentas operativas (no inversión) de la misma moneda para poder transferir.",
                     cx,
                 ))
                 .into_any_element();
@@ -471,7 +487,10 @@ mod tests {
         ClasificacionTransaccion, Dinero, DireccionFlujo, EstadoTransaccion, NaiveDate, TipoCuenta,
     };
 
-    use super::{seleccionar_cuentas_para_deuda, seleccionar_cuentas_por_defecto};
+    use super::{
+        cuentas_transferibles, puede_transferir_entre_cuentas, seleccionar_cuentas_para_deuda,
+        seleccionar_cuentas_por_defecto,
+    };
 
     #[test]
     fn seleccionar_cuentas_prioriza_cuenta_liquida_de_misma_moneda() {
@@ -538,8 +557,24 @@ mod tests {
             cuenta(1, "Banco COP", TipoCuenta::Banco, &cop),
             cuenta(2, "Banco USD", TipoCuenta::Banco, &usd),
             cuenta(3, "Efectivo COP", TipoCuenta::Efectivo, &cop),
+            cuenta(4, "Fondo COP", TipoCuenta::Inversion, &cop),
         ];
-        assert_eq!(seleccionar_cuentas_por_defecto(&cuentas_mixtas), (0, 2));
+        let transferibles = cuentas_transferibles(&cuentas_mixtas);
+        assert_eq!(transferibles.len(), 3);
+        assert!(
+            transferibles
+                .iter()
+                .all(|c| c.tipo != TipoCuenta::Inversion)
+        );
+        assert_eq!(seleccionar_cuentas_por_defecto(&transferibles), (0, 2));
+
+        // Con una sola cuenta operativa y una de inversión no se habilita Transferir.
+        let solo_banco_e_inversion = vec![
+            cuenta(1, "Banco COP", TipoCuenta::Banco, &cop),
+            cuenta(2, "Fondo COP", TipoCuenta::Inversion, &cop),
+        ];
+        assert!(!puede_transferir_entre_cuentas(&solo_banco_e_inversion));
+        assert!(puede_transferir_entre_cuentas(&cuentas_mixtas));
     }
 
     #[cfg(debug_assertions)]

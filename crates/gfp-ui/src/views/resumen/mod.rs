@@ -8,7 +8,7 @@ use gfp_dominio::entidades::PeriodoMensual;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::scroll::ScrollableElement;
-use gpui_kit::component::{ActiveTheme, StyledExt, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, Disableable, StyledExt, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
@@ -18,6 +18,9 @@ use crate::components::{EmptyState, PageHeader};
 use crate::format::fecha_actual;
 use crate::store::{AppStore, AppStoreEvent};
 
+use super::movimientos::inversion::{
+    abrir_dialog_inversion, hay_cuentas_inversion, motivo_inversion_no_disponible,
+};
 use super::{FiltroMensual, FiltroMovimientos, SeleccionMensual};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -73,7 +76,10 @@ impl Render for ResumenView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let store = self.store.read(cx);
         let store_nuevo = self.store.clone();
+        let store_invertir = self.store.clone();
         let store_ref = self.store.clone();
+        let hay_inversiones = hay_cuentas_inversion(store.cuentas());
+        let motivo_inversion = motivo_inversion_no_disponible(store.cuentas());
 
         let pagina = v_flex()
             .size_full()
@@ -92,6 +98,26 @@ impl Render for ResumenView {
                                 store_ref.update(cx, |s, cx| s.recargar(cx));
                             }),
                     )
+                    .when(hay_inversiones, |header| {
+                        header.action(
+                            Button::new("resumen-invertir")
+                                .debug_selector(|| "resumen-invertir".into())
+                                .outline()
+                                .icon(IconName::TrendingUp)
+                                .label("Invertir")
+                                .when_some(motivo_inversion, |b, motivo| {
+                                    b.disabled(true).tooltip(motivo)
+                                })
+                                .on_click(move |_, window, cx| {
+                                    abrir_dialog_inversion(
+                                        store_invertir.clone(),
+                                        None,
+                                        window,
+                                        cx,
+                                    )
+                                }),
+                        )
+                    })
                     .when(!store.cuentas().is_empty(), |header| {
                         header.action(
                             Button::new("resumen-nuevo")
@@ -262,6 +288,25 @@ mod tests {
         let patrimonio = cx.debug_bounds("Patrimonio neto").unwrap();
         assert!(disponible.bottom() <= patrimonio.top());
         assert!(patrimonio.right() <= px(640.));
+
+        // Sin cuentas de inversión el botón dedicado no aparece; al crear una sí se muestra.
+        assert!(cx.debug_bounds("resumen-invertir").is_none());
+        let store_ref = vista.read_with(cx, |v, _| v.store.clone());
+        store_ref.update(cx, |s, cx| {
+            let cop = s.monedas()[0].clone();
+            s.crear_cuenta(
+                gfp_dominio::entidades::NuevaCuenta {
+                    nombre: "Fondo".into(),
+                    tipo: gfp_dominio::entidades::TipoCuenta::Inversion,
+                    moneda: cop,
+                    saldo: 0,
+                },
+                cx,
+            )
+            .unwrap();
+        });
+        dibujar(cx);
+        assert!(cx.debug_bounds("resumen-invertir").is_some());
     }
 
     #[gpui_kit::test]

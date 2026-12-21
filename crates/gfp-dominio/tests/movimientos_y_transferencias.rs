@@ -306,6 +306,47 @@ fn transferencia_exitosa_actualiza_saldos_vincula_y_formatea_descripcion() {
         .unwrap();
     assert_eq!(sal_vacia.descripcion, "Transferencia hacia Billetera");
     assert_eq!(ent_vacia.descripcion, "Transferencia desde Cuenta Nómina");
+
+    // Aporte y retiro con cuenta de inversión usan descripciones específicas
+    let fondo = ctx.crear_cuenta("Fondo S&P 500", TipoCuenta::Inversion, moneda_usd(), 0);
+
+    let mut sol_aporte = transferencia(ctx.cta_banco, fondo.id, fecha(2026, 12, 12), 20_000);
+    sol_aporte.descripcion = "  Aporte mensual  ".into();
+    let (sal_ap, ent_ap) = ctx.transferir(sol_aporte).unwrap();
+    assert_eq!(ctx.saldo(ctx.cta_banco), 45_000);
+    assert_eq!(ctx.saldo(fondo.id), 20_000);
+    assert_eq!(sal_ap.descripcion, "Inversión en Fondo S&P 500: Aporte mensual");
+    assert_eq!(ent_ap.descripcion, "Aporte desde Cuenta Nómina: Aporte mensual");
+
+    let (sal_ap_vacio, ent_ap_vacio) = ctx
+        .transferir(transferencia(
+            ctx.cta_banco,
+            fondo.id,
+            fecha(2026, 12, 13),
+            5_000,
+        ))
+        .unwrap();
+    assert_eq!(sal_ap_vacio.descripcion, "Inversión en Fondo S&P 500");
+    assert_eq!(ent_ap_vacio.descripcion, "Aporte desde Cuenta Nómina");
+
+    let mut sol_retiro = transferencia(fondo.id, ctx.cta_efectivo, fecha(2026, 12, 14), 10_000);
+    sol_retiro.descripcion = "  Rescate parcial  ".into();
+    let (sal_ret, ent_ret) = ctx.transferir(sol_retiro).unwrap();
+    assert_eq!(ctx.saldo(fondo.id), 15_000);
+    assert_eq!(ctx.saldo(ctx.cta_efectivo), 65_000);
+    assert_eq!(sal_ret.descripcion, "Retiro hacia Billetera: Rescate parcial");
+    assert_eq!(ent_ret.descripcion, "Retiro desde Fondo S&P 500: Rescate parcial");
+
+    let (sal_ret_vacio, ent_ret_vacio) = ctx
+        .transferir(transferencia(
+            fondo.id,
+            ctx.cta_banco,
+            fecha(2026, 12, 15),
+            5_000,
+        ))
+        .unwrap();
+    assert_eq!(sal_ret_vacio.descripcion, "Retiro hacia Cuenta Nómina");
+    assert_eq!(ent_ret_vacio.descripcion, "Retiro desde Fondo S&P 500");
 }
 
 #[test]

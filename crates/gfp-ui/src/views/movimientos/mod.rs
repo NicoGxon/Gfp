@@ -2,6 +2,7 @@ mod campos;
 mod detalle;
 mod filtros;
 pub(super) mod formulario;
+pub(super) mod inversion;
 mod tabla;
 mod transferencia;
 
@@ -21,8 +22,9 @@ use crate::store::{AppStore, AppStoreEvent};
 
 use self::filtros::{AtajoFecha, FiltroCategorias, FiltroFechas, jiff_a_naive};
 use self::formulario::abrir_dialog_movimiento;
+use self::inversion::{abrir_dialog_inversion, motivo_inversion_no_disponible};
 use self::tabla::{ColumnasVisibles, FilaMovimiento, render_tabla_movimientos};
-use self::transferencia::abrir_dialog_transferencia;
+use self::transferencia::{abrir_dialog_transferencia, puede_transferir_entre_cuentas};
 use super::FiltroMovimientos;
 
 pub struct MovimientosView {
@@ -248,7 +250,9 @@ impl Render for MovimientosView {
         let hay_filtros_manuales = self.tiene_filtros_manuales();
         let store_recargar = self.store.clone();
         let store_transferir = self.store.clone();
+        let store_invertir = self.store.clone();
         let store_nuevo = self.store.clone();
+        let motivo_inversion = motivo_inversion_no_disponible(store.cuentas());
 
         v_flex()
             .size_full()
@@ -282,12 +286,26 @@ impl Render for MovimientosView {
                             .outline()
                             .icon(IconName::ArrowLeftRight)
                             .label("Transferir")
-                            .when(store.cuentas().len() < 2, |b| {
-                                b.disabled(true)
-                                    .tooltip("Registra dos cuentas para transferir")
+                            .when(!puede_transferir_entre_cuentas(store.cuentas()), |b| {
+                                b.disabled(true).tooltip(
+                                    "Registra dos cuentas operativas (no inversión) para transferir",
+                                )
                             })
                             .on_click(move |_, window, cx| {
                                 abrir_dialog_transferencia(store_transferir.clone(), window, cx);
+                            }),
+                    )
+                    .action(
+                        Button::new("mov-invertir")
+                            .debug_selector(|| "mov-invertir".into())
+                            .outline()
+                            .icon(IconName::TrendingUp)
+                            .label("Invertir")
+                            .when_some(motivo_inversion, |b, motivo| {
+                                b.disabled(true).tooltip(motivo)
+                            })
+                            .on_click(move |_, window, cx| {
+                                abrir_dialog_inversion(store_invertir.clone(), None, window, cx);
                             }),
                     )
                     .action(

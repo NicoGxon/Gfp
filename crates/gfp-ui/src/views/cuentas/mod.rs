@@ -1,16 +1,18 @@
 mod formulario;
 
-use gfp_dominio::entidades::Cuenta;
+use gfp_dominio::entidades::{Cuenta, TipoCuenta};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::scroll::ScrollableElement;
-use gpui_kit::component::{ActiveTheme, Icon, StyledExt, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable, StyledExt, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use crate::components::badges::{icono_tipo_cuenta, tag_tipo_cuenta};
 use crate::components::{EmptyState, PageHeader, RowActions};
 use crate::format::formatear_dinero;
 use crate::store::{AppStore, AppStoreEvent};
+use crate::views::movimientos::inversion::{abrir_dialog_inversion, puede_operar_cuenta_inversion};
 
 use self::formulario::{abrir_dialog_cuenta, abrir_dialog_eliminar_cuenta};
 
@@ -92,7 +94,33 @@ impl Render for CuentasView {
 
 fn render_tarjeta_cuenta(store: Entity<AppStore>, cuenta: Cuenta, cx: &App) -> impl IntoElement {
     let theme = cx.theme();
-    let formato = store.read(cx).formato_numero();
+    let (formato, puede_invertir) = {
+        let s = store.read(cx);
+        (
+            s.formato_numero(),
+            puede_operar_cuenta_inversion(s.cuentas(), &cuenta),
+        )
+    };
+    let accion_inversion = (cuenta.tipo == TipoCuenta::Inversion).then(|| {
+        let cuenta_id = cuenta.id;
+        let moneda_codigo = cuenta.moneda.codigo.clone();
+        let store_invertir = store.clone();
+        Button::new(("cta-invertir", cuenta.id.0 as usize))
+            .debug_selector(move || format!("cta-invertir-{}", cuenta_id.0))
+            .outline()
+            .small()
+            .icon(IconName::TrendingUp)
+            .label("Invertir")
+            .when(!puede_invertir, |b| {
+                b.disabled(true).tooltip(format!(
+                    "Registra una cuenta de Banco o Efectivo en {moneda_codigo} para aportar o retirar"
+                ))
+            })
+            .when(puede_invertir, |b| b.tooltip("Aportar o retirar fondos"))
+            .on_click(move |_, window, cx| {
+                abrir_dialog_inversion(store_invertir.clone(), Some(cuenta_id), window, cx);
+            })
+    });
     let cuenta_editar = cuenta.clone();
     let cuenta_eliminar = cuenta.clone();
     let store_editar = store.clone();
@@ -150,6 +178,7 @@ fn render_tarjeta_cuenta(store: Entity<AppStore>, cuenta: Cuenta, cx: &App) -> i
                 .text_color(theme.foreground)
                 .child(formatear_dinero(cuenta.saldo, &cuenta.moneda, formato)),
         )
+        .when_some(accion_inversion, |el, btn| el.child(btn))
         .child(
             RowActions::new("cta", cuenta.id.0 as usize)
                 .on_edit(move |window, cx| {
@@ -190,4 +219,64 @@ fn render_tarjeta_cuenta(store: Entity<AppStore>, cuenta: Cuenta, cx: &App) -> i
                 .child(info),
         )
         .child(saldo_y_acciones)
+}
+
+#[cfg(all(test, debug_assertions))]
+mod tests {
+    use gfp_dominio::entidades::{NuevaCuenta, TipoCuenta};
+    use gpui_kit::component::Root;
+    use gpui_kit::{AppContext, TestAppContext, px, size};
+
+    use super::CuentasView;
+    use crate::test_support::{abrir_store_en_memoria, dibujar, pulsar};
+
+    #[gpui_kit::test]
+    fn cuentas_muestra_accion_invertir_solo_en_cuentas_de_inversion(cx: &mut TestAppContext) {
+        let (_tmp, store) = abrir_store_en_memoria(cx);
+        let (banco_id, fondo_id) = store.update(cx, |s, cx| {
+            let cop = s.crear_moneda("COP".into(), 0, cx).unwrap();
+            let banco = s
+                .crear_cuenta(
+                    NuevaCuenta {
+                        nombre: "Banco".into(),
+                        tipo: TipoCuenta::Banco,
+                        moneda: cop.clone(),
+                        saldo: 500_000,
+                    },
+                    cx,
+                )
+                .unwrap();
+            let fondo = s
+                .crear_cuenta(
+                    NuevaCuenta {
+                        nombre: "ETF Global".into(),
+                        tipo: TipoCuenta::Inversion,
+                        moneda: cop,
+                        saldo: 100_000,
+                    },
+                    cx,
+                )
+                .unwrap();
+            (banco.id, fondo.id)
+        });
+
+        cx.update(gpui_kit::init);
+        let (_root, cx) = cx.add_window_view(|window, cx| {
+            let vista = cx.new(|cx| CuentasView::new(store.clone(), cx));
+            Root::new(vista, window, cx)
+        });
+        cx.simulate_resize(size(px(1000.), px(700.)));
+        dibujar(cx);
+
+        assert_eq!(banco_id.0, 1);
+        assert_eq!(fondo_id.0, 2);
+        assert!(cx.debug_bounds("cta-invertir-1").is_none());
+        assert!(cx.debug_bounds("cta-invertir-2").is_some());
+
+        // Pulsar "Invertir" en la tarjeta abre el diálogo dedicado con el control Aportar/Retirar.
+        pulsar(cx, "cta-invertir-2");
+        assert!(cx.debug_bounds("inv-modo-aportar").is_some());
+        assert!(cx.debug_bounds("inv-modo-retirar").is_some());
+        pulsar(cx, "inv-modo-retirar");
+    }
 }
