@@ -11,6 +11,7 @@ pub(crate) mod test_support;
 mod views;
 
 use std::ffi::OsString;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use gfp_config::{Configuracion, DirectorioApp, NivelLog, TamanoFuente};
@@ -20,6 +21,8 @@ use gpui_kit::*;
 use crate::app::GfpApp;
 use crate::components::escala::limite_en_viewport;
 use crate::store::AppStore;
+
+pub(crate) const VERSION_APP: &str = env!("CARGO_PKG_VERSION");
 
 /// Callback opcional provisto por el binario para actualizar el nivel de registro en caliente.
 pub type RecargadorNivelLog = Arc<dyn Fn(NivelLog) + Send + Sync>;
@@ -34,10 +37,7 @@ pub fn ejecutar(
     ruta_db_cli: Option<String>,
     recargador_log: Option<RecargadorNivelLog>,
 ) {
-    let args_reinicio = ruta_db_cli
-        .as_deref()
-        .map(|ruta| vec![OsString::from("--"), OsString::from(ruta)])
-        .unwrap_or_default();
+    let args_reinicio = construir_args_reinicio(ruta_db_cli.as_deref());
     let ruta_db = resolver_ruta_inicio(&directorio, &config, ruta_db_cli);
     tracing::info!(ruta_db = %ruta_db, "Iniciando interfaz gráfica de GFP");
 
@@ -115,6 +115,21 @@ fn tamano_ventana_inicial(
     size(ancho, alto)
 }
 
+fn construir_args_reinicio(ruta_db_cli: Option<&str>) -> Vec<OsString> {
+    let Some(ruta) = ruta_db_cli else {
+        return Vec::new();
+    };
+    let path = PathBuf::from(ruta);
+    let resuelta = if path.is_absolute() {
+        path
+    } else {
+        std::fs::canonicalize(&path)
+            .or_else(|_| std::env::current_dir().map(|cwd| cwd.join(&path)))
+            .unwrap_or(path)
+    };
+    vec![OsString::from("--"), resuelta.into_os_string()]
+}
+
 fn resolver_ruta_inicio(
     directorio: &DirectorioApp,
     config: &Configuracion,
@@ -139,11 +154,30 @@ fn resolver_ruta_inicio(
 
 #[cfg(test)]
 mod tests {
-    use super::{resolver_ruta_inicio, tamano_ventana_inicial};
+    use super::{construir_args_reinicio, resolver_ruta_inicio, tamano_ventana_inicial};
     use gfp_config::{Configuracion, DirectorioApp, TamanoFuente};
     use gpui_kit::{px, size};
+    use std::ffi::OsString;
     use std::fs;
+    use std::path::Path;
     use tempfile::tempdir;
+
+    #[test]
+    fn construir_args_reinicio_omite_vacio_y_resuelve_rutas_con_separador() {
+        assert!(construir_args_reinicio(None).is_empty());
+
+        let absoluta = construir_args_reinicio(Some("/tmp/-especial.db"));
+        assert_eq!(
+            absoluta,
+            vec![OsString::from("--"), OsString::from("/tmp/-especial.db")]
+        );
+
+        let relativa = construir_args_reinicio(Some("local.db"));
+        assert_eq!(relativa.len(), 2);
+        assert_eq!(relativa[0], OsString::from("--"));
+        assert!(Path::new(&relativa[1]).is_absolute());
+        assert!(Path::new(&relativa[1]).ends_with("local.db"));
+    }
 
     #[test]
     fn resolver_ruta_inicio_respeta_prioridad_cli_config_y_defecto() {

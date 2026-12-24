@@ -41,7 +41,10 @@ pub fn descargar_manifiesto(
         .get(url)
         .header("Accept", "application/json")
         .call()
-        .map_err(|err| ErrorActualizacion::Red(err.to_string()))?;
+        .map_err(|err| match err {
+            ureq::Error::StatusCode(404) => ErrorActualizacion::ManifiestoNoDisponible,
+            otro => ErrorActualizacion::Red(otro.to_string()),
+        })?;
 
     let mut reader = respuesta
         .into_body()

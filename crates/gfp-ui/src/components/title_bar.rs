@@ -9,13 +9,13 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
+use crate::VERSION_APP;
 use crate::components::ButtonEtiquetaExt;
 use crate::components::escala::{acotar_seguro, rem_seguro};
 
 const LOGO_GFP_SVG: &[u8] =
     include_bytes!("../../../../assets/logos/gfp-firma-verde-marfil-simbolo.svg");
 const ETIQUETA_VERSION: &str = "Versión:";
-const NUMERO_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 const ALTURA_MIN_PX: f32 = 36.0;
 const ALTURA_MAX_PX: f32 = 46.0;
@@ -235,7 +235,7 @@ fn render_boton_actualizacion(
         format!("Descargando e instalando {}...", boton.tag)
     } else {
         format!(
-            "Actualizar de v{NUMERO_VERSION} a {} y reiniciar",
+            "Actualizar de v{VERSION_APP} a {} y reiniciar",
             boton.tag
         )
     };
@@ -340,7 +340,7 @@ impl RenderOnce for GfpTitleBar {
                     .text_xs()
                     .text_color(theme.muted_foreground)
                     .child(div().font_bold().child(ETIQUETA_VERSION))
-                    .child(div().font_normal().child(NUMERO_VERSION)),
+                    .child(div().font_normal().child(VERSION_APP)),
             );
 
         let zona_centro = div().w_1_2().min_w_0().h_full().relative().child(

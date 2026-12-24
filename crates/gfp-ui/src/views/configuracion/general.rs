@@ -5,7 +5,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_kit::component::setting::{SettingField, SettingItem, SettingPage};
-use gpui_kit::component::{ActiveTheme, Disableable, Sizable, h_flex};
+use gpui_kit::component::{ActiveTheme, Disableable, Sizable};
 use gpui_kit::*;
 
 use crate::actualizador::{ActualizadorApp, EstadoActualizacion};
@@ -248,75 +248,89 @@ impl ControlActualizaciones {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AccionActualizacion {
+    Buscar,
+    Aplicar,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct DescriptorActualizacion {
+    id_boton: &'static str,
+    etiqueta_boton: String,
+    icono: IconName,
+    primario: bool,
+    deshabilitado: bool,
+    accion: AccionActualizacion,
+}
+
+fn describir_estado_actualizacion(estado: &EstadoActualizacion) -> DescriptorActualizacion {
+    match estado {
+        EstadoActualizacion::Inactivo | EstadoActualizacion::AlDia => DescriptorActualizacion {
+            id_boton: "cfg-buscar-actualizacion",
+            etiqueta_boton: "Buscar ahora".to_owned(),
+            icono: IconName::RefreshCw,
+            primario: false,
+            deshabilitado: false,
+            accion: AccionActualizacion::Buscar,
+        },
+        EstadoActualizacion::Comprobando => DescriptorActualizacion {
+            id_boton: "cfg-buscar-actualizacion",
+            etiqueta_boton: "Buscando...".to_owned(),
+            icono: IconName::RefreshCw,
+            primario: false,
+            deshabilitado: true,
+            accion: AccionActualizacion::Buscar,
+        },
+        EstadoActualizacion::Disponible(info) => DescriptorActualizacion {
+            id_boton: "cfg-aplicar-actualizacion",
+            etiqueta_boton: format!("Actualizar a {}", info.tag),
+            icono: IconName::Download,
+            primario: true,
+            deshabilitado: false,
+            accion: AccionActualizacion::Aplicar,
+        },
+        EstadoActualizacion::Actualizando(_) => DescriptorActualizacion {
+            id_boton: "cfg-aplicar-actualizacion",
+            etiqueta_boton: "Actualizando...".to_owned(),
+            icono: IconName::RefreshCw,
+            primario: true,
+            deshabilitado: true,
+            accion: AccionActualizacion::Aplicar,
+        },
+    }
+}
+
 impl Render for ControlActualizaciones {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let estado = self.actualizador.read(cx).estado().clone();
+        let vista = describir_estado_actualizacion(self.actualizador.read(cx).estado());
         let actualizador = self.actualizador.clone();
+        let accion = vista.accion;
 
-        let (texto_estado, boton) = match estado {
-            EstadoActualizacion::Inactivo => (
-                format!("Versión actual: v{}", ActualizadorApp::version_actual()),
-                Button::new("cfg-buscar-actualizacion")
-                    .outline()
-                    .small()
-                    .icon(IconName::RefreshCw)
-                    .etiqueta("Buscar ahora")
-                    .on_click(move |_, window, cx| {
-                        actualizador.update(cx, |a, cx| a.buscar_ahora(window, cx));
-                    }),
-            ),
-            EstadoActualizacion::Comprobando => (
-                "Buscando...".to_owned(),
-                Button::new("cfg-buscar-actualizacion")
-                    .outline()
-                    .small()
-                    .disabled(true)
-                    .icon(IconName::RefreshCw)
-                    .etiqueta("Buscando..."),
-            ),
-            EstadoActualizacion::AlDia => (
-                format!("Al día (v{})", ActualizadorApp::version_actual()),
-                Button::new("cfg-buscar-actualizacion")
-                    .outline()
-                    .small()
-                    .icon(IconName::RefreshCw)
-                    .etiqueta("Buscar ahora")
-                    .on_click(move |_, window, cx| {
-                        actualizador.update(cx, |a, cx| a.buscar_ahora(window, cx));
-                    }),
-            ),
-            EstadoActualizacion::Disponible(info) => (
-                format!("Disponible: {}", info.tag),
-                Button::new("cfg-aplicar-actualizacion")
-                    .primary()
-                    .small()
-                    .icon(IconName::Download)
-                    .etiqueta(format!("Actualizar a {}", info.tag))
-                    .on_click(move |_, window, cx| {
-                        actualizador.update(cx, |a, cx| a.aplicar_y_reiniciar(window, cx));
-                    }),
-            ),
-            EstadoActualizacion::Actualizando(info) => (
-                format!("Instalando {}...", info.tag),
-                Button::new("cfg-aplicar-actualizacion")
-                    .primary()
-                    .small()
-                    .disabled(true)
-                    .icon(IconName::RefreshCw)
-                    .etiqueta("Actualizando..."),
-            ),
+        let base = Button::new(vista.id_boton)
+            .small()
+            .disabled(vista.deshabilitado)
+            .icon(vista.icono)
+            .etiqueta(vista.etiqueta_boton);
+
+        let estilizado = if vista.primario {
+            base.primary()
+        } else {
+            base.outline()
         };
 
-        h_flex()
-            .items_center()
-            .gap_3()
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(texto_estado),
-            )
-            .child(boton)
+        if vista.deshabilitado {
+            estilizado
+        } else {
+            estilizado.on_click(move |_, window, cx| match accion {
+                AccionActualizacion::Buscar => {
+                    actualizador.update(cx, |a, cx| a.buscar_ahora(window, cx));
+                }
+                AccionActualizacion::Aplicar => {
+                    actualizador.update(cx, |a, cx| a.aplicar_y_reiniciar(window, cx));
+                }
+            })
+        }
     }
 }
 
@@ -332,8 +346,44 @@ fn control_actualizaciones(actualizador: Entity<ActualizadorApp>, cx: &mut App) 
 
 #[cfg(test)]
 mod tests {
-    use super::opciones_retencion;
+    use super::{AccionActualizacion, describir_estado_actualizacion, opciones_retencion};
+    use crate::actualizador::EstadoActualizacion;
     use gfp_config::DiasRetencion;
+    use gfp_updater::ActualizacionDisponible;
+
+    #[test]
+    fn descriptor_actualizacion_mapea_estados_y_acciones_correctamente() {
+        let info = ActualizacionDisponible {
+            version: "0.2.0".into(),
+            tag: "v0.2.0".into(),
+            url_descarga: "https://github.com/NicoGxon/Gfp/releases/download/v0.2.0/gfp.tar.gz"
+                .into(),
+            sha256: "a".repeat(64),
+            tamano_bytes: Some(1024),
+            url_notas: None,
+        };
+
+        let inactivo = describir_estado_actualizacion(&EstadoActualizacion::Inactivo);
+        assert_eq!(inactivo.etiqueta_boton, "Buscar ahora");
+        assert!(!inactivo.deshabilitado && !inactivo.primario);
+        assert_eq!(inactivo.accion, AccionActualizacion::Buscar);
+
+        let comprobando = describir_estado_actualizacion(&EstadoActualizacion::Comprobando);
+        assert!(comprobando.deshabilitado && !comprobando.primario);
+
+        let al_dia = describir_estado_actualizacion(&EstadoActualizacion::AlDia);
+        assert_eq!(al_dia.etiqueta_boton, "Buscar ahora");
+        assert!(!al_dia.deshabilitado);
+
+        let disponible =
+            describir_estado_actualizacion(&EstadoActualizacion::Disponible(info.clone()));
+        assert_eq!(disponible.etiqueta_boton, "Actualizar a v0.2.0");
+        assert!(disponible.primario && !disponible.deshabilitado);
+        assert_eq!(disponible.accion, AccionActualizacion::Aplicar);
+
+        let actualizando = describir_estado_actualizacion(&EstadoActualizacion::Actualizando(info));
+        assert!(actualizando.primario && actualizando.deshabilitado);
+    }
 
     #[test]
     fn opciones_retencion_conserva_valores_personalizados_en_orden() {

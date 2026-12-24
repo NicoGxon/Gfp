@@ -285,6 +285,20 @@ fn devuelve_actualizado_cuando_la_version_remota_es_igual_o_menor() {
 }
 
 #[test]
+fn devuelve_manifiesto_no_disponible_ante_404_en_ultimo_release() {
+    let (base_url, handle) = iniciar_servidor_http(|_| HashMap::new(), 1);
+    let err = buscar_actualizacion_desde(
+        "0.1.1",
+        &format!("{base_url}/latest.json"),
+        PoliticaOrigen::PermitirLocal,
+    )
+    .unwrap_err();
+    handle.join().unwrap();
+
+    assert!(matches!(err, ErrorActualizacion::ManifiestoNoDisponible));
+}
+
+#[test]
 fn rechaza_sha256_corrupto_y_conserva_el_binario_anterior() {
     let target = target_actual().unwrap();
     let tmp = tempdir().unwrap();

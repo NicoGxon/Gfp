@@ -5,6 +5,7 @@ use std::path::PathBuf;
 #[derive(Debug)]
 pub enum ErrorActualizacion {
     Red(String),
+    ManifiestoNoDisponible,
     ManifiestoInvalido(String),
     PlataformaNoSoportada(String),
     UrlNoPermitida(String),
@@ -19,6 +20,10 @@ impl fmt::Display for ErrorActualizacion {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Red(msg) => write!(f, "Error de conexión al consultar actualizaciones: {msg}"),
+            Self::ManifiestoNoDisponible => write!(
+                f,
+                "Aún no hay un manifiesto de actualización publicado en el último release."
+            ),
             Self::ManifiestoInvalido(msg) => {
                 write!(f, "El manifiesto de actualización no es válido: {msg}")
             }

@@ -74,7 +74,11 @@ impl GfpApp {
         let cuentas = cx.new(|cx| CuentasView::new(store.clone(), cx));
         let catalogos = cx.new(|cx| CatalogosView::new(store.clone(), cx));
 
-        let sub_store = cx.subscribe(&store, |_this, _store, _event: &AppStoreEvent, cx| {
+        let sub_store = cx.subscribe(&store, |this, _store, event: &AppStoreEvent, cx| {
+            if *event == AppStoreEvent::BaseDatosCambiada {
+                this.actualizador
+                    .update(cx, |actualizador, _| actualizador.limpiar_args_reinicio());
+            }
             cx.notify();
         });
         let sub_actualizador = cx.observe(&actualizador, |_this, _actualizador, cx| {
