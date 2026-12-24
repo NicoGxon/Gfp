@@ -4,6 +4,20 @@ Todos los cambios relevantes de **GFP** se documentan en este archivo.
 
 El formato está basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
 
+## [0.2.0] - 2026-12-24
+
+### Añadido
+
+- **Actualizaciones integradas en la aplicación:** nuevo crate `gfp-updater` que consulta el manifiesto estático `latest.json` en GitHub Releases (en modo solo lectura y solo por HTTPS oficial), verifica integridad `SHA-256` y `--version`, protege contra duplicados y límites de descompresión en `.tar.gz`, reemplaza de forma atómica el binario y los recursos de escritorio existentes (`.svg` y `.desktop`) y reinicia GFP automáticamente conservando tu base activa.
+- **Controles de actualización en la interfaz:** botón condicional **«Actualizar a vX.Y.Z»** en la barra de título (con modo compacto en ventanas estrechas) y controles en **Configuración → General → Actualizaciones** para activar o desactivar la búsqueda al iniciar y comprobar manualmente.
+- **Persistencia de preferencias de actualización:** nueva sección `[actualizaciones]` retrocompatible en `config.toml` junto con el struct `Preferencias` y escritura atómica endurecida (`create_new` + `sync_all` + limpieza RAII).
+- **CI/CD y publicación de releases:** acción compuesta `.github/actions/setup-gpui-linux`, `clippy -D warnings`, generación automática de `latest.json`, notas desde `CHANGELOG.md`, smoke test del tarball empaquetado, modo `dry-run` y atestación de procedencia SLSA.
+
+### Cambiado
+
+- Desacoplamiento de `ActualizadorApp` con backend inyectable, preservación del estado previo ante errores de red en búsquedas manuales, diferenciación clara del estado HTTP 404 cuando aún no existe `latest.json` y manejo consistente de argumentos de reinicio ante rutas relativas o cambio de base en sesión.
+- Documentación actualizada en `README.md`, guía de diseño y ayuda CLI (`--help`).
+
 ## [0.1.1] - 2026-12-21
 
 ### Añadido
