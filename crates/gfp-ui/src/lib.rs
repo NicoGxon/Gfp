@@ -1,5 +1,6 @@
 extern crate gpui_kit as gpui;
 
+mod actualizador;
 mod apariencia;
 mod app;
 mod components;
@@ -9,6 +10,7 @@ mod store;
 pub(crate) mod test_support;
 mod views;
 
+use std::ffi::OsString;
 use std::sync::Arc;
 
 use gfp_config::{Configuracion, DirectorioApp, NivelLog, TamanoFuente};
@@ -32,6 +34,10 @@ pub fn ejecutar(
     ruta_db_cli: Option<String>,
     recargador_log: Option<RecargadorNivelLog>,
 ) {
+    let args_reinicio = ruta_db_cli
+        .as_deref()
+        .map(|ruta| vec![OsString::from("--"), OsString::from(ruta)])
+        .unwrap_or_default();
     let ruta_db = resolver_ruta_inicio(&directorio, &config, ruta_db_cli);
     tracing::info!(ruta_db = %ruta_db, "Iniciando interfaz gráfica de GFP");
 
@@ -85,7 +91,7 @@ pub fn ejecutar(
             };
 
             gpui_kit::open_window(window_options, cx, move |_, cx| {
-                cx.new(|cx| GfpApp::new(store, cx))
+                cx.new(|cx| GfpApp::new_con_args(store, args_reinicio, cx))
             })
             .detach_and_log_err(cx);
         });

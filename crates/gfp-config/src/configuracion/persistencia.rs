@@ -54,18 +54,20 @@ impl Configuracion {
         Ok(())
     }
 
-    /// Persiste apariencia, formato y registro preservando el resto de secciones del TOML.
+    /// Persiste apariencia, formato, registro y actualizaciones preservando el resto del TOML.
     pub fn guardar_preferencias(
         &mut self,
         directorio: &DirectorioApp,
         apariencia: AparienciaConfig,
         formato: crate::FormatoConfig,
         registro: crate::RegistroConfig,
+        actualizaciones: crate::ActualizacionesConfig,
     ) -> Result<(), String> {
         self.actualizar_en_disco(directorio, |nueva| {
             nueva.apariencia = apariencia;
             nueva.formato = formato;
             nueva.registro = registro;
+            nueva.actualizaciones = actualizaciones;
         })
     }
 
@@ -104,8 +106,8 @@ fn escribir_atomico(ruta: &std::path::Path, contenido: &str) -> io::Result<()> {
 mod tests {
     use super::*;
     use crate::{
-        DiasRetencion, EstiloBordes, FormatoFecha, FormatoNumero, NivelLog, RegistroConfig,
-        TamanoFuente, VistaInicial,
+        ActualizacionesConfig, DiasRetencion, EstiloBordes, FormatoFecha, FormatoNumero, NivelLog,
+        RegistroConfig, TamanoFuente, VistaInicial,
     };
     use tempfile::{TempDir, tempdir};
 
@@ -147,6 +149,7 @@ mod tests {
         cfg.registro.nivel = NivelLog::Debug;
         cfg.registro.archivo_habilitado = false;
         cfg.registro.dias_retencion = DiasRetencion::nuevo(30);
+        cfg.actualizaciones.buscar_al_inicio = false;
         cfg.base_datos_activa = Some("negocio.db".into());
 
         cfg.guardar(&dir).unwrap();
@@ -174,7 +177,13 @@ mod tests {
         };
         assert!(
             config
-                .guardar_preferencias(&dir, cambio, Default::default(), Default::default())
+                .guardar_preferencias(
+                    &dir,
+                    cambio,
+                    Default::default(),
+                    Default::default(),
+                    Default::default(),
+                )
                 .is_err()
         );
         assert_eq!(config, Configuracion::default());
@@ -202,6 +211,7 @@ formato_fecha = "latam"
         assert_eq!(cfg.apariencia.tema, "Neon");
         assert_eq!(cfg.formato.formato_fecha, FormatoFecha::Latam);
         assert_eq!(cfg.registro, RegistroConfig::default());
+        assert_eq!(cfg.actualizaciones, ActualizacionesConfig::default());
         assert_eq!(cfg.base_datos_activa.as_deref(), Some("principal.db"));
     }
 
@@ -233,12 +243,16 @@ formato_fecha = "latam"
             archivo_habilitado: false,
             dias_retencion: DiasRetencion::nuevo(7),
         };
+        let nuevas_actualizaciones = ActualizacionesConfig {
+            buscar_al_inicio: false,
+        };
         otra_sesion
             .guardar_preferencias(
                 &dir,
                 nueva_apariencia.clone(),
                 nuevo_formato.clone(),
                 nuevo_registro.clone(),
+                nuevas_actualizaciones.clone(),
             )
             .unwrap();
 
@@ -252,6 +266,7 @@ formato_fecha = "latam"
         assert_eq!(config.apariencia, nueva_apariencia);
         assert_eq!(config.formato, nuevo_formato);
         assert_eq!(config.registro, nuevo_registro);
+        assert_eq!(config.actualizaciones, nuevas_actualizaciones);
         assert_eq!(config.base_datos_activa.as_deref(), Some("negocio.db"));
         assert_eq!(Configuracion::cargar(&dir).unwrap(), config);
     }

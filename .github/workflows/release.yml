@@ -7,53 +7,68 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 env:
   CARGO_TERM_COLOR: always
+  TARGET: x86_64-unknown-linux-gnu
   ARCHIVE_NAME: gfp-x86_64-unknown-linux-gnu
 
 jobs:
   release-linux:
     name: Construir y publicar release (Linux x86_64)
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+      artifact-metadata: write
     steps:
       - name: Descargar repositorio
         uses: actions/checkout@v4
 
-      - name: Verificar coincidencia entre tag y Cargo.toml
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Resolver y validar versión del release
+        id: version
         run: |
-          TAG_VERSION="${GITHUB_REF_NAME#v}"
           CARGO_VERSION="$(awk '/^\[workspace\.package\]/{f=1} f && /^version = /{gsub(/"/, "", $3); print $3; exit}' Cargo.toml)"
-          echo "Tag: $TAG_VERSION | Cargo.toml: $CARGO_VERSION"
-          if [ "$TAG_VERSION" != "$CARGO_VERSION" ]; then
-            echo "Error: el tag v$TAG_VERSION no coincide con version = \"$CARGO_VERSION\" en Cargo.toml" >&2
+          if [ -z "$CARGO_VERSION" ]; then
+            echo "Error: no se pudo leer version en [workspace.package] de Cargo.toml" >&2
             exit 1
           fi
 
-      - name: Instalar dependencias de sistema de GPUI
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            TAG_NAME="${GITHUB_REF_NAME}"
+            TAG_VERSION="${TAG_NAME#v}"
+            echo "Tag: ${TAG_VERSION} | Cargo.toml: ${CARGO_VERSION}"
+            if [ "${TAG_VERSION}" != "${CARGO_VERSION}" ]; then
+              echo "Error: el tag v${TAG_VERSION} no coincide con version = \"${CARGO_VERSION}\" en Cargo.toml" >&2
+              exit 1
+            fi
+            IS_TAG="true"
+          else
+            TAG_NAME="v${CARGO_VERSION}"
+            IS_TAG="false"
+            echo "Ejecución manual (dry-run): versión ${CARGO_VERSION} (${TAG_NAME})"
+          fi
+
+          {
+            echo "cargo_version=${CARGO_VERSION}"
+            echo "tag=${TAG_NAME}"
+            echo "is_tag=${IS_TAG}"
+          } >> "${GITHUB_OUTPUT}"
+
+      - name: Configurar Rust y dependencias de GPUI
+        uses: ./.github/actions/setup-gpui-linux
+
+      - name: Validar sintaxis de scripts de release
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            pkg-config \
-            libfontconfig1-dev \
-            libfreetype-dev \
-            libxkbcommon-dev \
-            libxkbcommon-x11-dev \
-            libwayland-dev \
-            libx11-dev \
-            libxcb1-dev \
-            libxcb-shape0-dev \
-            libxcb-xfixes0-dev \
-            libxcb-render0-dev \
-            libvulkan-dev
-
-      - name: Configurar Rust estable
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Restaurar caché de Cargo
-        uses: Swatinem/rust-cache@v2
+          sh -n install.sh
+          bash -n scripts/generar-manifiesto.sh
+          bash -n scripts/extraer-notas-release.sh
 
       - name: Ejecutar pruebas del workspace
         run: cargo test --workspace --locked
@@ -61,7 +76,17 @@ jobs:
       - name: Compilar binario de producción
         run: cargo build --release --locked
 
-      - name: Empaquetar artefacto y suma SHA-256
+      - name: Verificar binario compilado
+        run: |
+          SALIDA="$(./target/release/gfp --version)"
+          ESPERADA="gfp ${{ steps.version.outputs.cargo_version }}"
+          echo "Salida de --version: ${SALIDA}"
+          if [ "${SALIDA}" != "${ESPERADA}" ]; then
+            echo "Error: se esperaba '${ESPERADA}' y se obtuvo '${SALIDA}'" >&2
+            exit 1
+          fi
+
+      - name: Empaquetar artefacto, suma SHA-256 y manifiesto latest.json
         run: |
           rm -rf dist
           STAGE="dist/${ARCHIVE_NAME}"
@@ -76,29 +101,80 @@ jobs:
             install -Dm644 CHANGELOG.md "${STAGE}/CHANGELOG.md"
           fi
 
-          tar -C dist -czf "dist/${ARCHIVE_NAME}.tar.gz" "${ARCHIVE_NAME}"
+          TARBALL="dist/${ARCHIVE_NAME}.tar.gz"
+          tar -C dist -czf "${TARBALL}" "${ARCHIVE_NAME}"
           (cd dist && sha256sum "${ARCHIVE_NAME}.tar.gz" > "${ARCHIVE_NAME}.tar.gz.sha256")
+          SHA256="$(awk '{print $1}' "dist/${ARCHIVE_NAME}.tar.gz.sha256")"
+
+          bash scripts/generar-manifiesto.sh \
+            --version "${{ steps.version.outputs.cargo_version }}" \
+            --tag "${{ steps.version.outputs.tag }}" \
+            --repo "${{ github.repository }}" \
+            --target "${TARGET}" \
+            --archive "${TARBALL}" \
+            --sha256 "${SHA256}" \
+            --output "dist/latest.json"
+
           ls -lh dist/
+          cat dist/latest.json
+
+      - name: Preparar notas del release
+        id: notes
+        run: |
+          NOTAS_CHANGELOG="$(bash scripts/extraer-notas-release.sh "${{ steps.version.outputs.cargo_version }}" CHANGELOG.md)"
+          if [ -n "${NOTAS_CHANGELOG}" ]; then
+            HAS_CHANGELOG="true"
+            {
+              printf '%s\n\n---\n\n' "${NOTAS_CHANGELOG}"
+            } > dist/release-notes.md
+          else
+            HAS_CHANGELOG="false"
+            : > dist/release-notes.md
+          fi
+
+          sed 's/^          //' >> dist/release-notes.md <<EOF
+          ### Instalación rápida en Linux (x86_64)
+
+          \`\`\`sh
+          curl -fsSL https://raw.githubusercontent.com/${{ github.repository }}/main/install.sh | sh
+          \`\`\`
+
+          Para instalar esta versión específica:
+
+          \`\`\`sh
+          curl -fsSL https://raw.githubusercontent.com/${{ github.repository }}/main/install.sh | sh -s -- --version ${{ steps.version.outputs.tag }}
+          \`\`\`
+
+          El instalador copia el binario en \`~/.local/bin/gfp\` y registra el icono y el acceso directo en el menú de aplicaciones.
+          EOF
+
+          echo "has_changelog=${HAS_CHANGELOG}" >> "${GITHUB_OUTPUT}"
+
+      - name: Generar atestación de procedencia (SLSA)
+        if: steps.version.outputs.is_tag == 'true'
+        uses: actions/attest@v4
+        with:
+          subject-path: dist/${{ env.ARCHIVE_NAME }}.tar.gz
 
       - name: Publicar GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: steps.version.outputs.is_tag == 'true'
         uses: softprops/action-gh-release@v2
         with:
-          generate_release_notes: true
-          body: |
-            ### Instalación rápida en Linux (x86_64)
-
-            ```sh
-            curl -fsSL https://raw.githubusercontent.com/NicoGxon/Gfp/main/install.sh | sh
-            ```
-
-            Para instalar esta versión específica:
-
-            ```sh
-            curl -fsSL https://raw.githubusercontent.com/NicoGxon/Gfp/main/install.sh | sh -s -- --version ${{ github.ref_name }}
-            ```
-
-            El instalador copia el binario en `~/.local/bin/gfp` y registra el icono y el acceso directo en el menú de aplicaciones.
+          generate_release_notes: ${{ steps.notes.outputs.has_changelog != 'true' }}
+          body_path: dist/release-notes.md
           files: |
             dist/${{ env.ARCHIVE_NAME }}.tar.gz
             dist/${{ env.ARCHIVE_NAME }}.tar.gz.sha256
+            dist/latest.json
+
+      - name: Subir artefactos de verificación (dry-run)
+        if: steps.version.outputs.is_tag != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: gfp-release-dry-run-${{ steps.version.outputs.tag }}
+          retention-days: 7
+          path: |
+            dist/${{ env.ARCHIVE_NAME }}.tar.gz
+            dist/${{ env.ARCHIVE_NAME }}.tar.gz.sha256
+            dist/latest.json
+            dist/release-notes.md

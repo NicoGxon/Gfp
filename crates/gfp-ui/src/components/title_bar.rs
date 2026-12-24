@@ -1,10 +1,15 @@
+use std::rc::Rc;
+
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants};
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{h_flex, ActiveTheme, Icon, Placement, StyledExt, TitleBar};
+use gpui_kit::component::{
+    ActiveTheme, Disableable, Icon, Placement, Sizable, Size, StyledExt, TitleBar, h_flex,
+};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
+use crate::components::ButtonEtiquetaExt;
 use crate::components::escala::{acotar_seguro, rem_seguro};
 
 const LOGO_GFP_SVG: &[u8] =
@@ -16,6 +21,31 @@ const ALTURA_MIN_PX: f32 = 36.0;
 const ALTURA_MAX_PX: f32 = 46.0;
 const TAMANO_BOTON_PX: f32 = 26.0;
 const TAMANO_ICONO_BOTON_PX: f32 = 14.0;
+const ANCHO_COMPACTO_ACTUALIZACION_PX: f32 = 640.0;
+
+type CallbackActualizacion = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// Estado visual y acción del botón condicional de actualización en la barra de título.
+#[derive(Clone)]
+pub struct BotonActualizacion {
+    pub tag: SharedString,
+    pub actualizando: bool,
+    on_click: CallbackActualizacion,
+}
+
+impl BotonActualizacion {
+    pub fn new(
+        tag: impl Into<SharedString>,
+        actualizando: bool,
+        on_click: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Self {
+        Self {
+            tag: tag.into(),
+            actualizando,
+            on_click: Rc::new(on_click),
+        }
+    }
+}
 
 /// Calcula la altura de la barra de título escalando con `rem` dentro de límites seguros
 /// para evitar recortes con fuentes grandes.
@@ -43,6 +73,7 @@ pub fn titulo_ventana(nombre_db: &str) -> String {
 pub struct GfpTitleBar {
     nombre_db: SharedString,
     ruta_db: SharedString,
+    actualizacion: Option<BotonActualizacion>,
 }
 
 impl GfpTitleBar {
@@ -50,7 +81,13 @@ impl GfpTitleBar {
         Self {
             nombre_db: nombre_db.into(),
             ruta_db: ruta_db.into(),
+            actualizacion: None,
         }
+    }
+
+    pub fn actualizacion(mut self, boton: Option<BotonActualizacion>) -> Self {
+        self.actualizacion = boton;
+        self
     }
 }
 
@@ -190,6 +227,55 @@ fn render_boton_ventana(boton: WindowButton, maximizada: bool, cx: &App) -> impl
         })
 }
 
+fn render_boton_actualizacion(
+    boton: BotonActualizacion,
+    compacto: bool,
+) -> impl IntoElement {
+    let tooltip = if boton.actualizando {
+        format!("Descargando e instalando {}...", boton.tag)
+    } else {
+        format!(
+            "Actualizar de v{NUMERO_VERSION} a {} y reiniciar",
+            boton.tag
+        )
+    };
+    let texto = if boton.actualizando {
+        "Actualizando...".to_owned()
+    } else {
+        format!("Actualizar a {}", boton.tag)
+    };
+    let icono = if boton.actualizando {
+        IconName::RefreshCw
+    } else {
+        IconName::Download
+    };
+    let on_click = boton.on_click;
+
+    let base = Button::new("title-bar-update-btn")
+        .debug_selector(|| "title-bar-update-btn".into())
+        .primary()
+        .xsmall()
+        .flex_shrink_0()
+        .disabled(boton.actualizando)
+        .tooltip(tooltip.clone())
+        .tooltip_placement(Placement::Bottom)
+        .accessibility_label(tooltip)
+        .on_click(move |_, window, cx| {
+            cx.stop_propagation();
+            on_click(window, cx);
+        });
+
+    if compacto {
+        base.size(px(TAMANO_BOTON_PX))
+            .p_0()
+            .child(Icon::new(icono).size(px(TAMANO_ICONO_BOTON_PX)))
+    } else {
+        base.h(px(TAMANO_BOTON_PX))
+            .icon(Icon::new(icono).size(px(TAMANO_ICONO_BOTON_PX)))
+            .etiqueta_con_tamano(texto, Size::XSmall)
+    }
+}
+
 impl RenderOnce for GfpTitleBar {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx.theme();
@@ -281,10 +367,17 @@ impl RenderOnce for GfpTitleBar {
                 ),
         );
 
+        let compacto_actualizacion =
+            window.viewport_size().width < px(ANCHO_COMPACTO_ACTUALIZACION_PX);
         let zona_derecha = h_flex()
             .flex_1()
+            .min_w_0()
             .items_center()
             .justify_end()
+            .gap_2()
+            .when_some(self.actualizacion, |el, boton| {
+                el.child(render_boton_actualizacion(boton, compacto_actualizacion))
+            })
             .when(!controles_der.is_empty(), |el| {
                 el.child(
                     h_flex()
@@ -330,6 +423,7 @@ mod tests {
     #[cfg(debug_assertions)]
     struct VistaTitleBar {
         nombre_db: &'static str,
+        tag_actualizacion: Option<&'static str>,
     }
 
     #[cfg(debug_assertions)]
@@ -341,10 +435,13 @@ mod tests {
         ) -> impl gpui_kit::IntoElement {
             use gpui_kit::{div, ParentElement, Styled};
 
-            div().size_full().child(super::GfpTitleBar::new(
-                self.nombre_db,
-                "/tmp/databases/principal.db",
-            ))
+            let boton = self
+                .tag_actualizacion
+                .map(|tag| super::BotonActualizacion::new(tag, false, |_, _| {}));
+            div().size_full().child(
+                super::GfpTitleBar::new(self.nombre_db, "/tmp/databases/principal.db")
+                    .actualizacion(boton),
+            )
         }
     }
 
@@ -412,9 +509,12 @@ mod tests {
         cx.update(gpui_kit::init);
         let (_vista, cx) = cx.add_window_view(|_, _| VistaTitleBar {
             nombre_db: "principal",
+            tag_actualizacion: None,
         });
         cx.simulate_resize(size(px(800.), px(200.)));
         crate::test_support::dibujar(cx);
+
+        assert!(cx.debug_bounds("title-bar-update-btn").is_none());
 
         let altura = altura_barra_titulo(px(16.));
         let logo = cx
@@ -447,6 +547,7 @@ mod tests {
         cx.update(gpui_kit::init);
         let (_vista, cx) = cx.add_window_view(|_, _| VistaTitleBar {
             nombre_db: "base-de-datos-con-un-nombre-extremadamente-largo-para-probar-truncado",
+            tag_actualizacion: None,
         });
         cx.simulate_resize(size(px(360.), px(200.)));
         crate::test_support::dibujar(cx);
@@ -466,5 +567,41 @@ mod tests {
             nombre_db.right() <= px(360.),
             "version={version:?}, nombre_db={nombre_db:?}"
         );
+    }
+
+    #[cfg(debug_assertions)]
+    #[gpui_kit::test]
+    fn boton_actualizacion_aparece_con_nueva_version_y_se_adapta_a_ventana_estrecha(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use gpui_kit::size;
+        cx.update(gpui_kit::init);
+        let (_vista, cx) = cx.add_window_view(|_, _| VistaTitleBar {
+            nombre_db: "principal",
+            tag_actualizacion: Some("v0.2.0"),
+        });
+
+        let altura = altura_barra_titulo(px(16.));
+        cx.simulate_resize(size(px(1120.), px(200.)));
+        crate::test_support::dibujar(cx);
+
+        let nombre_db = cx.debug_bounds("title-bar-db-name").unwrap();
+        let boton_amplio = cx
+            .debug_bounds("title-bar-update-btn")
+            .expect("debe renderizar el botón de actualización");
+        assert!(boton_amplio.bottom() <= altura);
+        assert!(nombre_db.right() <= boton_amplio.left());
+        assert!(boton_amplio.right() <= px(1120.));
+
+        // En ventana estrecha cambia a modo compacto (solo icono) sin solapar el título.
+        cx.simulate_resize(size(px(360.), px(200.)));
+        crate::test_support::dibujar(cx);
+        let nombre_estrecho = cx.debug_bounds("title-bar-db-name").unwrap();
+        let boton_compacto = cx
+            .debug_bounds("title-bar-update-btn")
+            .expect("debe mantenerse visible en modo compacto");
+        assert!(boton_compacto.size.width < boton_amplio.size.width);
+        assert!(nombre_estrecho.right() <= boton_compacto.left());
+        assert!(boton_compacto.right() <= px(360.));
     }
 }

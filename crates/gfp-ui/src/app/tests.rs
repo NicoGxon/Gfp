@@ -409,3 +409,53 @@ fn titulo_ventana_se_sincroniza_al_crear_y_renombrar_base_datos(cx: &mut TestApp
         "GFP · empresa"
     );
 }
+
+#[gpui_kit::test]
+fn boton_actualizacion_aparece_solo_cuando_existe_nueva_version(cx: &mut TestAppContext) {
+    use crate::actualizador::EstadoActualizacion;
+    use gfp_updater::ActualizacionDisponible;
+
+    let (_tmp, store) = abrir_store_en_memoria(cx);
+
+    cx.update(gpui_kit::init);
+    let (app, cx) = cx.add_window_view(|_, cx| GfpApp::new(store.clone(), cx));
+    cx.simulate_resize(size(px(1250.), px(900.)));
+    dibujar(cx);
+
+    // Sin actualización disponible, el botón no se renderiza.
+    assert!(cx.debug_bounds("title-bar-update-btn").is_none());
+
+    let info = ActualizacionDisponible {
+        version: "0.2.0".into(),
+        tag: "v0.2.0".into(),
+        url_descarga: "https://github.com/NicoGxon/Gfp/releases/download/v0.2.0/gfp-x86_64-unknown-linux-gnu.tar.gz".into(),
+        sha256: "a".repeat(64),
+        tamano_bytes: Some(1024),
+        url_notas: None,
+        origen_local_permitido: false,
+    };
+
+    app.update(cx, |a, cx| {
+        a.actualizador.update(cx, |ctrl, cx| {
+            ctrl.establecer_estado_prueba(EstadoActualizacion::Disponible(info.clone()), cx);
+        });
+    });
+    dibujar(cx);
+    assert!(cx.debug_bounds("title-bar-update-btn").is_some());
+
+    app.update(cx, |a, cx| {
+        a.actualizador.update(cx, |ctrl, cx| {
+            ctrl.establecer_estado_prueba(EstadoActualizacion::Actualizando(info), cx);
+        });
+    });
+    dibujar(cx);
+    assert!(cx.debug_bounds("title-bar-update-btn").is_some());
+
+    app.update(cx, |a, cx| {
+        a.actualizador.update(cx, |ctrl, cx| {
+            ctrl.establecer_estado_prueba(EstadoActualizacion::AlDia, cx);
+        });
+    });
+    dibujar(cx);
+    assert!(cx.debug_bounds("title-bar-update-btn").is_none());
+}

@@ -10,6 +10,7 @@ use gpui_kit::component::setting::Settings;
 use gpui_kit::component::{ActiveTheme, Sizable, WindowExt};
 use gpui_kit::*;
 
+use crate::actualizador::ActualizadorApp;
 use crate::apariencia::actualizar_catalogo;
 use crate::store::AppStore;
 
@@ -17,7 +18,12 @@ use campos::Campos;
 use geometria::GeometriaConfiguracion;
 use sesion::configuracion_visible;
 
-pub fn abrir_dialog_configuracion(store: Entity<AppStore>, window: &mut Window, cx: &mut App) {
+pub fn abrir_dialog_configuracion(
+    store: Entity<AppStore>,
+    actualizador: Entity<ActualizadorApp>,
+    window: &mut Window,
+    cx: &mut App,
+) {
     let directorio = store.read(cx).directorio().clone();
     actualizar_catalogo(&directorio, cx);
 
@@ -25,7 +31,7 @@ pub fn abrir_dialog_configuracion(store: Entity<AppStore>, window: &mut Window, 
     let campos = Campos::new(inicial, store.clone());
     let paginas = [
         apariencia::pagina(&campos, &directorio, window, cx),
-        general::pagina(&campos, &directorio, cx),
+        general::pagina(&campos, &directorio, actualizador, cx),
         bases_de_datos::pagina(store.clone(), window, cx),
     ];
     let confirmadores = campos.confirmadores();
@@ -89,7 +95,8 @@ mod tests {
 
         let store_dialog = store.clone();
         cx.update(|window, cx| {
-            abrir_dialog_configuracion(store_dialog, window, cx);
+            let actualizador = cx.new(|_| crate::actualizador::ActualizadorApp::new(Vec::new()));
+            abrir_dialog_configuracion(store_dialog, actualizador, window, cx);
         });
         dibujar(cx);
 

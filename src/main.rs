@@ -61,8 +61,9 @@ Opciones:
   -h, --help      Muestra esta ayuda y sale
 
 Variables de entorno:
-  GFP_DATA_DIR    Sobrescribe el directorio de datos de la aplicación
-  GFP_LOG         Nivel o filtro de registro (por ejemplo: debug, info, warn)"
+  GFP_DATA_DIR         Sobrescribe el directorio de datos de la aplicación
+  GFP_LOG              Nivel o filtro de registro (por ejemplo: debug, info, warn)
+  GFP_NO_UPDATE_CHECK  Desactiva la búsqueda automática de actualizaciones al iniciar"
     )
 }
 

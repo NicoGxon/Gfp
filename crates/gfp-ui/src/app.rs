@@ -1,3 +1,5 @@
+use std::ffi::OsString;
+
 use gfp_config::VistaInicial as Seccion;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::sidebar::{
@@ -7,10 +9,11 @@ use gpui_kit::component::{ActiveTheme, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
+use crate::actualizador::ActualizadorApp;
 use crate::components::GfpTitleBar;
 use crate::components::escala::{limite_en_viewport, rem_seguro};
 use crate::components::form::error_banner;
-use crate::components::title_bar::titulo_ventana;
+use crate::components::title_bar::{BotonActualizacion, titulo_ventana};
 use crate::store::{AppStore, AppStoreEvent};
 use crate::views::{
     CatalogosView, CuentasView, MovimientosView, PresupuestoView, ResumenEvent, ResumenView,
@@ -32,6 +35,7 @@ fn icono_seccion(seccion: Seccion) -> IconName {
 
 pub struct GfpApp {
     store: Entity<AppStore>,
+    actualizador: Entity<ActualizadorApp>,
     seccion_activa: Seccion,
     sidebar_collapsed: bool,
     titulo_ventana_actual: String,
@@ -40,11 +44,30 @@ pub struct GfpApp {
     presupuesto: Entity<PresupuestoView>,
     cuentas: Entity<CuentasView>,
     catalogos: Entity<CatalogosView>,
-    _subscriptions: [Subscription; 2],
+    _subscriptions: [Subscription; 3],
 }
 
 impl GfpApp {
+    #[cfg(test)]
     pub fn new(store: Entity<AppStore>, cx: &mut Context<Self>) -> Self {
+        Self::new_con_args(store, Vec::new(), cx)
+    }
+
+    pub fn new_con_args(
+        store: Entity<AppStore>,
+        args_reinicio: Vec<OsString>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let buscar_inicio = store
+            .read(cx)
+            .configuracion()
+            .actualizaciones
+            .buscar_al_inicio;
+        let actualizador = cx.new(|cx| {
+            let mut ctrl = ActualizadorApp::new(args_reinicio);
+            ctrl.iniciar_busqueda_automatica(buscar_inicio, cx);
+            ctrl
+        });
         let resumen = cx.new(|cx| ResumenView::new(store.clone(), cx));
         let movimientos = cx.new(|cx| MovimientosView::new(store.clone(), cx));
         let presupuesto = cx.new(|cx| PresupuestoView::new(store.clone(), cx));
@@ -52,6 +75,9 @@ impl GfpApp {
         let catalogos = cx.new(|cx| CatalogosView::new(store.clone(), cx));
 
         let sub_store = cx.subscribe(&store, |_this, _store, _event: &AppStoreEvent, cx| {
+            cx.notify();
+        });
+        let sub_actualizador = cx.observe(&actualizador, |_this, _actualizador, cx| {
             cx.notify();
         });
         let sub_resumen =
@@ -98,6 +124,7 @@ impl GfpApp {
 
         Self {
             store,
+            actualizador,
             seccion_activa,
             sidebar_collapsed,
             titulo_ventana_actual,
@@ -106,7 +133,7 @@ impl GfpApp {
             presupuesto,
             cuentas,
             catalogos,
-            _subscriptions: [sub_store, sub_resumen],
+            _subscriptions: [sub_store, sub_actualizador, sub_resumen],
         }
     }
 
@@ -141,6 +168,20 @@ impl Render for GfpApp {
             self.titulo_ventana_actual = titulo;
         }
         let store_cfg = self.store.clone();
+        let actualizador_cfg = self.actualizador.clone();
+        let actualizador_btn = self.actualizador.clone();
+        let boton_actualizacion = {
+            let estado = self.actualizador.read(cx).estado();
+            estado.disponible().map(|info| {
+                BotonActualizacion::new(
+                    info.tag.clone(),
+                    estado.esta_actualizando(),
+                    move |window, cx| {
+                        actualizador_btn.update(cx, |a, cx| a.aplicar_y_reiniciar(window, cx));
+                    },
+                )
+            })
+        };
 
         let (etiqueta, icono) = if self.sidebar_collapsed {
             ("Expandir barra lateral", IconName::PanelLeftOpen)
@@ -160,7 +201,7 @@ impl Render for GfpApp {
             .icon(IconName::Settings)
             .collapsed(self.sidebar_collapsed)
             .on_click(move |_, window, cx| {
-                abrir_dialog_configuracion(store_cfg.clone(), window, cx);
+                abrir_dialog_configuracion(store_cfg.clone(), actualizador_cfg.clone(), window, cx);
             })
             .render("abrir-configuracion", window, cx)
             .into_any_element();
@@ -185,7 +226,7 @@ impl Render for GfpApp {
             .footer(configuracion);
 
         let theme = cx.theme();
-        let title_bar = GfpTitleBar::new(nombre_db, ruta_db);
+        let title_bar = GfpTitleBar::new(nombre_db, ruta_db).actualizacion(boton_actualizacion);
 
         v_flex()
             .size_full()

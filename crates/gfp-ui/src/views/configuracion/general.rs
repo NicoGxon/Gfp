@@ -2,12 +2,13 @@ use gfp_config::{
     DiasRetencion, DirectorioApp, FormatoFecha, FormatoNumero, NivelLog, VistaInicial,
 };
 use gpui_kit::assets::IconName;
-use gpui_kit::component::button::Button;
+use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_kit::component::setting::{SettingField, SettingItem, SettingPage};
-use gpui_kit::component::{ActiveTheme, Sizable};
+use gpui_kit::component::{ActiveTheme, Disableable, Sizable, h_flex};
 use gpui_kit::*;
 
+use crate::actualizador::{ActualizadorApp, EstadoActualizacion};
 use crate::components::ButtonEtiquetaExt;
 use crate::components::escala::{altura_maxima_menu, rem_seguro};
 use crate::store::{AppStore, AppStoreEvent};
@@ -18,6 +19,7 @@ use super::sesion::aplicar_preferencia_en_ventana;
 pub(super) fn pagina(
     campos: &Campos,
     directorio: &DirectorioApp,
+    actualizador: Entity<ActualizadorApp>,
     cx: &mut App,
 ) -> SettingPage {
     let inicio = grupo(
@@ -100,9 +102,26 @@ pub(super) fn pagina(
         ],
     );
 
+    let actualizaciones = grupo(
+        "Actualizaciones",
+        &["General", "actualizacion", "version", "descargar", "reiniciar"],
+        [
+            campos
+                .interruptor(
+                    "Buscar actualizaciones al iniciar",
+                    |p| p.actualizaciones.buscar_al_inicio,
+                    |p, v| p.actualizaciones.buscar_al_inicio = v,
+                )
+                .description(
+                    "Consulta en segundo plano si existe una nueva versión oficial de GFP.",
+                ),
+            control_actualizaciones(actualizador, cx),
+        ],
+    );
+
     SettingPage::new("General")
         .icon(IconName::SlidersHorizontal)
-        .groups([inicio, formato, registro])
+        .groups([inicio, formato, actualizaciones, registro])
 }
 
 fn opciones_retencion(actual: DiasRetencion) -> Vec<(DiasRetencion, String)> {
@@ -212,6 +231,103 @@ fn moneda_predeterminada(store: Entity<AppStore>, cx: &mut App) -> SettingItem {
     )
     .description("Se preselecciona al crear cuentas. Depende de las monedas de la base activa.")
     .keywords(["moneda", "divisa", "cuenta", "predeterminada"])
+}
+
+struct ControlActualizaciones {
+    actualizador: Entity<ActualizadorApp>,
+    _subscription: Subscription,
+}
+
+impl ControlActualizaciones {
+    fn new(actualizador: Entity<ActualizadorApp>, cx: &mut Context<Self>) -> Self {
+        let subscription = cx.observe(&actualizador, |_, _, cx| cx.notify());
+        Self {
+            actualizador,
+            _subscription: subscription,
+        }
+    }
+}
+
+impl Render for ControlActualizaciones {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let estado = self.actualizador.read(cx).estado().clone();
+        let actualizador = self.actualizador.clone();
+
+        let (texto_estado, boton) = match estado {
+            EstadoActualizacion::Inactivo => (
+                format!("Versión actual: v{}", ActualizadorApp::version_actual()),
+                Button::new("cfg-buscar-actualizacion")
+                    .outline()
+                    .small()
+                    .icon(IconName::RefreshCw)
+                    .etiqueta("Buscar ahora")
+                    .on_click(move |_, window, cx| {
+                        actualizador.update(cx, |a, cx| a.buscar_ahora(window, cx));
+                    }),
+            ),
+            EstadoActualizacion::Comprobando => (
+                "Buscando...".to_owned(),
+                Button::new("cfg-buscar-actualizacion")
+                    .outline()
+                    .small()
+                    .disabled(true)
+                    .icon(IconName::RefreshCw)
+                    .etiqueta("Buscando..."),
+            ),
+            EstadoActualizacion::AlDia => (
+                format!("Al día (v{})", ActualizadorApp::version_actual()),
+                Button::new("cfg-buscar-actualizacion")
+                    .outline()
+                    .small()
+                    .icon(IconName::RefreshCw)
+                    .etiqueta("Buscar ahora")
+                    .on_click(move |_, window, cx| {
+                        actualizador.update(cx, |a, cx| a.buscar_ahora(window, cx));
+                    }),
+            ),
+            EstadoActualizacion::Disponible(info) => (
+                format!("Disponible: {}", info.tag),
+                Button::new("cfg-aplicar-actualizacion")
+                    .primary()
+                    .small()
+                    .icon(IconName::Download)
+                    .etiqueta(format!("Actualizar a {}", info.tag))
+                    .on_click(move |_, window, cx| {
+                        actualizador.update(cx, |a, cx| a.aplicar_y_reiniciar(window, cx));
+                    }),
+            ),
+            EstadoActualizacion::Actualizando(info) => (
+                format!("Instalando {}...", info.tag),
+                Button::new("cfg-aplicar-actualizacion")
+                    .primary()
+                    .small()
+                    .disabled(true)
+                    .icon(IconName::RefreshCw)
+                    .etiqueta("Actualizando..."),
+            ),
+        };
+
+        h_flex()
+            .items_center()
+            .gap_3()
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(texto_estado),
+            )
+            .child(boton)
+    }
+}
+
+fn control_actualizaciones(actualizador: Entity<ActualizadorApp>, cx: &mut App) -> SettingItem {
+    let control = cx.new(|cx| ControlActualizaciones::new(actualizador, cx));
+    SettingItem::new(
+        "Comprobar ahora",
+        SettingField::render(move |_, _, _| control.clone()),
+    )
+    .description("Busca una nueva versión en GitHub Releases y permite actualizar y reiniciar.")
+    .keywords(["actualizar", "buscar", "version", "release", "reiniciar"])
 }
 
 #[cfg(test)]

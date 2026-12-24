@@ -3,6 +3,7 @@ members = [
     "crates/gfp-config",
     "crates/gfp-dominio",
     "crates/gfp-db",
+    "crates/gfp-updater",
     "crates/gfp-ui",
 ]
 resolver = "3"

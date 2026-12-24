@@ -57,7 +57,9 @@ curl -fsSL https://raw.githubusercontent.com/NicoGxon/Gfp/main/install.sh | sh -
 
 #### Actualizar o desinstalar
 
-Para actualizar a la última versión, vuelve a ejecutar el comando de instalación rápida. El script compara la versión instalada (`gfp --version`) con el último Release en GitHub, evita descargar de nuevo si ya estás al día y reemplaza el binario de forma atómica sin tocar tus bases de datos. Si deseas forzar la reinstalación, pasa `--force`:
+**Desde la propia aplicación (recomendado):** al abrir GFP se comprueba en segundo plano si existe una versión más reciente en GitHub Releases (usando el manifiesto estático `latest.json`). Cuando hay una actualización disponible, aparece el botón **«Actualizar a vX.Y.Z»** en la barra de título: al pulsarlo, GFP descarga el paquete, verifica su suma `SHA-256` y `--version`, reemplaza el binario de forma atómica (sin tocar tus bases de datos) y se reinicia automáticamente. Puedes activar/desactivar la búsqueda al inicio o comprobar manualmente desde **Configuración → General → Actualizaciones**.
+
+**Desde la terminal:** también puedes volver a ejecutar el comando de instalación rápida. El script compara la versión instalada (`gfp --version`) con el último Release en GitHub, evita descargar de nuevo si ya estás al día y reemplaza el binario de forma atómica sin tocar tus bases de datos. Si deseas forzar la reinstalación, pasa `--force`:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/NicoGxon/Gfp/main/install.sh | sh -s -- --force
@@ -71,7 +73,7 @@ curl -fsSL https://raw.githubusercontent.com/NicoGxon/Gfp/main/install.sh | sh -
 
 ### Descarga manual
 
-También puedes descargar el paquete `gfp-x86_64-unknown-linux-gnu.tar.gz` y su archivo `.sha256` directamente desde la página de [Releases](https://github.com/NicoGxon/Gfp/releases/latest).
+También puedes descargar el paquete `gfp-x86_64-unknown-linux-gnu.tar.gz`, su archivo `.sha256` y el manifiesto `latest.json` directamente desde la página de [Releases](https://github.com/NicoGxon/Gfp/releases/latest).
 
 ### Requisitos de ejecución en Linux
 
@@ -119,6 +121,8 @@ En modo desarrollo (`cargo run`), el directorio raíz por defecto es `./.gfp-dev
 | --- | --- |
 | `GFP_DATA_DIR` | Sobrescribe el directorio raíz donde GFP guarda `config.toml`, `databases/`, `logs/` y `themes/`. |
 | `GFP_LOG` / `RUST_LOG` | Sobrescribe el nivel o filtro de registro (por ejemplo, `GFP_LOG=debug gfp`). |
+| `GFP_NO_UPDATE_CHECK` | Desactiva la comprobación automática de actualizaciones al iniciar (`1`, `true` o `yes`). |
+| `GFP_UPDATE_MANIFEST_URL` | Sobrescribe la URL del manifiesto `latest.json` (útil para probar actualizaciones localmente). |
 | `WAYLAND_DISPLAY=''` | Fuerza el modo X11 en sesiones Wayland si necesitas depurar el backend gráfico. |
 
 ---

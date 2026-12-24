@@ -7,6 +7,13 @@ on:
     branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 env:
   CARGO_TERM_COLOR: always
 
@@ -18,35 +25,17 @@ jobs:
       - name: Descargar repositorio
         uses: actions/checkout@v4
 
-      - name: Instalar dependencias de sistema de GPUI
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            pkg-config \
-            libfontconfig1-dev \
-            libfreetype-dev \
-            libxkbcommon-dev \
-            libxkbcommon-x11-dev \
-            libwayland-dev \
-            libx11-dev \
-            libxcb1-dev \
-            libxcb-shape0-dev \
-            libxcb-xfixes0-dev \
-            libxcb-render0-dev \
-            libvulkan-dev
-
-      - name: Configurar Rust estable
-        uses: dtolnay/rust-toolchain@stable
+      - name: Configurar Rust y dependencias de GPUI
+        uses: ./.github/actions/setup-gpui-linux
         with:
           components: clippy
 
-      - name: Restaurar caché de Cargo
-        uses: Swatinem/rust-cache@v2
-
-      - name: Validar sintaxis de scripts de instalación
+      - name: Validar sintaxis de scripts
         run: |
           sh -n install.sh
           bash -n scripts/instalar-escritorio.sh
+          bash -n scripts/generar-manifiesto.sh
+          bash -n scripts/extraer-notas-release.sh
 
       - name: Verificar compilación del workspace
         run: cargo check --workspace --all-targets --locked
@@ -54,5 +43,5 @@ jobs:
       - name: Ejecutar pruebas del workspace
         run: cargo test --workspace --locked
 
-      - name: Ejecutar Clippy
-        run: cargo clippy --workspace --all-targets --locked
+      - name: Ejecutar Clippy estricto
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings

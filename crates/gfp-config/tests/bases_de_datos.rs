@@ -22,6 +22,7 @@ fn ciclo_base_datos_gestionada_y_renombrado_actualiza_configuracion() {
         },
         cfg.formato.clone(),
         cfg.registro.clone(),
+        cfg.actualizaciones.clone(),
     )
     .unwrap();
     cfg.guardar_base_datos_activa(&dir, Some(dir.nombre_database_para_config(&origen)))
