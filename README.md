@@ -27,6 +27,7 @@
 - **Presupuesto mensual:** planificación por categoría y moneda separada en Gastos e Ingresos, navegación entre meses, copia del mes anterior conservando ajustes manuales y progreso real frente a movimientos completados.
 - **Cuentas y catálogos:** soporte para cuentas de efectivo, banco, tarjeta de crédito e inversión; monedas con precisión decimal configurable y categorías personalizadas.
 - **Múltiples bases de datos:** crea, renombra, respalda o alterna entre distintas bases de datos `.db` desde la propia aplicación (por ejemplo, personal, hogar o negocio).
+- **Actualizaciones integradas:** detección automática de nuevas versiones desde GitHub Releases (`latest.json`), verificación de integridad `SHA-256` y `--version`, reemplazo atómico del binario y reinicio automático conservando tus datos y tu base activa.
 - **Apariencia personalizable:** catálogo integrado de temas claros y oscuros (Catppuccin, Gruvbox, Kanagawa, Nord, One, Ayu, Tokyo Night, Dracula, Rosé Pine, Solarized, Everforest, Monokai, Neon y temas del sistema), temas JSON propios del usuario, 4 estilos de bordes, escala de fuente, formato de fecha y formato numérico (`10.000.000,50` o `10,000,000.50`).
 
 ---
@@ -52,12 +53,12 @@ El instalador descarga la última versión oficial, verifica su suma `SHA-256` e
 #### Instalar una versión específica
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/NicoGxon/Gfp/main/install.sh | sh -s -- --version v0.1.0
+curl -fsSL https://raw.githubusercontent.com/NicoGxon/Gfp/main/install.sh | sh -s -- --version v0.1.1
 ```
 
 #### Actualizar o desinstalar
 
-**Desde la propia aplicación (recomendado):** al abrir GFP se comprueba en segundo plano si existe una versión más reciente en GitHub Releases (usando el manifiesto estático `latest.json`). Cuando hay una actualización disponible, aparece el botón **«Actualizar a vX.Y.Z»** en la barra de título: al pulsarlo, GFP descarga el paquete, verifica su suma `SHA-256` y `--version`, reemplaza el binario de forma atómica (sin tocar tus bases de datos) y se reinicia automáticamente. Puedes activar/desactivar la búsqueda al inicio o comprobar manualmente desde **Configuración → General → Actualizaciones**.
+**Desde la propia aplicación (recomendado):** al abrir GFP se consulta en segundo plano (en modo solo lectura y únicamente por HTTPS oficial) si existe una versión más reciente en GitHub Releases mediante el manifiesto estático `latest.json`. Cuando hay una actualización disponible, aparece el botón **«Actualizar a vX.Y.Z»** en la barra de título: al pulsarlo, GFP descarga el paquete oficial, verifica su suma `SHA-256` y `--version`, reemplaza de forma atómica el binario (y el icono/entrada `.desktop` si ya existían, sin tocar tus bases de datos) y se reinicia automáticamente reabriendo tu base activa. Puedes activar o desactivar la búsqueda al inicio y comprobar manualmente desde **Configuración → General → Actualizaciones**.
 
 **Desde la terminal:** también puedes volver a ejecutar el comando de instalación rápida. El script compara la versión instalada (`gfp --version`) con el último Release en GitHub, evita descargar de nuevo si ya estás al día y reemplaza el binario de forma atómica sin tocar tus bases de datos. Si deseas forzar la reinstalación, pasa `--force`:
 
@@ -104,7 +105,7 @@ En producción, GFP guarda todos sus archivos en `${XDG_DATA_HOME:-~/.local/shar
 
 ```text
 ~/.local/share/gfp/
-├── config.toml          # Preferencias de apariencia, formatos y registro
+├── config.toml          # Preferencias de apariencia, formatos, actualizaciones y registro
 ├── databases/
 │   └── principal.db     # Bases de datos SQLite gestionadas por GFP
 ├── logs/
@@ -122,7 +123,7 @@ En modo desarrollo (`cargo run`), el directorio raíz por defecto es `./.gfp-dev
 | `GFP_DATA_DIR` | Sobrescribe el directorio raíz donde GFP guarda `config.toml`, `databases/`, `logs/` y `themes/`. |
 | `GFP_LOG` / `RUST_LOG` | Sobrescribe el nivel o filtro de registro (por ejemplo, `GFP_LOG=debug gfp`). |
 | `GFP_NO_UPDATE_CHECK` | Desactiva la comprobación automática de actualizaciones al iniciar (`1`, `true` o `yes`). |
-| `GFP_UPDATE_MANIFEST_URL` | Sobrescribe la URL del manifiesto `latest.json` (útil para probar actualizaciones localmente). |
+| `GFP_UPDATE_MANIFEST_URL` | Sobrescribe la URL de `latest.json` (`https://...` o `http://127.0.0.1:...` / `http://localhost:...` para pruebas locales; también habilita la búsqueda automática en compilaciones `debug`). |
 | `WAYLAND_DISPLAY=''` | Fuerza el modo X11 en sesiones Wayland si necesitas depurar el backend gráfico. |
 
 ---
@@ -180,8 +181,8 @@ También puedes ejecutar en modo desarrollo o correr la suite de pruebas:
 
 ```sh
 cargo run
-cargo test --workspace
-cargo clippy --workspace --all-targets
+cargo test --workspace --locked
+cargo clippy --workspace --all-targets --locked -- -D warnings
 ```
 
 ---
