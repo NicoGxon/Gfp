@@ -432,7 +432,6 @@ fn boton_actualizacion_aparece_solo_cuando_existe_nueva_version(cx: &mut TestApp
         sha256: "a".repeat(64),
         tamano_bytes: Some(1024),
         url_notas: None,
-        origen_local_permitido: false,
     };
 
     app.update(cx, |a, cx| {

@@ -170,7 +170,6 @@ impl ActualizadorApp {
         cx.notify();
 
         let args_reinicio = self.args_reinicio.clone();
-        let ruta_original = gfp_updater::ruta_ejecutable_actual();
 
         let tarea = cx.spawn_in(window, async move |this, cx| {
             let info_instalacion = info.clone();
@@ -181,13 +180,12 @@ impl ActualizadorApp {
 
             let _ = cx.update(|window, cx| match resultado {
                 Ok(instalado) => {
-                    let ruta_reinicio = ruta_original.unwrap_or(instalado.ruta_binario);
                     tracing::info!(
                         version = %instalado.version_instalada,
-                        ruta = %ruta_reinicio.display(),
+                        ruta = %instalado.ruta_binario.display(),
                         "Reiniciando GFP tras instalar actualización"
                     );
-                    cx.set_restart_path(ruta_reinicio);
+                    cx.set_restart_path(instalado.ruta_binario);
                     cx.set_restart_arguments(args_reinicio);
                     cx.restart();
                 }

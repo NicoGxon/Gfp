@@ -10,8 +10,8 @@ use std::thread;
 use flate2::Compression;
 use flate2::write::GzEncoder;
 use gfp_updater::{
-    ActualizacionDisponible, ErrorActualizacion, ResultadoBusqueda, RutasEscritorio,
-    buscar_actualizacion_desde, instalar_actualizacion_en, target_actual,
+    ActualizacionDisponible, ErrorActualizacion, PoliticaOrigen, ResultadoBusqueda,
+    RutasEscritorio, buscar_actualizacion_desde, instalar_actualizacion_en, target_actual,
 };
 use sha2::{Digest, Sha256};
 use tar::Builder;
@@ -72,13 +72,17 @@ fn crear_script_version(version: &str) -> String {
     )
 }
 
-fn iniciar_servidor_http(
-    rutas: HashMap<String, (&'static str, Vec<u8>)>,
+fn iniciar_servidor_http<F>(
+    construir_rutas: F,
     peticiones_esperadas: usize,
-) -> (String, thread::JoinHandle<()>) {
+) -> (String, thread::JoinHandle<()>)
+where
+    F: FnOnce(&str) -> HashMap<String, (&'static str, Vec<u8>)>,
+{
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let puerto = listener.local_addr().unwrap().port();
-    let rutas = Arc::new(rutas);
+    let base_url = format!("http://127.0.0.1:{puerto}");
+    let rutas = Arc::new(construir_rutas(&base_url));
 
     let handle = thread::spawn(move || {
         for _ in 0..peticiones_esperadas {
@@ -110,7 +114,7 @@ fn iniciar_servidor_http(
         }
     });
 
-    (format!("http://127.0.0.1:{puerto}"), handle)
+    (base_url, handle)
 }
 
 fn manifiesto_json(
@@ -177,52 +181,27 @@ fn flujo_completo_detecta_descarga_verifica_reemplaza_y_actualiza_escritorio() {
     );
     let sha = sha256_hex(&tarball);
 
-    let (base_url, handle) = {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let puerto_real = listener.local_addr().unwrap().port();
-        let base = format!("http://127.0.0.1:{puerto_real}");
-        let url_tar = format!("{base}/gfp.tar.gz");
-        let mut rutas: HashMap<String, (&'static str, Vec<u8>)> = HashMap::new();
-        rutas.insert(
-            "/latest.json".into(),
-            (
-                "application/json",
-                manifiesto_json("0.2.0", target, &url_tar, &sha, tarball.len()),
-            ),
-        );
-        rutas.insert(
-            "/gfp.tar.gz".into(),
-            ("application/gzip", tarball.clone()),
-        );
-        let rutas = Arc::new(rutas);
-        let handle = thread::spawn(move || {
-            for _ in 0..2 {
-                let (mut stream, _) = listener.accept().unwrap();
-                let mut buf = [0u8; 4096];
-                let leidos = stream.read(&mut buf).unwrap_or(0);
-                let peticion = String::from_utf8_lossy(&buf[..leidos]);
-                let ruta = peticion
-                    .lines()
-                    .next()
-                    .and_then(|l| l.split_whitespace().nth(1))
-                    .unwrap_or("/");
-                let (ct, body) = rutas.get(ruta).unwrap();
-                let header = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: {ct}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                    body.len()
-                );
-                stream.write_all(header.as_bytes()).unwrap();
-                stream.write_all(body).unwrap();
-                stream.flush().unwrap();
-            }
-        });
-        (base, handle)
-    };
+    let (base_url, handle) = iniciar_servidor_http(
+        |base| {
+            let url_tar = format!("{base}/gfp.tar.gz");
+            HashMap::from([
+                (
+                    "/latest.json".into(),
+                    (
+                        "application/json",
+                        manifiesto_json("0.2.0", target, &url_tar, &sha, tarball.len()),
+                    ),
+                ),
+                ("/gfp.tar.gz".into(), ("application/gzip", tarball.clone())),
+            ])
+        },
+        2,
+    );
 
     let resultado = buscar_actualizacion_desde(
         "0.1.1",
         &format!("{base_url}/latest.json"),
-        Some(&binario),
+        PoliticaOrigen::PermitirLocal,
     )
     .unwrap();
 
@@ -237,8 +216,13 @@ fn flujo_completo_detecta_descarga_verifica_reemplaza_y_actualiza_escritorio() {
         icono_svg: icono_dest.clone(),
         entrada_desktop: desktop_dest.clone(),
     };
-    let instalacion =
-        instalar_actualizacion_en(&info, &binario, Some(&rutas_escritorio)).unwrap();
+    let instalacion = instalar_actualizacion_en(
+        &info,
+        &binario,
+        Some(&rutas_escritorio),
+        PoliticaOrigen::PermitirLocal,
+    )
+    .unwrap();
     handle.join().unwrap();
 
     assert_eq!(instalacion.version_instalada, "0.2.0");
@@ -250,7 +234,7 @@ fn flujo_completo_detecta_descarga_verifica_reemplaza_y_actualiza_escritorio() {
         format!("[Desktop Entry]\nExec={}\n", instalacion.ruta_binario.display())
     );
 
-    // No deben quedar temporales en el directorio del binario.
+    // No deben quedar temporales en el directorio del binario ni en el de escritorio.
     let temporales: Vec<_> = fs::read_dir(tmp.path())
         .unwrap()
         .filter_map(|e| e.ok())
@@ -263,26 +247,37 @@ fn flujo_completo_detecta_descarga_verifica_reemplaza_y_actualiza_escritorio() {
 fn devuelve_actualizado_cuando_la_version_remota_es_igual_o_menor() {
     let target = target_actual().unwrap();
     let sha = "a".repeat(64);
-    let mut rutas = HashMap::new();
-    rutas.insert(
-        "/latest.json".into(),
-        (
-            "application/json",
-            manifiesto_json(
-                "0.1.1",
-                target,
-                "https://github.com/NicoGxon/Gfp/releases/download/v0.1.1/gfp.tar.gz",
-                &sha,
-                1024,
-            ),
-        ),
+    let (base_url, handle) = iniciar_servidor_http(
+        |_| {
+            HashMap::from([(
+                "/latest.json".into(),
+                (
+                    "application/json",
+                    manifiesto_json(
+                        "0.1.1",
+                        target,
+                        "https://github.com/NicoGxon/Gfp/releases/download/v0.1.1/gfp.tar.gz",
+                        &sha,
+                        1024,
+                    ),
+                ),
+            )])
+        },
+        2,
     );
-    let (base_url, handle) = iniciar_servidor_http(rutas, 2);
 
-    let igual = buscar_actualizacion_desde("0.1.1", &format!("{base_url}/latest.json"), None)
-        .unwrap();
-    let superior = buscar_actualizacion_desde("0.2.0", &format!("{base_url}/latest.json"), None)
-        .unwrap();
+    let igual = buscar_actualizacion_desde(
+        "0.1.1",
+        &format!("{base_url}/latest.json"),
+        PoliticaOrigen::PermitirLocal,
+    )
+    .unwrap();
+    let superior = buscar_actualizacion_desde(
+        "0.2.0",
+        &format!("{base_url}/latest.json"),
+        PoliticaOrigen::PermitirLocal,
+    )
+    .unwrap();
     handle.join().unwrap();
 
     assert_eq!(igual, ResultadoBusqueda::Actualizado);
@@ -303,9 +298,10 @@ fn rechaza_sha256_corrupto_y_conserva_el_binario_anterior() {
         None,
     );
 
-    let mut rutas = HashMap::new();
-    rutas.insert("/gfp.tar.gz".into(), ("application/gzip", tarball.clone()));
-    let (base_url, handle) = iniciar_servidor_http(rutas, 1);
+    let (base_url, handle) = iniciar_servidor_http(
+        |_| HashMap::from([("/gfp.tar.gz".into(), ("application/gzip", tarball.clone()))]),
+        1,
+    );
 
     let info = ActualizacionDisponible {
         version: "0.2.0".into(),
@@ -314,10 +310,10 @@ fn rechaza_sha256_corrupto_y_conserva_el_binario_anterior() {
         sha256: "0".repeat(64),
         tamano_bytes: Some(tarball.len() as u64),
         url_notas: None,
-        origen_local_permitido: true,
     };
 
-    let err = instalar_actualizacion_en(&info, &binario, None).unwrap_err();
+    let err = instalar_actualizacion_en(&info, &binario, None, PoliticaOrigen::PermitirLocal)
+        .unwrap_err();
     handle.join().unwrap();
 
     assert!(matches!(err, ErrorActualizacion::IntegridadInvalida { .. }));
@@ -339,9 +335,10 @@ fn rechaza_binario_con_version_inconsistente_y_conserva_el_anterior() {
     );
     let sha = sha256_hex(&tarball);
 
-    let mut rutas = HashMap::new();
-    rutas.insert("/gfp.tar.gz".into(), ("application/gzip", tarball.clone()));
-    let (base_url, handle) = iniciar_servidor_http(rutas, 1);
+    let (base_url, handle) = iniciar_servidor_http(
+        |_| HashMap::from([("/gfp.tar.gz".into(), ("application/gzip", tarball.clone()))]),
+        1,
+    );
 
     let info = ActualizacionDisponible {
         version: "0.2.0".into(),
@@ -350,10 +347,10 @@ fn rechaza_binario_con_version_inconsistente_y_conserva_el_anterior() {
         sha256: sha,
         tamano_bytes: Some(tarball.len() as u64),
         url_notas: None,
-        origen_local_permitido: true,
     };
 
-    let err = instalar_actualizacion_en(&info, &binario, None).unwrap_err();
+    let err = instalar_actualizacion_en(&info, &binario, None, PoliticaOrigen::PermitirLocal)
+        .unwrap_err();
     handle.join().unwrap();
 
     assert!(matches!(err, ErrorActualizacion::VerificacionBinario(_)));
@@ -370,9 +367,10 @@ fn rechaza_paquete_sin_binario_gfp() {
     let tarball = crear_tarball(&format!("gfp-{target}"), None, Some("<svg/>"), None);
     let sha = sha256_hex(&tarball);
 
-    let mut rutas = HashMap::new();
-    rutas.insert("/gfp.tar.gz".into(), ("application/gzip", tarball.clone()));
-    let (base_url, handle) = iniciar_servidor_http(rutas, 1);
+    let (base_url, handle) = iniciar_servidor_http(
+        |_| HashMap::from([("/gfp.tar.gz".into(), ("application/gzip", tarball.clone()))]),
+        1,
+    );
 
     let info = ActualizacionDisponible {
         version: "0.2.0".into(),
@@ -381,10 +379,10 @@ fn rechaza_paquete_sin_binario_gfp() {
         sha256: sha,
         tamano_bytes: Some(tarball.len() as u64),
         url_notas: None,
-        origen_local_permitido: true,
     };
 
-    let err = instalar_actualizacion_en(&info, &binario, None).unwrap_err();
+    let err = instalar_actualizacion_en(&info, &binario, None, PoliticaOrigen::PermitirLocal)
+        .unwrap_err();
     handle.join().unwrap();
 
     assert!(matches!(err, ErrorActualizacion::Extraccion(_)));
@@ -395,41 +393,113 @@ fn rechaza_paquete_sin_binario_gfp() {
 fn rechaza_url_no_oficial_en_manifiesto_y_en_instalacion() {
     let target = target_actual().unwrap();
     let sha = "b".repeat(64);
-    let mut rutas = HashMap::new();
-    rutas.insert(
-        "/latest.json".into(),
-        (
-            "application/json",
-            manifiesto_json(
-                "0.2.0",
-                target,
-                "https://malicioso.example/gfp.tar.gz",
-                &sha,
-                1024,
-            ),
-        ),
+    let (base_url, handle) = iniciar_servidor_http(
+        |_| {
+            HashMap::from([(
+                "/latest.json".into(),
+                (
+                    "application/json",
+                    manifiesto_json(
+                        "0.2.0",
+                        target,
+                        "https://malicioso.example/gfp.tar.gz",
+                        &sha,
+                        1024,
+                    ),
+                ),
+            )])
+        },
+        1,
     );
-    let (base_url, handle) = iniciar_servidor_http(rutas, 1);
 
-    let err = buscar_actualizacion_desde("0.1.1", &format!("{base_url}/latest.json"), None)
-        .unwrap_err();
+    // Con política SoloOficial rechaza incluso consultar un manifiesto HTTP local sin abrir red.
+    let err_politica = buscar_actualizacion_desde(
+        "0.1.1",
+        &format!("{base_url}/latest.json"),
+        PoliticaOrigen::SoloOficial,
+    )
+    .unwrap_err();
+    assert!(matches!(err_politica, ErrorActualizacion::UrlNoPermitida(_)));
+
+    // Con PermitirLocal permite el manifiesto local pero rechaza la URL externa maliciosa.
+    let err = buscar_actualizacion_desde(
+        "0.1.1",
+        &format!("{base_url}/latest.json"),
+        PoliticaOrigen::PermitirLocal,
+    )
+    .unwrap_err();
     handle.join().unwrap();
     assert!(matches!(err, ErrorActualizacion::UrlNoPermitida(_)));
 
+    // Al instalar con política SoloOficial, rechaza URL local aunque venga en ActualizacionDisponible.
     let tmp = tempdir().unwrap();
     let binario = tmp.path().join("gfp");
     escribir_binario_falso(&binario, "0.1.1");
-    let info_insegura = ActualizacionDisponible {
+    let info_local = ActualizacionDisponible {
         version: "0.2.0".into(),
         tag: "v0.2.0".into(),
         url_descarga: "http://127.0.0.1:9999/gfp.tar.gz".into(),
         sha256: sha,
         tamano_bytes: Some(1024),
         url_notas: None,
-        origen_local_permitido: false,
     };
-    let err = instalar_actualizacion_en(&info_insegura, &binario, None).unwrap_err();
+    let err = instalar_actualizacion_en(&info_local, &binario, None, PoliticaOrigen::SoloOficial)
+        .unwrap_err();
     assert!(matches!(err, ErrorActualizacion::UrlNoPermitida(_)));
+}
+
+#[cfg(unix)]
+#[test]
+fn busqueda_es_solo_lectura_e_instalacion_detecta_directorio_sin_permisos_antes_de_descargar() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let target = target_actual().unwrap();
+    let tmp = tempdir().unwrap();
+    let dir_solo_lectura = tmp.path().join("ro");
+    fs::create_dir(&dir_solo_lectura).unwrap();
+    let binario = dir_solo_lectura.join("gfp");
+    escribir_binario_falso(&binario, "0.1.1");
+
+    // Quitar permiso de escritura del directorio (en contenedores ejecutados como root, se omite la aserción de permisos).
+    fs::set_permissions(&dir_solo_lectura, fs::Permissions::from_mode(0o555)).unwrap();
+    let es_solo_lectura = fs::File::create(dir_solo_lectura.join(".probe")).is_err();
+
+    let sha = "c".repeat(64);
+    let (base_url, handle) = iniciar_servidor_http(
+        |base| {
+            HashMap::from([(
+                "/latest.json".into(),
+                (
+                    "application/json",
+                    manifiesto_json("0.2.0", target, &format!("{base}/gfp.tar.gz"), &sha, 1024),
+                ),
+            )])
+        },
+        1,
+    );
+
+    // La búsqueda siempre debe detectar la versión sin escribir en el directorio del binario.
+    let resultado = buscar_actualizacion_desde(
+        "0.1.1",
+        &format!("{base_url}/latest.json"),
+        PoliticaOrigen::PermitirLocal,
+    )
+    .unwrap();
+    handle.join().unwrap();
+
+    let ResultadoBusqueda::Disponible(info) = resultado else {
+        panic!("debería detectar la actualización aunque el destino sea solo lectura");
+    };
+
+    if es_solo_lectura {
+        // El servidor ya terminó tras 1 petición: instalar debe fallar por permisos sin intentar descargar.
+        let err = instalar_actualizacion_en(&info, &binario, None, PoliticaOrigen::PermitirLocal)
+            .unwrap_err();
+        assert!(matches!(err, ErrorActualizacion::SinPermisosEscritura(_)));
+    }
+
+    // Restaurar permisos para que TempDir limpie correctamente.
+    fs::set_permissions(&dir_solo_lectura, fs::Permissions::from_mode(0o755)).unwrap();
 }
 
 #[test]
@@ -477,12 +547,17 @@ fn manifiesto_generado_por_script_de_release_es_compatible_con_gfp_updater() {
     assert!(status.success(), "generar-manifiesto.sh falló");
 
     let json = fs::read(&manifest_path).unwrap();
-    let mut rutas = HashMap::new();
-    rutas.insert("/latest.json".into(), ("application/json", json));
-    let (base_url, handle) = iniciar_servidor_http(rutas, 1);
+    let (base_url, handle) = iniciar_servidor_http(
+        |_| HashMap::from([("/latest.json".into(), ("application/json", json))]),
+        1,
+    );
 
-    let resultado = buscar_actualizacion_desde("0.1.1", &format!("{base_url}/latest.json"), None)
-        .expect("el manifiesto generado por release debe ser válido para gfp-updater");
+    let resultado = buscar_actualizacion_desde(
+        "0.1.1",
+        &format!("{base_url}/latest.json"),
+        PoliticaOrigen::PermitirLocal,
+    )
+    .expect("el manifiesto generado por release debe ser válido para gfp-updater");
     handle.join().unwrap();
 
     let ResultadoBusqueda::Disponible(info) = resultado else {

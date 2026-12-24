@@ -4,19 +4,20 @@ mod manifiesto;
 mod red;
 
 use std::env;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Duration;
 
 pub use error::ErrorActualizacion;
 pub use instalacion::{ResultadoInstalacion, RutasEscritorio};
-pub use manifiesto::{ActualizacionDisponible, ResultadoBusqueda};
+pub use manifiesto::{ActualizacionDisponible, PoliticaOrigen, ResultadoBusqueda};
 
 use instalacion::{
     actualizar_recursos_escritorio, crear_staging_en, extraer_paquete_tar_gz,
     reemplazar_binario_atomico, verificar_binario_extraido, verificar_destino_actualizable,
 };
 use manifiesto::{
-    TAMANO_MAXIMO_PAQUETE_BYTES, es_url_origen_local, evaluar_manifiesto, validar_url_descarga,
+    TAMANO_MAXIMO_PAQUETE_BYTES, evaluar_manifiesto, validar_sha256, validar_tamano_paquete,
+    validar_url_descarga, validar_url_manifiesto,
 };
 use red::{descargar_archivo_con_sha256, descargar_manifiesto};
 
@@ -64,18 +65,18 @@ pub fn url_manifiesto_efectiva() -> String {
     url_manifiesto_personalizada().unwrap_or_else(|| URL_MANIFIESTO_DEFECTO.to_owned())
 }
 
-/// Consulta si existe una versión más reciente que `version_actual`.
+/// Consulta (en modo solo lectura) si existe una versión más reciente que `version_actual`.
 pub fn buscar_actualizacion(version_actual: &str) -> Result<ResultadoBusqueda, ErrorActualizacion> {
     let url = url_manifiesto_efectiva();
-    let ejecutable = env::current_exe().ok();
-    buscar_actualizacion_desde(version_actual, &url, ejecutable.as_deref())
+    let politica = PoliticaOrigen::para_url_manifiesto(&url);
+    buscar_actualizacion_desde(version_actual, &url, politica)
 }
 
-/// Variante parametrizable de [`buscar_actualizacion`] para pruebas y control explícito.
+/// Variante parametrizable y de solo lectura de [`buscar_actualizacion`].
 pub fn buscar_actualizacion_desde(
     version_actual: &str,
     url_manifiesto: &str,
-    ruta_ejecutable: Option<&Path>,
+    politica: PoliticaOrigen,
 ) -> Result<ResultadoBusqueda, ErrorActualizacion> {
     let target = target_actual().ok_or_else(|| {
         ErrorActualizacion::PlataformaNoSoportada(format!(
@@ -85,23 +86,11 @@ pub fn buscar_actualizacion_desde(
         ))
     })?;
 
-    let origen_local = es_url_origen_local(url_manifiesto);
-    if !origen_local && !url_manifiesto.starts_with("https://") {
-        return Err(ErrorActualizacion::UrlNoPermitida(
-            url_manifiesto.to_owned(),
-        ));
-    }
+    validar_url_manifiesto(url_manifiesto, politica)?;
 
-    let json = descargar_manifiesto(url_manifiesto, TIMEOUT_MANIFIESTO)?;
-    let resultado = evaluar_manifiesto(&json, version_actual, target, origen_local)?;
-
-    if matches!(resultado, ResultadoBusqueda::Disponible(_))
-        && let Some(ruta) = ruta_ejecutable
-    {
-        verificar_destino_actualizable(ruta)?;
-    }
-
-    Ok(resultado)
+    let solo_https = !politica.permite_http_local();
+    let json = descargar_manifiesto(url_manifiesto, TIMEOUT_MANIFIESTO, solo_https)?;
+    evaluar_manifiesto(&json, version_actual, target, politica)
 }
 
 /// Descarga, verifica (SHA-256 + `--version`) e instala atómicamente la actualización sobre el
@@ -115,30 +104,41 @@ pub fn instalar_actualizacion(
         ))
     })?;
     let rutas_escritorio = RutasEscritorio::xdg_actual();
-    instalar_actualizacion_en(info, &destino, rutas_escritorio.as_ref())
+    let politica = PoliticaOrigen::para_url_manifiesto(&url_manifiesto_efectiva());
+    instalar_actualizacion_en(info, &destino, rutas_escritorio.as_ref(), politica)
 }
 
-/// Variante parametrizable de [`instalar_actualizacion`] que permite indicar el binario destino
-/// y las rutas de escritorio (ideal para pruebas en directorios temporales).
+/// Variante parametrizable de [`instalar_actualizacion`] que permite indicar el binario destino,
+/// las rutas de escritorio y la política de origen (ideal para pruebas en directorios temporales).
 pub fn instalar_actualizacion_en(
     info: &ActualizacionDisponible,
     destino_binario: &Path,
     rutas_escritorio: Option<&RutasEscritorio>,
+    politica: PoliticaOrigen,
 ) -> Result<ResultadoInstalacion, ErrorActualizacion> {
-    validar_url_descarga(&info.url_descarga, info.origen_local_permitido)?;
+    let tag = info.tag.trim();
+    if tag.is_empty() {
+        return Err(ErrorActualizacion::ManifiestoInvalido(
+            "el campo 'tag' no puede estar vacío".into(),
+        ));
+    }
+
+    validar_url_descarga(&info.url_descarga, Some(tag), politica)?;
+    let sha256_esperado = validar_sha256(&info.sha256)?;
+    if let Some(size) = info.tamano_bytes {
+        validar_tamano_paquete(size)?;
+    }
 
     let destino_canonico = verificar_destino_actualizable(destino_binario)?;
-    let padre = destino_canonico.parent().ok_or_else(|| {
-        ErrorActualizacion::SinPermisosEscritura(destino_canonico.clone())
-    })?;
+    let padre = destino_canonico
+        .parent()
+        .ok_or_else(|| ErrorActualizacion::SinPermisosEscritura(destino_canonico.clone()))?;
 
     let (carpeta_staging, _guardia_staging) = crear_staging_en(padre)?;
     let ruta_tarball = carpeta_staging.join("paquete.tar.gz");
 
-    let max_bytes = info
-        .tamano_bytes
-        .map(|s| s.min(TAMANO_MAXIMO_PAQUETE_BYTES))
-        .unwrap_or(TAMANO_MAXIMO_PAQUETE_BYTES);
+    let max_bytes = info.tamano_bytes.unwrap_or(TAMANO_MAXIMO_PAQUETE_BYTES);
+    let solo_https = !politica.permite_http_local();
 
     tracing::info!(
         version = %info.version,
@@ -146,12 +146,17 @@ pub fn instalar_actualizacion_en(
         "Descargando paquete de actualización"
     );
 
-    let (sha256_obtenido, bytes) =
-        descargar_archivo_con_sha256(&info.url_descarga, &ruta_tarball, max_bytes, TIMEOUT_DESCARGA)?;
+    let (sha256_obtenido, bytes) = descargar_archivo_con_sha256(
+        &info.url_descarga,
+        &ruta_tarball,
+        max_bytes,
+        TIMEOUT_DESCARGA,
+        solo_https,
+    )?;
 
-    if sha256_obtenido != info.sha256 {
+    if sha256_obtenido != sha256_esperado {
         return Err(ErrorActualizacion::IntegridadInvalida {
-            esperado: info.sha256.clone(),
+            esperado: sha256_esperado,
             obtenido: sha256_obtenido,
         });
     }
@@ -178,12 +183,6 @@ pub fn instalar_actualizacion_en(
         ruta_binario: destino_canonico,
         recursos_escritorio_actualizados,
     })
-}
-
-/// Resuelve la ruta canónica del ejecutable actual antes de cualquier reemplazo en disco.
-pub fn ruta_ejecutable_actual() -> Option<PathBuf> {
-    let ruta = env::current_exe().ok()?;
-    Some(std::fs::canonicalize(&ruta).unwrap_or(ruta))
 }
 
 fn variable_desactivacion_activa() -> bool {

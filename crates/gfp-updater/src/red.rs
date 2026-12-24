@@ -1,5 +1,5 @@
 use std::fs::File;
-use std::io::{self, Read, Write};
+use std::io::{Read, Write};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -13,12 +13,13 @@ use crate::error::ErrorActualizacion;
 const TAMANO_MAXIMO_MANIFIESTO_BYTES: usize = 1024 * 1024;
 const USER_AGENT: &str = concat!("gfp/", env!("CARGO_PKG_VERSION"));
 
-pub fn crear_agente(timeout: Duration) -> Agent {
+pub fn crear_agente(timeout: Duration, solo_https: bool) -> Agent {
     // Reutiliza `ring`, ya presente en el workspace, evitando depender de `aws-lc-sys`/cmake.
     #[allow(deprecated)]
     let proveedor = Arc::new(rustls::crypto::ring::default_provider());
     Agent::config_builder()
         .timeout_global(Some(timeout))
+        .https_only(solo_https)
         .user_agent(USER_AGENT)
         .tls_config(
             TlsConfig::builder()
@@ -30,8 +31,12 @@ pub fn crear_agente(timeout: Duration) -> Agent {
         .new_agent()
 }
 
-pub fn descargar_manifiesto(url: &str, timeout: Duration) -> Result<String, ErrorActualizacion> {
-    let agente = crear_agente(timeout);
+pub fn descargar_manifiesto(
+    url: &str,
+    timeout: Duration,
+    solo_https: bool,
+) -> Result<String, ErrorActualizacion> {
+    let agente = crear_agente(timeout, solo_https);
     let respuesta = agente
         .get(url)
         .header("Accept", "application/json")
@@ -62,8 +67,9 @@ pub fn descargar_archivo_con_sha256(
     destino: &Path,
     max_bytes: u64,
     timeout: Duration,
+    solo_https: bool,
 ) -> Result<(String, u64), ErrorActualizacion> {
-    let agente = crear_agente(timeout);
+    let agente = crear_agente(timeout, solo_https);
     let respuesta = agente
         .get(url)
         .call()
@@ -124,13 +130,4 @@ pub fn codificar_hex(bytes: &[u8]) -> String {
         let _ = write!(&mut salida, "{b:02x}");
     }
     salida
-}
-
-pub fn copiar_con_limpieza(origen: &Path, destino: &Path) -> io::Result<()> {
-    let mut entrada = File::open(origen)?;
-    let mut salida = File::create(destino)?;
-    io::copy(&mut entrada, &mut salida)?;
-    salida.flush()?;
-    salida.sync_all()?;
-    Ok(())
 }
