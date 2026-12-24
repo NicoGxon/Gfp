@@ -586,3 +586,150 @@ fn manifiesto_generado_por_script_de_release_es_compatible_con_gfp_updater() {
         format!("https://github.com/NicoGxon/Gfp/releases/download/v0.2.0/gfp-{target}.tar.gz")
     );
 }
+
+#[test]
+fn generar_manifiesto_valida_argumentos_tamano_y_coherencia_de_tag() {
+    let raiz = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap();
+    let script = raiz.join("scripts").join("generar-manifiesto.sh");
+    let tmp = tempdir().unwrap();
+
+    // Flag sin valor debe devolver código 2 con mensaje explícito (sin error de variable no definida).
+    let sin_valor = Command::new("bash")
+        .arg(&script)
+        .arg("--version")
+        .output()
+        .unwrap();
+    assert_eq!(sin_valor.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&sin_valor.stderr);
+    assert!(stderr.contains("requiere un valor"), "stderr={stderr}");
+
+    // Archivo vacío (0 bytes) debe ser rechazado.
+    let vacio = tmp.path().join("vacio.tar.gz");
+    fs::write(&vacio, b"").unwrap();
+    let out_vacio = Command::new("bash")
+        .arg(&script)
+        .args([
+            "--version",
+            "0.2.0",
+            "--tag",
+            "v0.2.0",
+            "--repo",
+            "NicoGxon/Gfp",
+            "--target",
+            "x86_64-unknown-linux-gnu",
+            "--archive",
+            vacio.to_str().unwrap(),
+            "--sha256",
+            &"a".repeat(64),
+            "--output",
+            tmp.path().join("latest.json").to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(!out_vacio.status.success());
+
+    // Tag incoherente con versión debe ser rechazado.
+    let archivo = tmp.path().join("ok.tar.gz");
+    fs::write(&archivo, b"contenido").unwrap();
+    let out_tag = Command::new("bash")
+        .arg(&script)
+        .args([
+            "--version",
+            "0.2.0",
+            "--tag",
+            "v0.3.0",
+            "--repo",
+            "NicoGxon/Gfp",
+            "--target",
+            "x86_64-unknown-linux-gnu",
+            "--archive",
+            archivo.to_str().unwrap(),
+            "--sha256",
+            &"a".repeat(64),
+            "--output",
+            tmp.path().join("latest.json").to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(!out_tag.status.success());
+}
+
+#[test]
+fn extraer_notas_release_extrae_secciones_y_maneja_casos_borde() {
+    let raiz = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap();
+    let script = raiz.join("scripts").join("extraer-notas-release.sh");
+    let tmp = tempdir().unwrap();
+    let changelog = tmp.path().join("CHANGELOG.md");
+
+    fs::write(
+        &changelog,
+        "\
+# Changelog
+
+## [0.2.0] - 2026-12-24
+
+### Añadido
+- Autoactualización.
+
+## [0.1.1] - 2026-12-21
+
+### Corregido
+- Alineación de botones.
+",
+    )
+    .unwrap();
+
+    // Sección intermedia aceptando prefijo 'v'.
+    let v020 = Command::new("bash")
+        .arg(&script)
+        .args(["v0.2.0", changelog.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(v020.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&v020.stdout),
+        "### Añadido\n- Autoactualización.\n"
+    );
+
+    // Última sección hasta EOF.
+    let v011 = Command::new("bash")
+        .arg(&script)
+        .args(["0.1.1", changelog.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(v011.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&v011.stdout),
+        "### Corregido\n- Alineación de botones.\n"
+    );
+
+    // Versión inexistente -> salida vacía con éxito.
+    let ausente = Command::new("bash")
+        .arg(&script)
+        .args(["9.9.9", changelog.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(ausente.status.success());
+    assert!(ausente.stdout.is_empty());
+
+    // Archivo inexistente -> salida vacía con éxito.
+    let sin_archivo = Command::new("bash")
+        .arg(&script)
+        .args(["0.2.0", tmp.path().join("no-existe.md").to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(sin_archivo.status.success());
+    assert!(sin_archivo.stdout.is_empty());
+
+    // Sin argumentos -> código 2.
+    let sin_args = Command::new("bash").arg(&script).output().unwrap();
+    assert_eq!(sin_args.status.code(), Some(2));
+}

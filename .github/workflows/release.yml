@@ -67,6 +67,7 @@ jobs:
       - name: Validar sintaxis de scripts de release
         run: |
           sh -n install.sh
+          bash -n scripts/instalar-escritorio.sh
           bash -n scripts/generar-manifiesto.sh
           bash -n scripts/extraer-notas-release.sh
 
@@ -117,6 +118,27 @@ jobs:
 
           ls -lh dist/
           cat dist/latest.json
+
+      - name: Verificar integridad del paquete y manifiesto (smoke test)
+        run: |
+          (cd dist && sha256sum -c "${ARCHIVE_NAME}.tar.gz.sha256")
+          jq empty dist/latest.json
+
+          SMOKE_DIR="$(mktemp -d)"
+          trap 'rm -rf "$SMOKE_DIR"' EXIT
+          tar -xzf "dist/${ARCHIVE_NAME}.tar.gz" -C "$SMOKE_DIR"
+
+          test -x "${SMOKE_DIR}/${ARCHIVE_NAME}/gfp"
+          test -f "${SMOKE_DIR}/${ARCHIVE_NAME}/assets/desktop/gfp.svg"
+          test -f "${SMOKE_DIR}/${ARCHIVE_NAME}/assets/desktop/gfp.desktop.in"
+
+          SALIDA="$("${SMOKE_DIR}/${ARCHIVE_NAME}/gfp" --version)"
+          ESPERADA="gfp ${{ steps.version.outputs.cargo_version }}"
+          echo "Salida de --version (desde tarball): ${SALIDA}"
+          if [ "${SALIDA}" != "${ESPERADA}" ]; then
+            echo "Error: se esperaba '${ESPERADA}' y el tarball devolvió '${SALIDA}'" >&2
+            exit 1
+          fi
 
       - name: Preparar notas del release
         id: notes
