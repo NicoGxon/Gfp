@@ -1,6 +1,6 @@
 use std::fs;
 
-use gfp_config::{AparienciaConfig, Configuracion, DirectorioApp};
+use gfp_config::{AparienciaConfig, Configuracion, DirectorioApp, Preferencias};
 use tempfile::tempdir;
 
 #[test]
@@ -16,13 +16,13 @@ fn ciclo_base_datos_gestionada_y_renombrado_actualiza_configuracion() {
     let mut cfg = Configuracion::cargar(&dir).unwrap();
     cfg.guardar_preferencias(
         &dir,
-        AparienciaConfig {
-            tema: "Nord".into(),
-            ..Default::default()
+        Preferencias {
+            apariencia: AparienciaConfig {
+                tema: "Nord".into(),
+                ..Default::default()
+            },
+            ..cfg.preferencias()
         },
-        cfg.formato.clone(),
-        cfg.registro.clone(),
-        cfg.actualizaciones.clone(),
     )
     .unwrap();
     cfg.guardar_base_datos_activa(&dir, Some(dir.nombre_database_para_config(&origen)))

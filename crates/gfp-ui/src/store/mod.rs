@@ -279,23 +279,14 @@ impl AppStore {
     ) -> Result<bool, String> {
         let mut candidata = self.config.clone();
         modificar(&mut candidata);
-        if candidata.apariencia == self.config.apariencia
-            && candidata.formato == self.config.formato
-            && candidata.registro == self.config.registro
-            && candidata.actualizaciones == self.config.actualizaciones
-        {
+        let nuevas = candidata.preferencias();
+        if nuevas == self.config.preferencias() {
             return Ok(false);
         }
         let nivel_anterior = self.config.registro.nivel;
-        let registro = candidata.registro;
-        let actualizaciones = candidata.actualizaciones;
-        if let Err(err) = self.config.guardar_preferencias(
-            &self.directorio,
-            candidata.apariencia,
-            candidata.formato,
-            registro.clone(),
-            actualizaciones.clone(),
-        ) {
+        let registro = nuevas.registro.clone();
+        let buscar_inicio = nuevas.actualizaciones.buscar_al_inicio;
+        if let Err(err) = self.config.guardar_preferencias(&self.directorio, nuevas) {
             tracing::error!(error = %err, "Error al guardar preferencias");
             return Err(err);
         }
@@ -308,7 +299,7 @@ impl AppStore {
             nivel = registro.nivel.directiva(),
             archivo_habilitado = registro.archivo_habilitado,
             dias_retencion = registro.dias_retencion.valor(),
-            buscar_actualizaciones_inicio = actualizaciones.buscar_al_inicio,
+            buscar_actualizaciones_inicio = buscar_inicio,
             "Preferencias guardadas"
         );
         cx.emit(AppStoreEvent::Actualizado);

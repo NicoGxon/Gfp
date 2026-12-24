@@ -1,6 +1,11 @@
-use std::{fs, io};
+use std::fs::{self, OpenOptions};
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
-use crate::{AparienciaConfig, Configuracion, DirectorioApp};
+use crate::{Configuracion, DirectorioApp, Preferencias};
+
+static CONTADOR_TEMPORAL: AtomicU64 = AtomicU64::new(0);
 
 impl Configuracion {
     /// Solo crea el archivo si no existe. Un archivo ilegible o inválido no se reemplaza.
@@ -54,20 +59,14 @@ impl Configuracion {
         Ok(())
     }
 
-    /// Persiste apariencia, formato, registro y actualizaciones preservando el resto del TOML.
+    /// Persiste las preferencias del usuario preservando el resto del TOML (como `base_datos_activa`).
     pub fn guardar_preferencias(
         &mut self,
         directorio: &DirectorioApp,
-        apariencia: AparienciaConfig,
-        formato: crate::FormatoConfig,
-        registro: crate::RegistroConfig,
-        actualizaciones: crate::ActualizacionesConfig,
+        preferencias: Preferencias,
     ) -> Result<(), String> {
         self.actualizar_en_disco(directorio, |nueva| {
-            nueva.apariencia = apariencia;
-            nueva.formato = formato;
-            nueva.registro = registro;
-            nueva.actualizaciones = actualizaciones;
+            nueva.aplicar_preferencias(preferencias);
         })
     }
 
@@ -95,10 +94,67 @@ impl Configuracion {
     }
 }
 
-fn escribir_atomico(ruta: &std::path::Path, contenido: &str) -> io::Result<()> {
-    let tmp = ruta.with_extension("toml.tmp");
-    fs::write(&tmp, contenido)?;
+struct GuardiaTemporal {
+    ruta: Option<PathBuf>,
+}
+
+impl GuardiaTemporal {
+    fn nuevo(ruta: PathBuf) -> Self {
+        Self { ruta: Some(ruta) }
+    }
+
+    fn desarmar(&mut self) {
+        self.ruta = None;
+    }
+}
+
+impl Drop for GuardiaTemporal {
+    fn drop(&mut self) {
+        if let Some(ruta) = &self.ruta {
+            let _ = fs::remove_file(ruta);
+        }
+    }
+}
+
+fn escribir_atomico(ruta: &Path, contenido: &str) -> io::Result<()> {
+    let padre = ruta.parent().ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("la ruta '{}' no tiene directorio padre", ruta.display()),
+        )
+    })?;
+    let pid = std::process::id();
+    let (mut archivo, tmp) = (0..100)
+        .find_map(|_| {
+            let seq = CONTADOR_TEMPORAL.fetch_add(1, Ordering::Relaxed);
+            let candidato = padre.join(format!(".config.{pid}.{seq}.toml.tmp"));
+            match OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&candidato)
+            {
+                Ok(archivo) => Some(Ok((archivo, candidato))),
+                Err(err) if err.kind() == io::ErrorKind::AlreadyExists => None,
+                Err(err) => Some(Err(err)),
+            }
+        })
+        .ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                format!(
+                    "no se pudo reservar un archivo temporal único en '{}'",
+                    padre.display()
+                ),
+            )
+        })??;
+
+    let mut guardia = GuardiaTemporal::nuevo(tmp.clone());
+    archivo.write_all(contenido.as_bytes())?;
+    archivo.flush()?;
+    archivo.sync_all()?;
+    drop(archivo);
     fs::rename(&tmp, ruta)?;
+    guardia.desarmar();
     Ok(())
 }
 
@@ -106,8 +162,8 @@ fn escribir_atomico(ruta: &std::path::Path, contenido: &str) -> io::Result<()> {
 mod tests {
     use super::*;
     use crate::{
-        ActualizacionesConfig, DiasRetencion, EstiloBordes, FormatoFecha, FormatoNumero, NivelLog,
-        RegistroConfig, TamanoFuente, VistaInicial,
+        ActualizacionesConfig, AparienciaConfig, DiasRetencion, EstiloBordes, FormatoFecha,
+        FormatoNumero, NivelLog, Preferencias, RegistroConfig, TamanoFuente, VistaInicial,
     };
     use tempfile::{TempDir, tempdir};
 
@@ -125,7 +181,12 @@ mod tests {
         assert!(creada);
         assert_eq!(cfg, Configuracion::default());
         assert!(dir.archivo_config().is_file());
-        assert!(!dir.archivo_config().with_extension("toml.tmp").exists());
+        let temporales: Vec<_> = fs::read_dir(dir.raiz())
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
+            .collect();
+        assert!(temporales.is_empty(), "quedaron temporales: {temporales:?}");
 
         let (recargada, creada_de_nuevo) = Configuracion::cargar_con_estado(&dir).unwrap();
         assert!(!creada_de_nuevo);
@@ -171,21 +232,14 @@ mod tests {
 
         assert!(Configuracion::cargar(&dir).is_err());
         let mut config = Configuracion::default();
-        let cambio = AparienciaConfig {
-            tema: "Neon".into(),
+        let cambio = Preferencias {
+            apariencia: AparienciaConfig {
+                tema: "Neon".into(),
+                ..Default::default()
+            },
             ..Default::default()
         };
-        assert!(
-            config
-                .guardar_preferencias(
-                    &dir,
-                    cambio,
-                    Default::default(),
-                    Default::default(),
-                    Default::default(),
-                )
-                .is_err()
-        );
+        assert!(config.guardar_preferencias(&dir, cambio).is_err());
         assert_eq!(config, Configuracion::default());
         assert_eq!(
             fs::read_to_string(dir.archivo_config()).unwrap(),
@@ -246,14 +300,14 @@ formato_fecha = "latam"
         let nuevas_actualizaciones = ActualizacionesConfig {
             buscar_al_inicio: false,
         };
+        let nuevas_preferencias = Preferencias {
+            apariencia: nueva_apariencia.clone(),
+            formato: nuevo_formato.clone(),
+            registro: nuevo_registro.clone(),
+            actualizaciones: nuevas_actualizaciones.clone(),
+        };
         otra_sesion
-            .guardar_preferencias(
-                &dir,
-                nueva_apariencia.clone(),
-                nuevo_formato.clone(),
-                nuevo_registro.clone(),
-                nuevas_actualizaciones.clone(),
-            )
+            .guardar_preferencias(&dir, nuevas_preferencias)
             .unwrap();
 
         assert_eq!(otra_sesion.base_datos_activa.as_deref(), Some("personal.db"));
