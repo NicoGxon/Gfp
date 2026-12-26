@@ -4,6 +4,17 @@ Todos los cambios relevantes de **GFP** se documentan en este archivo.
 
 El formato está basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
 
+## [0.2.1] - 2026-12-26
+
+### Añadido
+
+- **Transparencia y desenfoque de fondo:** nuevas preferencias `opacidad` (30–100%) y `efecto_fondo` (`ninguno` / `desenfoque`) en `config.toml` retrocompatibles, con escalado por capas de las superficies del tema para evitar doble composición sobre `Root`, aplicación en caliente de `WindowBackgroundAppearance` y nueva sección **Transparencia** en **Configuración → Apariencia** con control deslizante en vivo e indicación cuando la opacidad está al 100%.
+- **Ventanas modales nativas (`WindowKind::Dialog`):** migración de Configuración, formularios, detalle de movimiento y confirmaciones a ventanas modales nativas que heredan la opacidad y el desenfoque del compositor, con control de concurrencia por grupo (evitando duplicados y permitiendo coexistencia entre Configuración y diálogos operativos) y cierre ordenado al cerrar la ventana principal.
+
+### Cambiado
+
+- Refactorización del subsistema de modales (`components/dialogs/`), controles de apariencia en Configuración y tipos numéricos acotados en `gfp-config`, eliminando fondos duplicados sobre `Root`, mutaciones en `Render::render` y recálculos redundantes de métricas de fuente y fondo de ventana durante el arrastre de opacidad.
+
 ## [0.2.0] - 2026-12-24
 
 ### Añadido
