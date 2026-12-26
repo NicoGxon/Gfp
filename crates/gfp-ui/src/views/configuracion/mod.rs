@@ -13,22 +13,12 @@ use gpui_kit::*;
 
 use crate::actualizador::ActualizadorApp;
 use crate::apariencia::actualizar_catalogo;
-use crate::components::dialogs::{ContenidoModal, Modal};
+use crate::components::dialogs::{ContenidoModal, GrupoModal, Modal, enfocar_si_activo};
 use crate::store::AppStore;
 
 use campos::Campos;
 use geometria::GeometriaConfiguracion;
 use sesion::configuracion_visible;
-
-#[derive(Default)]
-enum EstadoVentanaConfiguracion {
-    #[default]
-    Cerrada,
-    Abriendo,
-    Abierta(AnyWindowHandle),
-}
-
-impl Global for EstadoVentanaConfiguracion {}
 
 pub fn abrir_dialog_configuracion(
     store: Entity<AppStore>,
@@ -36,20 +26,9 @@ pub fn abrir_dialog_configuracion(
     window: &mut Window,
     cx: &mut App,
 ) {
-    match cx.try_global::<EstadoVentanaConfiguracion>() {
-        Some(EstadoVentanaConfiguracion::Abriendo) => return,
-        Some(EstadoVentanaConfiguracion::Abierta(handle)) => {
-            if handle
-                .update(cx, |_, ventana, _| ventana.activate_window())
-                .is_ok()
-            {
-                return;
-            }
-        }
-        Some(EstadoVentanaConfiguracion::Cerrada) | None => {}
+    if enfocar_si_activo(GrupoModal::Configuracion, cx) {
+        return;
     }
-
-    cx.set_global(EstadoVentanaConfiguracion::Abriendo);
 
     let directorio = store.read(cx).directorio().clone();
     actualizar_catalogo(&directorio, cx);
@@ -58,12 +37,10 @@ pub fn abrir_dialog_configuracion(
 
     Modal::new("Configuración", tamano)
         .tamano_min(size(px(560.), px(380.)))
+        .grupo(GrupoModal::Configuracion)
         .abrir(
             window,
             move |modal_window, cx| {
-                cx.set_global(EstadoVentanaConfiguracion::Abierta(
-                    modal_window.window_handle(),
-                ));
                 let inicial = configuracion_visible(store.read(cx).configuracion(), cx);
                 let campos = Campos::new(inicial, store.clone());
                 let paginas = [
@@ -86,7 +63,6 @@ pub fn abrir_dialog_configuracion(
                 .sin_relleno()
                 .on_close(move |window, cx| {
                     confirmadores.confirmar_todos(window, cx);
-                    cx.set_global(EstadoVentanaConfiguracion::Cerrada);
                 })
             },
             cx,

@@ -20,4 +20,6 @@ pub use confirmacion::{
     AvisoConfirmacion, EstiloConfirmacion, abrir_dialog_confirmar, abrir_dialog_confirmar_accion,
 };
 pub use formulario::{FormularioDialog, abrir_dialog_formulario};
-pub(crate) use ventana::{CierreModal, ContenidoModal, Modal};
+pub(crate) use ventana::{
+    CierreModal, ContenidoModal, GrupoModal, Modal, cerrar_modales_activos, enfocar_si_activo,
+};

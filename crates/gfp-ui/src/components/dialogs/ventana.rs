@@ -1,4 +1,5 @@
 use std::cell::Cell;
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui_kit::base::actions::{Cancel, Confirm};
@@ -17,17 +18,140 @@ type ConstructorPie = Box<dyn Fn(&CierreModal, &mut Window, &mut App) -> AnyElem
 type CallbackConfirmar = Rc<dyn Fn(&mut Window, &mut App) -> bool>;
 type CallbackCerrar = Rc<dyn Fn(&mut Window, &mut App)>;
 
+/// Grupo de exclusividad de una ventana modal nativa.
+/// Permite mantener abierta `Configuración` mientras se ejecuta una operación puntual
+/// (p. ej. renombrar/respaldar una base de datos), evitando duplicar ventanas del mismo grupo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum GrupoModal {
+    Configuracion,
+    Operacion,
+}
+
+#[derive(Clone)]
+struct ModalActivo {
+    handle: AnyWindowHandle,
+    cierre: CierreModal,
+}
+
+enum EstadoModal {
+    Abriendo,
+    Abierta(ModalActivo),
+}
+
+#[derive(Default)]
+struct RegistroModales {
+    por_grupo: HashMap<GrupoModal, EstadoModal>,
+}
+
+impl Global for RegistroModales {}
+
+/// Si el grupo ya está abriéndose o tiene una ventana viva, la activa y devuelve `true`.
+pub(crate) fn enfocar_si_activo(grupo: GrupoModal, cx: &mut App) -> bool {
+    let estado = cx
+        .try_global::<RegistroModales>()
+        .and_then(|reg| reg.por_grupo.get(&grupo))
+        .map(|estado| match estado {
+            EstadoModal::Abriendo => None,
+            EstadoModal::Abierta(activo) => Some(activo.handle),
+        });
+
+    match estado {
+        Some(None) => true,
+        Some(Some(handle)) => {
+            if handle
+                .update(cx, |_, ventana, _| ventana.activate_window())
+                .is_ok()
+            {
+                true
+            } else {
+                liberar_grupo_si_coincide(grupo, Some(handle.window_id()), cx);
+                false
+            }
+        }
+        None => false,
+    }
+}
+
+/// Cierra ordenadamente todos los modales activos ejecutando sus hooks `on_close`
+/// (por ejemplo, antes de cerrar la aplicación al cerrarse la ventana principal).
+pub(crate) fn cerrar_modales_activos(cx: &mut App) {
+    if !cx.has_global::<RegistroModales>() {
+        return;
+    }
+    let mut activos = Vec::new();
+    cx.update_global::<RegistroModales, _>(|reg, _| {
+        for (_, estado) in reg.por_grupo.drain() {
+            if let EstadoModal::Abierta(activo) = estado {
+                activos.push(activo);
+            }
+        }
+    });
+
+    for activo in activos {
+        let _ = activo.handle.update(cx, |_, window, cx| {
+            activo.cierre.cerrar(window, cx);
+        });
+    }
+}
+
+fn marcar_abriendo(grupo: GrupoModal, cx: &mut App) {
+    if !cx.has_global::<RegistroModales>() {
+        cx.set_global(RegistroModales::default());
+    }
+    cx.update_global::<RegistroModales, _>(|reg, _| {
+        reg.por_grupo.insert(grupo, EstadoModal::Abriendo);
+    });
+}
+
+fn registrar_abierto(grupo: GrupoModal, activo: ModalActivo, cx: &mut App) {
+    if !cx.has_global::<RegistroModales>() {
+        cx.set_global(RegistroModales::default());
+    }
+    cx.update_global::<RegistroModales, _>(|reg, _| {
+        reg.por_grupo.insert(grupo, EstadoModal::Abierta(activo));
+    });
+}
+
+fn liberar_si_abriendo(grupo: GrupoModal, cx: &mut App) {
+    if !cx.has_global::<RegistroModales>() {
+        return;
+    }
+    cx.update_global::<RegistroModales, _>(|reg, _| {
+        if matches!(reg.por_grupo.get(&grupo), Some(EstadoModal::Abriendo)) {
+            reg.por_grupo.remove(&grupo);
+        }
+    });
+}
+
+fn liberar_grupo_si_coincide(grupo: GrupoModal, window_id: Option<WindowId>, cx: &mut App) {
+    if !cx.has_global::<RegistroModales>() {
+        return;
+    }
+    cx.update_global::<RegistroModales, _>(|reg, _| {
+        let coincide = match (reg.por_grupo.get(&grupo), window_id) {
+            (Some(EstadoModal::Abierta(activo)), Some(id)) => activo.handle.window_id() == id,
+            (Some(_), None) => true,
+            _ => false,
+        };
+        if coincide {
+            reg.por_grupo.remove(&grupo);
+        }
+    });
+}
+
 /// Manejador de cierre que garantiza ejecutar `on_close` una sola vez por cualquier vía
 /// (botón de barra, `Esc`, botones del pie o cierre nativo del gestor de ventanas).
 #[derive(Clone)]
 pub(crate) struct CierreModal {
+    grupo: GrupoModal,
     cerrado: Rc<Cell<bool>>,
     on_close: Option<CallbackCerrar>,
 }
 
 impl CierreModal {
-    fn nuevo(on_close: Option<CallbackCerrar>) -> Self {
+    fn nuevo(grupo: GrupoModal, on_close: Option<CallbackCerrar>) -> Self {
         Self {
+            grupo,
             cerrado: Rc::new(Cell::new(false)),
             on_close,
         }
@@ -37,6 +161,7 @@ impl CierreModal {
         if self.cerrado.replace(true) {
             return;
         }
+        liberar_grupo_si_coincide(self.grupo, Some(window.window_handle().window_id()), cx);
         if let Some(cb) = &self.on_close {
             cb(window, cx);
         }
@@ -104,6 +229,7 @@ pub(crate) struct Modal {
     titulo: SharedString,
     tamano: Size<Pixels>,
     tamano_min: Size<Pixels>,
+    grupo: GrupoModal,
 }
 
 impl Modal {
@@ -112,6 +238,7 @@ impl Modal {
             titulo: titulo.into(),
             tamano,
             tamano_min: size(px(320.), px(200.)),
+            grupo: GrupoModal::Operacion,
         }
     }
 
@@ -130,12 +257,23 @@ impl Modal {
         self
     }
 
+    pub(crate) fn grupo(mut self, grupo: GrupoModal) -> Self {
+        self.grupo = grupo;
+        self
+    }
+
     pub(crate) fn abrir(
         self,
         ventana_padre: &Window,
         construir: impl FnOnce(&mut Window, &mut App) -> ContenidoModal + 'static,
         cx: &mut App,
     ) {
+        let grupo = self.grupo;
+        if enfocar_si_activo(grupo, cx) {
+            return;
+        }
+        marcar_abriendo(grupo, cx);
+
         let display_id = ventana_padre.display(cx).map(|d| d.id());
         let pantalla = ventana_padre
             .display(cx)
@@ -164,9 +302,19 @@ impl Modal {
             ..opciones_ventana_base(self.titulo, fondo_ventana_actual(cx))
         };
 
-        gpui_kit::open_window(window_options, cx, move |window, cx| {
+        let tarea = gpui_kit::open_window(window_options, cx, move |window, cx| {
             let contenido = construir(window, cx);
-            let cierre = CierreModal::nuevo(contenido.on_close);
+            let cierre = CierreModal::nuevo(grupo, contenido.on_close);
+            let handle = window.window_handle();
+            registrar_abierto(
+                grupo,
+                ModalActivo {
+                    handle,
+                    cierre: cierre.clone(),
+                },
+                cx,
+            );
+
             let cierre_hook = cierre.clone();
             window.on_window_should_close(cx, move |window, cx| {
                 cierre_hook.ejecutar_hook(window, cx);
@@ -191,8 +339,15 @@ impl Modal {
                     cierre,
                 }
             })
+        });
+
+        cx.spawn(async move |cx| {
+            if let Err(err) = tarea.await {
+                tracing::error!(error = %err, "No se pudo abrir la ventana modal");
+                cx.update(|cx| liberar_si_abriendo(grupo, cx));
+            }
         })
-        .detach_and_log_err(cx);
+        .detach();
     }
 }
 
@@ -308,7 +463,7 @@ mod tests {
         AppContext, InteractiveElement, IntoElement, ParentElement, TestAppContext, div, px, size,
     };
 
-    use super::{ContenidoModal, Modal};
+    use super::{ContenidoModal, GrupoModal, Modal, cerrar_modales_activos};
     use crate::components::ButtonEtiquetaExt;
     use crate::test_support::{abrir_contexto_modal, pulsar_y_cerrar};
 
@@ -374,5 +529,75 @@ mod tests {
         }
         assert_eq!(padre.windows().len(), 1);
         assert_eq!(cierres_barra.get(), 1);
+    }
+
+    #[gpui_kit::test]
+    fn grupos_evitan_duplicados_permiten_coexistir_y_cerrar_activos_ejecuta_hooks(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(gpui_kit::init);
+        let (_root, padre) = cx.add_window_view(|window, cx| {
+            let vista = cx.new(|_| gpui_kit::Empty);
+            Root::new(vista, window, cx)
+        });
+        padre.simulate_resize(size(px(1000.), px(800.)));
+
+        let cierres_op = Rc::new(Cell::new(0u32));
+        let cierres_cfg = Rc::new(Cell::new(0u32));
+
+        // Dos aperturas seguidas en GrupoModal::Operacion solo abren una ventana.
+        let op_hook = Rc::clone(&cierres_op);
+        padre.update(|window, cx| {
+            Modal::new("Operación 1", size(px(400.), px(240.))).abrir(
+                window,
+                move |_, _| {
+                    ContenidoModal::new(|_, _| div().child("op1").into_any_element())
+                        .on_close(move |_, _| op_hook.set(op_hook.get() + 1))
+                },
+                cx,
+            );
+            Modal::new("Operación 2", size(px(400.), px(240.))).abrir(
+                window,
+                |_, _| ContenidoModal::new(|_, _| div().child("op2").into_any_element()),
+                cx,
+            );
+        });
+        padre.run_until_parked();
+        assert_eq!(padre.windows().len(), 2);
+
+        // GrupoModal::Configuracion puede coexistir con GrupoModal::Operacion.
+        let cfg_hook = Rc::clone(&cierres_cfg);
+        padre.update(|window, cx| {
+            Modal::new("Configuración", size(px(600.), px(400.)))
+                .grupo(GrupoModal::Configuracion)
+                .abrir(
+                    window,
+                    move |_, _| {
+                        ContenidoModal::new(|_, _| div().child("cfg").into_any_element())
+                            .on_close(move |_, _| cfg_hook.set(cfg_hook.get() + 1))
+                    },
+                    cx,
+                );
+        });
+        padre.run_until_parked();
+        assert_eq!(padre.windows().len(), 3);
+
+        // Otro intento de abrir en Operacion mientras sigue abierta no añade una cuarta ventana.
+        padre.update(|window, cx| {
+            Modal::new("Operación 3", size(px(400.), px(240.))).abrir(
+                window,
+                |_, _| ContenidoModal::new(|_, _| div().child("op3").into_any_element()),
+                cx,
+            );
+        });
+        padre.run_until_parked();
+        assert_eq!(padre.windows().len(), 3);
+
+        // Cierre limpio al cerrar la ventana principal: dispara ambos on_close y cierra ambos modales.
+        cx.update(cerrar_modales_activos);
+        cx.run_until_parked();
+        assert_eq!(cx.windows().len(), 1);
+        assert_eq!(cierres_op.get(), 1);
+        assert_eq!(cierres_cfg.get(), 1);
     }
 }

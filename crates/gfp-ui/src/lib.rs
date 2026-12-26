@@ -89,6 +89,7 @@ pub fn ejecutar(
                 let id_principal = window.window_handle().window_id();
                 cx.on_window_closed(move |cx, cerrada_id| {
                     if cerrada_id == id_principal {
+                        crate::components::dialogs::cerrar_modales_activos(cx);
                         cx.quit();
                     }
                 })
