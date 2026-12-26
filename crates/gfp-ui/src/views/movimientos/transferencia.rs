@@ -558,7 +558,7 @@ mod tests {
 
         use super::abrir_dialog_pago_deuda;
         use crate::test_support::{
-            abrir_contexto_modal, abrir_store_en_memoria, dibujar, pulsar_y_cerrar,
+            abrir_contexto_modal, abrir_store_en_memoria, pulsar_y_cerrar,
         };
 
         let (_tmp, store) = abrir_store_en_memoria(cx);
@@ -621,9 +621,7 @@ mod tests {
         padre.update(|window, cx| {
             abrir_dialog_pago_deuda(store_dialog, deuda_dialog, window, cx);
         });
-        let mut modal = abrir_contexto_modal(cx);
-        modal.simulate_resize(size(px(520.), px(520.)));
-        dibujar(&mut modal);
+        let mut modal = abrir_contexto_modal(cx, size(px(520.), px(520.)));
 
         // Sin hacer clic en ningún input (monto o descripción), pulsar el botón principal directamente.
         pulsar_y_cerrar(&mut modal, "dialog-form-guardar");

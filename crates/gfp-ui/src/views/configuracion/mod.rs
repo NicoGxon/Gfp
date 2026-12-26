@@ -1,6 +1,7 @@
 mod apariencia;
 mod bases_de_datos;
 mod campos;
+mod controles;
 mod general;
 mod geometria;
 mod sesion;
@@ -13,7 +14,6 @@ use gpui_kit::*;
 use crate::actualizador::ActualizadorApp;
 use crate::apariencia::actualizar_catalogo;
 use crate::components::dialogs::{ContenidoModal, Modal};
-use crate::components::title_bar::altura_barra_titulo;
 use crate::store::AppStore;
 
 use campos::Campos;
@@ -21,9 +21,14 @@ use geometria::GeometriaConfiguracion;
 use sesion::configuracion_visible;
 
 #[derive(Default)]
-struct VentanaConfiguracion(Option<AnyWindowHandle>);
+enum EstadoVentanaConfiguracion {
+    #[default]
+    Cerrada,
+    Abriendo,
+    Abierta(AnyWindowHandle),
+}
 
-impl Global for VentanaConfiguracion {}
+impl Global for EstadoVentanaConfiguracion {}
 
 pub fn abrir_dialog_configuracion(
     store: Entity<AppStore>,
@@ -31,29 +36,34 @@ pub fn abrir_dialog_configuracion(
     window: &mut Window,
     cx: &mut App,
 ) {
-    if let Some(handle) = cx
-        .try_global::<VentanaConfiguracion>()
-        .and_then(|ventana| ventana.0)
-        && handle
-            .update(cx, |_, ventana, _| ventana.activate_window())
-            .is_ok()
-    {
-        return;
+    match cx.try_global::<EstadoVentanaConfiguracion>() {
+        Some(EstadoVentanaConfiguracion::Abriendo) => return,
+        Some(EstadoVentanaConfiguracion::Abierta(handle)) => {
+            if handle
+                .update(cx, |_, ventana, _| ventana.activate_window())
+                .is_ok()
+            {
+                return;
+            }
+        }
+        Some(EstadoVentanaConfiguracion::Cerrada) | None => {}
     }
+
+    cx.set_global(EstadoVentanaConfiguracion::Abriendo);
 
     let directorio = store.read(cx).directorio().clone();
     actualizar_catalogo(&directorio, cx);
 
-    let geom_inicial = GeometriaConfiguracion::desde_ventana(window);
-    let ancho = geom_inicial.ancho_dialogo;
-    let alto = geom_inicial.alto_panel + altura_barra_titulo(window.rem_size());
+    let tamano = GeometriaConfiguracion::tamano_ventana(window.rem_size());
 
-    Modal::new("Configuración", size(ancho, alto))
+    Modal::new("Configuración", tamano)
         .tamano_min(size(px(560.), px(380.)))
         .abrir(
             window,
             move |modal_window, cx| {
-                cx.set_global(VentanaConfiguracion(Some(modal_window.window_handle())));
+                cx.set_global(EstadoVentanaConfiguracion::Abierta(
+                    modal_window.window_handle(),
+                ));
                 let inicial = configuracion_visible(store.read(cx).configuracion(), cx);
                 let campos = Campos::new(inicial, store.clone());
                 let paginas = [
@@ -76,7 +86,7 @@ pub fn abrir_dialog_configuracion(
                 .sin_relleno()
                 .on_close(move |window, cx| {
                     confirmadores.confirmar_todos(window, cx);
-                    cx.set_global(VentanaConfiguracion(None));
+                    cx.set_global(EstadoVentanaConfiguracion::Cerrada);
                 })
             },
             cx,
@@ -113,9 +123,7 @@ mod tests {
             let actualizador = cx.new(|_| crate::actualizador::ActualizadorApp::new(Vec::new()));
             abrir_dialog_configuracion(store_dialog, actualizador, window, cx);
         });
-        let mut modal = abrir_contexto_modal(cx);
-        modal.simulate_resize(size(px(912.), px(672.)));
-        dibujar(&mut modal);
+        let mut modal = abrir_contexto_modal(cx, size(px(912.), px(672.)));
 
         assert_eq!(cx.windows().len(), 2);
         assert!(modal.debug_bounds("dialog-0").is_some());
@@ -189,9 +197,7 @@ mod tests {
             let actualizador = cx.new(|_| crate::actualizador::ActualizadorApp::new(Vec::new()));
             abrir_dialog_configuracion(store_dialog, actualizador, window, cx);
         });
-        let mut modal = abrir_contexto_modal(cx);
-        modal.simulate_resize(size(px(912.), px(672.)));
-        dibujar(&mut modal);
+        let mut modal = abrir_contexto_modal(cx, size(px(912.), px(672.)));
 
         assert!(modal.debug_bounds("cfg-opacidad-control").is_some());
         assert!(modal.debug_bounds("cfg-aviso-desenfoque-opaco").is_none());
@@ -236,5 +242,43 @@ mod tests {
             let bg = Theme::global(cx).colors.background;
             assert!(bg.a < 0.80 && bg.a > 0.70, "alpha inesperado: {}", bg.a);
         });
+    }
+
+    #[gpui_kit::test]
+    fn abrir_configuracion_dos_veces_seguidas_no_duplica_la_ventana(cx: &mut TestAppContext) {
+        let (_tmp, dir, store) = abrir_store_en_disco(cx);
+        let apariencia_inicial = store.read_with(cx, |s, _| s.configuracion().apariencia.clone());
+
+        cx.update(gpui_kit::init);
+        cx.update(|cx| crate::apariencia::inicializar(&dir, &apariencia_inicial, cx));
+        let (_root, padre) = cx.add_window_view(|window, cx| {
+            let vista = cx.new(|_| gpui_kit::Empty);
+            Root::new(vista, window, cx)
+        });
+        padre.simulate_resize(size(px(1200.), px(900.)));
+
+        let store_dialog = store.clone();
+        padre.update(|window, cx| {
+            let actualizador = cx.new(|_| crate::actualizador::ActualizadorApp::new(Vec::new()));
+            // Simula doble clic antes de que la primera apertura asíncrona resuelva.
+            abrir_dialog_configuracion(store_dialog.clone(), actualizador.clone(), window, cx);
+            abrir_dialog_configuracion(store_dialog, actualizador, window, cx);
+        });
+
+        let mut modal = abrir_contexto_modal(padre, size(px(912.), px(672.)));
+        assert_eq!(padre.windows().len(), 2);
+
+        // Una nueva invocación con la ventana ya abierta sigue manteniendo instancia única.
+        let store_dialog = store.clone();
+        padre.update(|window, cx| {
+            let actualizador = cx.new(|_| crate::actualizador::ActualizadorApp::new(Vec::new()));
+            abrir_dialog_configuracion(store_dialog, actualizador, window, cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(cx.windows().len(), 2);
+
+        modal.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert_eq!(cx.windows().len(), 1);
     }
 }

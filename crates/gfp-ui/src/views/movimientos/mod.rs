@@ -759,9 +759,7 @@ mod tests {
         dibujar(padre);
 
         pulsar(padre, "mov-invertir");
-        let mut modal = abrir_contexto_modal(padre);
-        modal.simulate_resize(size(px(520.), px(520.)));
-        dibujar(&mut modal);
+        let mut modal = abrir_contexto_modal(padre, size(px(520.), px(520.)));
         assert!(modal.debug_bounds("inv-modo-aportar").is_some());
         assert!(modal.debug_bounds("inv-modo-retirar").is_some());
     }

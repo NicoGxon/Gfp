@@ -551,9 +551,7 @@ mod tests {
                 cx,
             );
         });
-        let mut modal_aporte = abrir_contexto_modal(padre);
-        modal_aporte.simulate_resize(size(px(520.), px(520.)));
-        dibujar(&mut modal_aporte);
+        let mut modal_aporte = abrir_contexto_modal(padre, size(px(520.), px(520.)));
         pulsar_y_cerrar(&mut modal_aporte, "dialog-form-guardar");
         assert_eq!(padre.windows().len(), 1);
 
@@ -587,9 +585,7 @@ mod tests {
                 cx,
             );
         });
-        let mut modal_retiro = abrir_contexto_modal(padre);
-        modal_retiro.simulate_resize(size(px(520.), px(520.)));
-        dibujar(&mut modal_retiro);
+        let mut modal_retiro = abrir_contexto_modal(padre, size(px(520.), px(520.)));
         let form_retiro = form_retiro_slot
             .borrow_mut()
             .take()

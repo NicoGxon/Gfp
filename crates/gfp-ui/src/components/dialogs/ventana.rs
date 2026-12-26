@@ -310,7 +310,7 @@ mod tests {
 
     use super::{ContenidoModal, Modal};
     use crate::components::ButtonEtiquetaExt;
-    use crate::test_support::{abrir_contexto_modal, dibujar, pulsar_y_cerrar};
+    use crate::test_support::{abrir_contexto_modal, pulsar_y_cerrar};
 
     #[gpui_kit::test]
     fn on_close_se_ejecuta_una_sola_vez_al_cerrar_desde_pie_o_escape(cx: &mut TestAppContext) {
@@ -350,18 +350,14 @@ mod tests {
 
         // 1. Cierre desde botón en el pie.
         let cierres_pie = abrir_y_contar(padre);
-        let mut modal = abrir_contexto_modal(padre);
-        modal.simulate_resize(size(px(400.), px(240.)));
-        dibujar(&mut modal);
+        let mut modal = abrir_contexto_modal(padre, size(px(400.), px(240.)));
         pulsar_y_cerrar(&mut modal, "test-pie-cerrar");
         assert_eq!(padre.windows().len(), 1);
         assert_eq!(cierres_pie.get(), 1);
 
         // 2. Cierre con Escape.
         let cierres_esc = abrir_y_contar(padre);
-        let mut modal = abrir_contexto_modal(padre);
-        modal.simulate_resize(size(px(400.), px(240.)));
-        dibujar(&mut modal);
+        let mut modal = abrir_contexto_modal(padre, size(px(400.), px(240.)));
         modal.simulate_keystrokes("escape");
         padre.run_until_parked();
         assert_eq!(padre.windows().len(), 1);
@@ -369,9 +365,7 @@ mod tests {
 
         // 3. Cierre con el botón de la barra de título (si hay controles de cliente).
         let cierres_barra = abrir_y_contar(padre);
-        let mut modal = abrir_contexto_modal(padre);
-        modal.simulate_resize(size(px(400.), px(240.)));
-        dibujar(&mut modal);
+        let mut modal = abrir_contexto_modal(padre, size(px(400.), px(240.)));
         if modal.debug_bounds("dialog-cerrar").is_some() {
             pulsar_y_cerrar(&mut modal, "dialog-cerrar");
         } else {

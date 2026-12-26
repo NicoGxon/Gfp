@@ -273,9 +273,7 @@ mod tests {
 
         // Pulsar "Invertir" en la tarjeta abre la ventana modal dedicada con el control Aportar/Retirar.
         pulsar(cx, "cta-invertir-2");
-        let mut modal = crate::test_support::abrir_contexto_modal(cx);
-        modal.simulate_resize(size(px(520.), px(520.)));
-        dibujar(&mut modal);
+        let mut modal = crate::test_support::abrir_contexto_modal(cx, size(px(520.), px(520.)));
         assert!(modal.debug_bounds("inv-modo-aportar").is_some());
         assert!(modal.debug_bounds("inv-modo-retirar").is_some());
         pulsar(&mut modal, "inv-modo-retirar");

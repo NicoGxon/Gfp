@@ -23,15 +23,15 @@ pub(super) fn configuracion_visible(config: &Configuracion, cx: &App) -> Configu
     visible
 }
 
-/// Persiste una preferencia en disco y, solo si hubo cambio real y guardado exitoso,
-/// actualiza la apariencia activa cuando corresponde.
-#[cfg(test)]
-pub(super) fn aplicar_preferencia(
-    store: &Entity<AppStore>,
-    cambio: impl FnOnce(&mut Configuracion),
+/// Aplica una vista previa temporal de apariencia en la ventana activa sin persistir en disco.
+pub(super) fn previsualizar_apariencia_en_ventana(
+    apariencia: &AparienciaConfig,
+    window: &mut Window,
     cx: &mut App,
-) -> Result<bool, String> {
-    aplicar_preferencia_con_ventana(store, cambio, None, cx)
+) {
+    if cx.has_global::<CatalogoApariencia>() {
+        aplicar_apariencia_en_ventana(apariencia, Some(window), cx);
+    }
 }
 
 fn aplicar_preferencia_con_ventana(
@@ -77,6 +77,14 @@ mod tests {
     use gpui_kit::component::theme::Theme;
     use gpui_kit::{TestAppContext, px};
     use std::fs;
+
+    fn aplicar_preferencia(
+        store: &Entity<AppStore>,
+        cambio: impl FnOnce(&mut Configuracion),
+        cx: &mut App,
+    ) -> Result<bool, String> {
+        aplicar_preferencia_con_ventana(store, cambio, None, cx)
+    }
 
     #[test]
     fn solo_los_cambios_visuales_requieren_actualizar_apariencia() {

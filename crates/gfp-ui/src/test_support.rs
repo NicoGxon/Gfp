@@ -56,6 +56,7 @@ pub(crate) fn pulsar_y_cerrar(cx: &mut gpui_kit::VisualTestContext, selector: &'
 #[cfg(debug_assertions)]
 pub(crate) fn abrir_contexto_modal(
     cx: &gpui_kit::TestAppContext,
+    tamano: gpui_kit::Size<gpui_kit::Pixels>,
 ) -> gpui_kit::VisualTestContext {
     cx.run_until_parked();
     let ventanas = cx.windows();
@@ -65,6 +66,7 @@ pub(crate) fn abrir_contexto_modal(
         ventanas.len()
     );
     let mut modal = gpui_kit::VisualTestContext::from_window(*ventanas.last().unwrap(), cx);
+    modal.simulate_resize(tamano);
     dibujar(&mut modal);
     modal
 }
