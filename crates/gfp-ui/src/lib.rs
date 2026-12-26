@@ -15,11 +15,11 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use gfp_config::{Configuracion, DirectorioApp, NivelLog, TamanoFuente};
-use gpui_kit::component::TitleBar;
 use gpui_kit::*;
 
 use crate::app::GfpApp;
-use crate::components::escala::limite_en_viewport;
+use crate::components::escala::acotar_tamano_a_pantalla;
+use crate::components::title_bar::{opciones_ventana_base, titulo_ventana};
 use crate::store::AppStore;
 
 pub(crate) const VERSION_APP: &str = env!("CARGO_PKG_VERSION");
@@ -67,8 +67,7 @@ pub fn ejecutar(
             };
 
             let store = cx.new(|_| store_inicial);
-            let titulo_inicial =
-                crate::components::title_bar::titulo_ventana(&store.read(cx).nombre_db());
+            let titulo_inicial = titulo_ventana(&store.read(cx).nombre_db());
 
             tracing::debug!(
                 ancho_px = f32::from(tamano_ventana.width),
@@ -83,13 +82,7 @@ pub fn ejecutar(
                     tamano_ventana,
                     cx,
                 ))),
-                titlebar: Some(TitlebarOptions {
-                    title: Some(titulo_inicial.into()),
-                    ..TitleBar::title_bar_options()
-                }),
-                window_background,
-                app_id: Some("gfp".into()),
-                ..TitleBar::window_options()
+                ..opciones_ventana_base(titulo_inicial, window_background)
             };
 
             gpui_kit::open_window(window_options, cx, move |window, cx| {
@@ -113,15 +106,13 @@ fn tamano_ventana_inicial(
     pantalla_visible: Option<Size<Pixels>>,
 ) -> Size<Pixels> {
     let rem = px(fuente.pixeles());
-    let mut ancho = rems(70.).to_pixels(rem).max(px(840.));
-    let mut alto = rems(45.).to_pixels(rem).max(px(560.));
-
-    if let Some(pantalla) = pantalla_visible {
-        ancho = ancho.min(limite_en_viewport(pantalla.width, 0.92, px(640.)));
-        alto = alto.min(limite_en_viewport(pantalla.height, 0.90, px(480.)));
-    }
-
-    size(ancho, alto)
+    let ideal = size(rems(70.).to_pixels(rem), rems(45.).to_pixels(rem));
+    acotar_tamano_a_pantalla(
+        ideal,
+        size(px(840.), px(560.)),
+        pantalla_visible,
+        size(px(640.), px(480.)),
+    )
 }
 
 fn construir_args_reinicio(ruta_db_cli: Option<&str>) -> Vec<OsString> {

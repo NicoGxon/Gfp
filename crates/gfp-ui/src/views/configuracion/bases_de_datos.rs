@@ -671,7 +671,7 @@ fn abrir_dialog_eliminar_db(
         "Eliminar base de datos",
         mensaje,
         "Eliminar",
-        move |_window, cx| {
+        move |cx| {
             store
                 .update(cx, |s, cx| s.eliminar_base_datos(&ruta, cx))
                 .map(|()| format!("Base de datos '{nombre}' eliminada."))

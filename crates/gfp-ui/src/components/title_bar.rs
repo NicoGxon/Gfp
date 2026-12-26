@@ -67,6 +67,108 @@ pub fn titulo_ventana(nombre_db: &str) -> String {
     }
 }
 
+/// Construye las opciones comunes de ventana de GFP (`app_id`, barra de título y fondo).
+pub(crate) fn opciones_ventana_base(
+    titulo: impl Into<SharedString>,
+    fondo: WindowBackgroundAppearance,
+) -> WindowOptions {
+    WindowOptions {
+        titlebar: Some(TitlebarOptions {
+            title: Some(titulo.into()),
+            ..TitleBar::title_bar_options()
+        }),
+        window_background: fondo,
+        app_id: Some("gfp".into()),
+        ..TitleBar::window_options()
+    }
+}
+
+fn variante_boton_cerrar(cx: &App) -> ButtonCustomVariant {
+    let theme = cx.theme();
+    ButtonCustomVariant::new(cx)
+        .color(theme.transparent)
+        .foreground(theme.secondary_foreground)
+        .hover(theme.danger)
+        .hover_foreground(theme.danger_foreground)
+        .active(theme.danger_active)
+}
+
+/// Barra de título para ventanas modales, coherente con las convenciones de plataforma de `GfpTitleBar`.
+pub(crate) fn barra_titulo_modal(
+    titulo: SharedString,
+    on_close: impl Fn(&mut Window, &mut App) + 'static,
+    window: &Window,
+    cx: &App,
+) -> impl IntoElement {
+    let theme = cx.theme();
+    let altura = altura_barra_titulo(window.rem_size());
+    let mostrar_controles = mostrar_controles_ventana(window);
+    let cierre_izquierda = cfg!(target_os = "linux")
+        && layout_controles(cx)
+            .left
+            .into_iter()
+            .flatten()
+            .any(|boton| matches!(boton, WindowButton::Close));
+
+    #[cfg(target_os = "windows")]
+    let _ = &on_close;
+
+    let boton_cerrar = mostrar_controles.then(|| {
+        let base = Button::new("dialog-cerrar")
+            .debug_selector(|| "dialog-cerrar".into())
+            .size(px(TAMANO_BOTON_PX))
+            .p_0()
+            .tooltip("Cerrar")
+            .tooltip_placement(Placement::Bottom)
+            .accessibility_label("Cerrar")
+            .custom(variante_boton_cerrar(cx))
+            .child(Icon::new(IconName::WindowClose).size(px(TAMANO_ICONO_BOTON_PX)));
+
+        #[cfg(target_os = "windows")]
+        let base = base.window_control_area(WindowControlArea::Close);
+
+        #[cfg(not(target_os = "windows"))]
+        let base = base.on_click(move |_, window, cx| {
+            cx.stop_propagation();
+            on_close(window, cx);
+        });
+
+        base
+    });
+
+    let (boton_izq, boton_der) = if cierre_izquierda {
+        (boton_cerrar, None)
+    } else {
+        (None, boton_cerrar)
+    };
+
+    TitleBar::new()
+        .window_controls(false)
+        .w_full()
+        .h(altura)
+        .px_4()
+        .child(
+            h_flex()
+                .w_full()
+                .h_full()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .when_some(boton_izq, |el, btn| el.child(btn))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_sm()
+                        .font_semibold()
+                        .text_color(theme.foreground)
+                        .child(titulo),
+                )
+                .when_some(boton_der, |el, btn| el.child(btn)),
+        )
+}
+
 /// Barra de título de GFP con logo y versión a la izquierda, nombre de la base de datos centrado
 /// y controles de ventana alineados a la guía de diseño (radio del tema, colores semánticos, tooltips y foco).
 #[derive(IntoElement)]
@@ -144,7 +246,6 @@ fn mostrar_controles_ventana(window: &Window) -> bool {
 }
 
 fn render_boton_ventana(boton: WindowButton, maximizada: bool, cx: &App) -> impl IntoElement {
-    let theme = cx.theme();
     let (id, icono, etiqueta, area) = match boton {
         WindowButton::Minimize => (
             "title-bar-minimize",
@@ -185,14 +286,7 @@ fn render_boton_ventana(boton: WindowButton, maximizada: bool, cx: &App) -> impl
         .child(Icon::new(icono).size(px(TAMANO_ICONO_BOTON_PX)));
 
     let estilizado = if matches!(boton, WindowButton::Close) {
-        base.custom(
-            ButtonCustomVariant::new(cx)
-                .color(theme.transparent)
-                .foreground(theme.secondary_foreground)
-                .hover(theme.danger)
-                .hover_foreground(theme.danger_foreground)
-                .active(theme.danger_active),
-        )
+        base.custom(variante_boton_cerrar(cx))
     } else {
         base.ghost()
     };

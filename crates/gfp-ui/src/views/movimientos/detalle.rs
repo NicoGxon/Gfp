@@ -11,10 +11,8 @@ use gpui_kit::*;
 use crate::components::ButtonEtiquetaExt;
 use crate::components::badges::barra_progreso;
 use crate::components::dialogs::{
-    ALTO_DETALLE, ALTO_DETALLE_DEUDA, ANCHO_DETALLE, ConfigVentanaModal, OpcionesVentanaModal,
-    abrir_ventana_modal,
+    ALTO_DETALLE, ALTO_DETALLE_DEUDA, ANCHO_DETALLE, CierreModal, ContenidoModal, Modal,
 };
-use crate::components::escala::rem_seguro;
 use crate::format::{
     etiqueta_clasificacion, etiqueta_conteo_pagos, etiqueta_deuda_vinculada, etiqueta_estado,
     etiqueta_flujo, formatear_dinero, formatear_plazo_cuotas, formatear_porcentaje,
@@ -220,8 +218,11 @@ fn render_footer_detalle(
     store: Entity<AppStore>,
     mov: Movimiento,
     ventana_padre: AnyWindowHandle,
+    cierre: &CierreModal,
 ) -> Div {
+    let cierre_cerrar = cierre.clone();
     if puede_pagar {
+        let cierre_pagar = cierre.clone();
         h_flex()
             .w_full()
             .justify_end()
@@ -230,8 +231,8 @@ fn render_footer_detalle(
                 Button::new("mov-detalle-cerrar")
                     .outline()
                     .etiqueta("Cerrar")
-                    .on_click(|_, window, _| {
-                        window.remove_window();
+                    .on_click(move |_, window, cx| {
+                        cierre_cerrar.cerrar(window, cx);
                     }),
             )
             .child(
@@ -240,7 +241,7 @@ fn render_footer_detalle(
                     .icon(IconName::ArrowLeftRight)
                     .etiqueta("Registrar pago")
                     .on_click(move |_, window, cx| {
-                        window.remove_window();
+                        cierre_pagar.cerrar(window, cx);
                         let store = store.clone();
                         let mov = mov.clone();
                         let _ = ventana_padre.update(cx, |_, parent_window, cx| {
@@ -253,8 +254,8 @@ fn render_footer_detalle(
             Button::new("mov-detalle-cerrar")
                 .primary()
                 .etiqueta("Cerrar")
-                .on_click(|_, window, _| {
-                    window.remove_window();
+                .on_click(move |_, window, cx| {
+                    cierre_cerrar.cerrar(window, cx);
                 }),
         )
     }
@@ -274,116 +275,99 @@ pub(super) fn abrir_dialog_detalle(
         .is_some_and(|d| d.puede_pagar);
     let mov_para_pago = fila.movimiento.clone();
     let store_para_pago = store.clone();
-    let titulo: SharedString = format!("Movimiento #{}", fila.movimiento.id).into();
-    let titulo_ventana = titulo.clone();
-    let rem = rem_seguro(window.rem_size());
-    let ancho = ANCHO_DETALLE.to_pixels(rem);
+    let titulo = format!("Movimiento #{}", fila.movimiento.id);
     let alto = if tiene_deuda {
         ALTO_DETALLE_DEUDA
     } else {
         ALTO_DETALLE
-    }
-    .to_pixels(rem);
+    };
     let ventana_padre = window.window_handle();
 
-    abrir_ventana_modal(
-        window,
-        ConfigVentanaModal {
-            titulo: titulo_ventana,
-            tamano: size(ancho, alto),
-            tamano_min: size(px(340.), px(260.)),
-            al_abrir: None,
-        },
-        move |_, _| {
-            let opciones = OpcionesVentanaModal {
-                titulo: titulo.clone(),
-                cuerpo_sin_relleno: false,
-                on_ok: None,
-                on_close: None,
-            };
+    Modal::en_rems(titulo, ANCHO_DETALLE, alto, window)
+        .tamano_min(size(px(340.), px(260.)))
+        .abrir(
+            window,
+            move |_, _| {
+                ContenidoModal::new(move |_, cx| {
+                    let theme = cx.theme();
+                    let seccion_deuda = contexto.detalle_deuda.as_ref().map(|detalle| {
+                        render_seccion_deuda(
+                            detalle,
+                            &fila.movimiento.monto.moneda,
+                            contexto.formato_num,
+                            cx,
+                        )
+                    });
+                    let categoria = if matches!(
+                        fila.movimiento.transaccion,
+                        ClasificacionTransaccion::Transferencia
+                    ) {
+                        "Movimiento entre cuentas".into()
+                    } else {
+                        fila.categoria.clone()
+                    };
 
-            let cuerpo = Box::new(move |_: &mut Window, cx: &mut App| {
-                let theme = cx.theme();
-                let seccion_deuda = contexto.detalle_deuda.as_ref().map(|detalle| {
-                    render_seccion_deuda(
-                        detalle,
-                        &fila.movimiento.monto.moneda,
-                        contexto.formato_num,
-                        cx,
-                    )
-                });
-                let categoria = if matches!(
-                    fila.movimiento.transaccion,
-                    ClasificacionTransaccion::Transferencia
-                ) {
-                    "Movimiento entre cuentas".into()
-                } else {
-                    fila.categoria.clone()
-                };
-
-                v_flex()
-                    .gap_2()
-                    .py_1()
-                    .child(render_linea_detalle("Fecha", fila.fecha.clone(), cx))
-                    .child(render_linea_detalle("Cuenta", fila.cuenta.clone(), cx))
-                    .child(render_linea_detalle("Categoría", categoria, cx))
-                    .child(render_linea_detalle(
-                        "Tipo",
-                        etiqueta_clasificacion(&fila.movimiento.transaccion).to_string(),
-                        cx,
-                    ))
-                    .child(render_linea_detalle(
-                        "Estado",
-                        etiqueta_estado(&fila.movimiento.estado).to_string(),
-                        cx,
-                    ))
-                    .child(render_linea_detalle(
-                        "Flujo",
-                        etiqueta_flujo(&fila.movimiento.tipo).into(),
-                        cx,
-                    ))
-                    .child(render_linea_detalle("Monto", fila.monto.clone(), cx))
-                    .when_some(contexto.deuda_vinculada.clone(), |el, texto| {
-                        el.child(render_linea_detalle("Deuda vinculada", texto, cx))
-                    })
-                    .when_some(seccion_deuda, |el, seccion| el.child(seccion))
-                    .child(
-                        v_flex()
-                            .gap_1()
-                            .pt_2()
-                            .border_t_1()
-                            .border_color(theme.border)
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .font_semibold()
-                                    .text_color(theme.muted_foreground)
-                                    .child("Descripción"),
-                            )
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .text_color(theme.foreground)
-                                    .child(fila.descripcion.clone()),
-                            ),
+                    v_flex()
+                        .gap_2()
+                        .py_1()
+                        .child(render_linea_detalle("Fecha", fila.fecha.clone(), cx))
+                        .child(render_linea_detalle("Cuenta", fila.cuenta.clone(), cx))
+                        .child(render_linea_detalle("Categoría", categoria, cx))
+                        .child(render_linea_detalle(
+                            "Tipo",
+                            etiqueta_clasificacion(&fila.movimiento.transaccion).to_string(),
+                            cx,
+                        ))
+                        .child(render_linea_detalle(
+                            "Estado",
+                            etiqueta_estado(&fila.movimiento.estado).to_string(),
+                            cx,
+                        ))
+                        .child(render_linea_detalle(
+                            "Flujo",
+                            etiqueta_flujo(&fila.movimiento.tipo).into(),
+                            cx,
+                        ))
+                        .child(render_linea_detalle("Monto", fila.monto.clone(), cx))
+                        .when_some(contexto.deuda_vinculada.clone(), |el, texto| {
+                            el.child(render_linea_detalle("Deuda vinculada", texto, cx))
+                        })
+                        .when_some(seccion_deuda, |el, seccion| el.child(seccion))
+                        .child(
+                            v_flex()
+                                .gap_1()
+                                .pt_2()
+                                .border_t_1()
+                                .border_color(theme.border)
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_semibold()
+                                        .text_color(theme.muted_foreground)
+                                        .child("Descripción"),
+                                )
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .text_color(theme.foreground)
+                                        .child(fila.descripcion.clone()),
+                                ),
+                        )
+                        .into_any_element()
+                })
+                .pie(move |cierre, _, _| {
+                    render_footer_detalle(
+                        puede_pagar,
+                        store_para_pago.clone(),
+                        mov_para_pago.clone(),
+                        ventana_padre,
+                        cierre,
                     )
                     .into_any_element()
-            });
-
-            let pie = Box::new(move |_: &mut Window, _: &mut App| {
-                render_footer_detalle(
-                    puede_pagar,
-                    store_para_pago.clone(),
-                    mov_para_pago.clone(),
-                    ventana_padre,
-                )
-                .into_any_element()
-            });
-
-            (opciones, cuerpo, Some(pie))
-        },
-        cx,
-    );
+                })
+            },
+            cx,
+        );
 }
 
 #[cfg(all(test, debug_assertions))]

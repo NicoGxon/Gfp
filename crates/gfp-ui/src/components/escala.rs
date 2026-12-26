@@ -1,5 +1,5 @@
 use gfp_config::TamanoFuente;
-use gpui_kit::{App, Bounds, Pixels, Rems, WeakEntity, Window, px};
+use gpui_kit::{App, Bounds, Pixels, Rems, Size, WeakEntity, Window, px, size};
 
 /// Garantiza un tamaño `rem` finito y positivo para cálculos de geometría.
 pub fn rem_seguro(rem: Pixels) -> Pixels {
@@ -31,6 +31,30 @@ pub fn limite_en_viewport(
     let disponible = disponible.max(px(0.));
     let proporcion = proporcion.clamp(0.0, 1.0);
     (disponible * proporcion).max(disponible.min(minimo_preferido.max(px(0.))))
+}
+
+/// Acota el tamaño de una ventana al mínimo indicado y al área visible de la pantalla (`92% × 90%`).
+pub fn acotar_tamano_a_pantalla(
+    tamano: Size<Pixels>,
+    minimo: Size<Pixels>,
+    pantalla: Option<Size<Pixels>>,
+    minimo_pantalla: Size<Pixels>,
+) -> Size<Pixels> {
+    let mut ancho = tamano.width.max(minimo.width);
+    let mut alto = tamano.height.max(minimo.height);
+    if let Some(pantalla) = pantalla {
+        ancho = ancho.min(limite_en_viewport(
+            pantalla.width,
+            0.92,
+            minimo_pantalla.width,
+        ));
+        alto = alto.min(limite_en_viewport(
+            pantalla.height,
+            0.90,
+            minimo_pantalla.height,
+        ));
+    }
+    size(ancho, alto)
 }
 
 /// Calcula una altura máxima segura para menús desplegables acotada al viewport.
@@ -104,6 +128,42 @@ mod tests {
         assert_eq!(limite_en_viewport(px(400.), 0.3, px(160.)), px(160.));
         assert_eq!(limite_en_viewport(px(120.), 0.3, px(160.)), px(120.));
         assert_eq!(limite_en_viewport(px(0.), 0.3, px(160.)), px(0.));
+    }
+
+    #[test]
+    fn acotar_tamano_a_pantalla_respeta_minimos_y_limites_de_pantalla() {
+        let min = size(px(280.), px(180.));
+        let min_pantalla = size(px(320.), px(200.));
+        assert_eq!(
+            acotar_tamano_a_pantalla(size(px(100.), px(80.)), min, None, min_pantalla),
+            min
+        );
+        assert_eq!(
+            acotar_tamano_a_pantalla(
+                size(px(520.), px(480.)),
+                min,
+                Some(size(px(1920.), px(1080.))),
+                min_pantalla,
+            ),
+            size(px(520.), px(480.))
+        );
+        let grande = acotar_tamano_a_pantalla(
+            size(px(1800.), px(1200.)),
+            min,
+            Some(size(px(1366.), px(768.))),
+            min_pantalla,
+        );
+        assert!(grande.width <= px(1366. * 0.92 + 0.01));
+        assert!(grande.height <= px(768. * 0.90 + 0.01));
+
+        let diminuta = acotar_tamano_a_pantalla(
+            size(px(520.), px(480.)),
+            min,
+            Some(size(px(300.), px(190.))),
+            min_pantalla,
+        );
+        assert!(diminuta.width <= px(300.));
+        assert!(diminuta.height <= px(190.));
     }
 
     #[test]

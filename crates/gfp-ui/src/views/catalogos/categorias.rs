@@ -175,7 +175,7 @@ pub fn abrir_dialog_eliminar_categoria(
         "Eliminar categoría",
         mensaje,
         "Eliminar",
-        move |_window, cx| {
+        move |cx| {
             store
                 .update(cx, |s, cx| s.eliminar_categoria(id, cx))
                 .map(|_| format!("Categoría '{}' eliminada.", nombre))

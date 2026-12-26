@@ -5,8 +5,6 @@ mod general;
 mod geometria;
 mod sesion;
 
-use std::rc::Rc;
-
 use gpui_kit::component::group_box::GroupBoxVariant;
 use gpui_kit::component::setting::Settings;
 use gpui_kit::component::Sizable;
@@ -14,7 +12,7 @@ use gpui_kit::*;
 
 use crate::actualizador::ActualizadorApp;
 use crate::apariencia::actualizar_catalogo;
-use crate::components::dialogs::{ConfigVentanaModal, OpcionesVentanaModal, abrir_ventana_modal};
+use crate::components::dialogs::{ContenidoModal, Modal};
 use crate::components::title_bar::altura_barra_titulo;
 use crate::store::AppStore;
 
@@ -50,51 +48,39 @@ pub fn abrir_dialog_configuracion(
     let ancho = geom_inicial.ancho_dialogo;
     let alto = geom_inicial.alto_panel + altura_barra_titulo(window.rem_size());
 
-    abrir_ventana_modal(
-        window,
-        ConfigVentanaModal {
-            titulo: "Configuración".into(),
-            tamano: size(ancho, alto),
-            tamano_min: size(px(560.), px(380.)),
-            al_abrir: Some(Box::new(|handle, cx| {
-                cx.set_global(VentanaConfiguracion(Some(handle)));
-            })),
-        },
-        move |modal_window, cx| {
-            let inicial = configuracion_visible(store.read(cx).configuracion(), cx);
-            let campos = Campos::new(inicial, store.clone());
-            let paginas = [
-                apariencia::pagina(&campos, &directorio, modal_window, cx),
-                general::pagina(&campos, &directorio, actualizador, cx),
-                bases_de_datos::pagina(store.clone(), modal_window, cx),
-            ];
-            let confirmadores = campos.confirmadores();
+    Modal::new("Configuración", size(ancho, alto))
+        .tamano_min(size(px(560.), px(380.)))
+        .abrir(
+            window,
+            move |modal_window, cx| {
+                cx.set_global(VentanaConfiguracion(Some(modal_window.window_handle())));
+                let inicial = configuracion_visible(store.read(cx).configuracion(), cx);
+                let campos = Campos::new(inicial, store.clone());
+                let paginas = [
+                    apariencia::pagina(&campos, &directorio, modal_window, cx),
+                    general::pagina(&campos, &directorio, actualizador, cx),
+                    bases_de_datos::pagina(store.clone(), modal_window, cx),
+                ];
+                let confirmadores = campos.confirmadores();
 
-            let opciones = OpcionesVentanaModal {
-                titulo: "Configuración".into(),
-                cuerpo_sin_relleno: true,
-                on_ok: None,
-                on_close: Some(Rc::new(move |window, cx| {
+                ContenidoModal::new(move |window, _cx| {
+                    let geom = GeometriaConfiguracion::desde_ventana(window);
+                    Settings::new("cfg-ajustes")
+                        .sidebar_width(geom.sidebar_ancho)
+                        .sidebar_size_range(geom.sidebar_rango)
+                        .with_group_variant(GroupBoxVariant::Outline)
+                        .small()
+                        .pages(paginas.clone())
+                        .into_any_element()
+                })
+                .sin_relleno()
+                .on_close(move |window, cx| {
                     confirmadores.confirmar_todos(window, cx);
                     cx.set_global(VentanaConfiguracion(None));
-                })),
-            };
-
-            let cuerpo = Box::new(move |window: &mut Window, _cx: &mut App| {
-                let geom = GeometriaConfiguracion::desde_ventana(window);
-                Settings::new("cfg-ajustes")
-                    .sidebar_width(geom.sidebar_ancho)
-                    .sidebar_size_range(geom.sidebar_rango)
-                    .with_group_variant(GroupBoxVariant::Outline)
-                    .small()
-                    .pages(paginas.clone())
-                    .into_any_element()
-            });
-
-            (opciones, cuerpo, None)
-        },
-        cx,
-    );
+                })
+            },
+            cx,
+        );
 }
 
 #[cfg(all(test, debug_assertions))]

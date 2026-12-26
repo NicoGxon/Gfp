@@ -361,7 +361,7 @@ pub fn abrir_dialog_eliminar_presupuesto(
         "Quitar presupuesto",
         mensaje,
         "Quitar",
-        move |_window, cx| {
+        move |cx| {
             store
                 .update(cx, |s, cx| s.eliminar_presupuesto(id, cx))
                 .map(|_| {
@@ -432,7 +432,7 @@ pub fn abrir_dialog_copiar_mes(
         mensaje,
         "Copiar presupuesto",
         EstiloConfirmacion::Primario,
-        move |_window, cx| {
+        move |cx| {
             store
                 .update(cx, |s, cx| {
                     s.copiar_presupuesto_mes(origen, destino, &codigo_moneda, cx)

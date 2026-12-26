@@ -289,7 +289,7 @@ pub fn abrir_dialog_eliminar_cuenta(
         "Eliminar cuenta",
         mensaje,
         "Eliminar",
-        move |_window, cx| {
+        move |cx| {
             store
                 .update(cx, |s, cx| s.eliminar_cuenta(id, cx))
                 .map(|_| format!("Cuenta '{}' eliminada.", nombre))

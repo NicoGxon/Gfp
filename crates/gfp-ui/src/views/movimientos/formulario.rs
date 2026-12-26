@@ -430,7 +430,7 @@ pub fn abrir_dialog_eliminar_movimiento(
         "Eliminar movimiento",
         mensaje,
         "Eliminar",
-        move |_window, cx| {
+        move |cx| {
             store
                 .update(cx, |s, cx| s.eliminar_movimiento(id, cx))
                 .map(|_| match asociado_id {
