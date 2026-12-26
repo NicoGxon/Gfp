@@ -1,5 +1,6 @@
 mod actualizaciones;
 mod apariencia;
+mod entero_acotado;
 mod formato;
 mod persistencia;
 mod registro;

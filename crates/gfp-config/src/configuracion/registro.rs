@@ -1,7 +1,6 @@
-use std::fmt;
-
-use serde::de::{self, Deserializer, Visitor};
 use serde::{Deserialize, Serialize};
+
+use super::entero_acotado::definir_entero_acotado;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -66,86 +65,14 @@ impl NivelLog {
     }
 }
 
-/// Días de retención para archivos de registro rotados, acotados entre [`Self::MIN`] y [`Self::MAX`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
-#[serde(transparent)]
-pub struct DiasRetencion(u16);
-
-impl DiasRetencion {
-    pub const MIN: u16 = 1;
-    pub const MAX: u16 = 365;
-    pub const PREDETERMINADO: u16 = 14;
-
-    pub const fn nuevo(dias: u16) -> Self {
-        if dias < Self::MIN {
-            Self(Self::MIN)
-        } else if dias > Self::MAX {
-            Self(Self::MAX)
-        } else {
-            Self(dias)
-        }
-    }
-
-    pub fn desde_i64(valor: i64) -> Option<Self> {
-        u64::try_from(valor).ok().and_then(Self::desde_u64)
-    }
-
-    pub fn desde_u64(valor: u64) -> Option<Self> {
-        if valor == 0 {
-            return None;
-        }
-        let acotado = valor.clamp(u64::from(Self::MIN), u64::from(Self::MAX));
-        u16::try_from(acotado).ok().map(Self::nuevo)
-    }
-
-    pub const fn valor(self) -> u16 {
-        self.0
-    }
-}
-
-impl Default for DiasRetencion {
-    fn default() -> Self {
-        Self(Self::PREDETERMINADO)
-    }
-}
-
-impl<'de> Deserialize<'de> for DiasRetencion {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        struct DiasRetencionVisitor;
-
-        impl Visitor<'_> for DiasRetencionVisitor {
-            type Value = DiasRetencion;
-
-            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-                write!(
-                    formatter,
-                    "un número entero de días entre {} y {}",
-                    DiasRetencion::MIN,
-                    DiasRetencion::MAX
-                )
-            }
-
-            fn visit_i64<E>(self, v: i64) -> Result<Self::Value, E>
-            where
-                E: de::Error,
-            {
-                DiasRetencion::desde_i64(v)
-                    .ok_or_else(|| E::invalid_value(de::Unexpected::Signed(v), &self))
-            }
-
-            fn visit_u64<E>(self, v: u64) -> Result<Self::Value, E>
-            where
-                E: de::Error,
-            {
-                DiasRetencion::desde_u64(v)
-                    .ok_or_else(|| E::invalid_value(de::Unexpected::Unsigned(v), &self))
-            }
-        }
-
-        deserializer.deserialize_any(DiasRetencionVisitor)
+definir_entero_acotado! {
+    /// Días de retención para archivos de registro rotados, acotados entre [`Self::MIN`] y [`Self::MAX`].
+    pub struct DiasRetencion(u16) {
+        min: 1,
+        max: 365,
+        predeterminado: 14,
+        descripcion: "un número entero de días",
+        flotantes: false,
     }
 }
 
@@ -190,6 +117,7 @@ mod tests {
         assert_eq!(desde_toml("900"), Ok(DiasRetencion::MAX));
         assert!(desde_toml("0").is_err());
         assert!(desde_toml("-5").is_err());
+        assert!(desde_toml("14.5").is_err());
         assert!(desde_toml("\"dos semanas\"").is_err());
 
         for nivel in NivelLog::TODOS {

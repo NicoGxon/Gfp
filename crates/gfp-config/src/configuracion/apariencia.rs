@@ -1,7 +1,6 @@
-use std::fmt;
-
-use serde::de::{self, Deserializer, Visitor};
 use serde::{Deserialize, Serialize};
+
+use super::entero_acotado::definir_entero_acotado;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -33,57 +32,24 @@ impl Default for AparienciaConfig {
             tamano_fuente: TamanoFuente::default(),
             estilo_bordes: EstiloBordes::Estandar,
             opacidad: OpacidadVentana::default(),
-            efecto_fondo: EfectoFondo::Ninguno,
+            efecto_fondo: EfectoFondo::default(),
             sidebar_colapsada_inicio: false,
         }
     }
 }
 
-/// Tamaño base de la fuente en píxeles, acotado entre [`Self::MIN`] y [`Self::MAX`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
-#[serde(transparent)]
-pub struct TamanoFuente(u16);
+definir_entero_acotado! {
+    /// Tamaño base de la fuente en píxeles, acotado entre [`Self::MIN`] y [`Self::MAX`].
+    pub struct TamanoFuente(u16) {
+        min: 8,
+        max: 32,
+        predeterminado: 16,
+        descripcion: "un tamaño en píxeles",
+        flotantes: true,
+    }
+}
 
 impl TamanoFuente {
-    pub const MIN: u16 = 8;
-    pub const MAX: u16 = 32;
-    pub const PREDETERMINADO: u16 = 16;
-
-    pub const fn nuevo(px: u16) -> Self {
-        if px < Self::MIN {
-            Self(Self::MIN)
-        } else if px > Self::MAX {
-            Self(Self::MAX)
-        } else {
-            Self(px)
-        }
-    }
-
-    /// Convierte un entero con signo positivo en `TamanoFuente`, acotándolo al rango seguro.
-    pub fn desde_i64(valor: i64) -> Option<Self> {
-        u64::try_from(valor).ok().and_then(Self::desde_u64)
-    }
-
-    /// Convierte un entero sin signo positivo en `TamanoFuente`, acotándolo al rango seguro.
-    pub fn desde_u64(valor: u64) -> Option<Self> {
-        if valor == 0 {
-            return None;
-        }
-        let acotado = valor.clamp(u64::from(Self::MIN), u64::from(Self::MAX));
-        u16::try_from(acotado).ok().map(Self::nuevo)
-    }
-
-    /// Convierte un número en punto flotante finito y positivo en `TamanoFuente`.
-    pub fn desde_f64(valor: f64) -> Option<Self> {
-        if !valor.is_finite() || valor <= 0.0 {
-            return None;
-        }
-        let acotado = valor
-            .round()
-            .clamp(f64::from(Self::MIN), f64::from(Self::MAX));
-        Some(Self::nuevo(acotado as u16))
-    }
-
     /// Interpreta un texto numérico al confirmar la entrada del usuario.
     pub fn desde_texto(texto: &str) -> Option<Self> {
         texto.trim().parse::<f64>().ok().and_then(Self::desde_f64)
@@ -98,66 +64,8 @@ impl TamanoFuente {
             .flatten()
     }
 
-    pub const fn valor(self) -> u16 {
-        self.0
-    }
-
     pub const fn pixeles(self) -> f32 {
         self.0 as f32
-    }
-}
-
-impl Default for TamanoFuente {
-    fn default() -> Self {
-        Self(Self::PREDETERMINADO)
-    }
-}
-
-impl<'de> Deserialize<'de> for TamanoFuente {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        struct TamanoFuenteVisitor;
-
-        impl Visitor<'_> for TamanoFuenteVisitor {
-            type Value = TamanoFuente;
-
-            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-                write!(
-                    formatter,
-                    "un tamaño en píxeles entre {} y {}",
-                    TamanoFuente::MIN,
-                    TamanoFuente::MAX
-                )
-            }
-
-            fn visit_i64<E>(self, v: i64) -> Result<Self::Value, E>
-            where
-                E: de::Error,
-            {
-                TamanoFuente::desde_i64(v)
-                    .ok_or_else(|| E::invalid_value(de::Unexpected::Signed(v), &self))
-            }
-
-            fn visit_u64<E>(self, v: u64) -> Result<Self::Value, E>
-            where
-                E: de::Error,
-            {
-                TamanoFuente::desde_u64(v)
-                    .ok_or_else(|| E::invalid_value(de::Unexpected::Unsigned(v), &self))
-            }
-
-            fn visit_f64<E>(self, v: f64) -> Result<Self::Value, E>
-            where
-                E: de::Error,
-            {
-                TamanoFuente::desde_f64(v)
-                    .ok_or_else(|| E::invalid_value(de::Unexpected::Float(v), &self))
-            }
-        }
-
-        deserializer.deserialize_any(TamanoFuenteVisitor)
     }
 }
 
@@ -197,115 +105,24 @@ impl EstiloBordes {
     }
 }
 
-/// Opacidad de la ventana en porcentaje entero, acotada entre [`Self::MIN`] y [`Self::MAX`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
-#[serde(transparent)]
-pub struct OpacidadVentana(u8);
+definir_entero_acotado! {
+    /// Opacidad de la ventana en porcentaje entero, acotada entre [`Self::MIN`] y [`Self::MAX`].
+    pub struct OpacidadVentana(u8) {
+        min: 30,
+        max: 100,
+        predeterminado: 100,
+        descripcion: "un porcentaje de opacidad",
+        flotantes: true,
+    }
+}
 
 impl OpacidadVentana {
-    pub const MIN: u8 = 30;
-    pub const MAX: u8 = 100;
-    pub const PREDETERMINADO: u8 = 100;
-
-    pub const fn nuevo(porcentaje: u8) -> Self {
-        if porcentaje < Self::MIN {
-            Self(Self::MIN)
-        } else if porcentaje > Self::MAX {
-            Self(Self::MAX)
-        } else {
-            Self(porcentaje)
-        }
-    }
-
-    /// Convierte un entero con signo positivo en `OpacidadVentana`, acotándolo al rango seguro.
-    pub fn desde_i64(valor: i64) -> Option<Self> {
-        u64::try_from(valor).ok().and_then(Self::desde_u64)
-    }
-
-    /// Convierte un entero sin signo positivo en `OpacidadVentana`, acotándolo al rango seguro.
-    pub fn desde_u64(valor: u64) -> Option<Self> {
-        if valor == 0 {
-            return None;
-        }
-        let acotado = valor.clamp(u64::from(Self::MIN), u64::from(Self::MAX));
-        u8::try_from(acotado).ok().map(Self::nuevo)
-    }
-
-    /// Convierte un número en punto flotante finito y positivo en `OpacidadVentana`.
-    pub fn desde_f64(valor: f64) -> Option<Self> {
-        if !valor.is_finite() || valor <= 0.0 {
-            return None;
-        }
-        let acotado = valor
-            .round()
-            .clamp(f64::from(Self::MIN), f64::from(Self::MAX));
-        Some(Self::nuevo(acotado as u8))
-    }
-
-    pub const fn valor(self) -> u8 {
-        self.0
-    }
-
     pub const fn factor(self) -> f32 {
         self.0 as f32 / 100.0
     }
 
     pub const fn es_opaca(self) -> bool {
         self.0 == Self::MAX
-    }
-}
-
-impl Default for OpacidadVentana {
-    fn default() -> Self {
-        Self(Self::PREDETERMINADO)
-    }
-}
-
-impl<'de> Deserialize<'de> for OpacidadVentana {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        struct OpacidadVentanaVisitor;
-
-        impl Visitor<'_> for OpacidadVentanaVisitor {
-            type Value = OpacidadVentana;
-
-            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-                write!(
-                    formatter,
-                    "un porcentaje de opacidad entre {} y {}",
-                    OpacidadVentana::MIN,
-                    OpacidadVentana::MAX
-                )
-            }
-
-            fn visit_i64<E>(self, v: i64) -> Result<Self::Value, E>
-            where
-                E: de::Error,
-            {
-                OpacidadVentana::desde_i64(v)
-                    .ok_or_else(|| E::invalid_value(de::Unexpected::Signed(v), &self))
-            }
-
-            fn visit_u64<E>(self, v: u64) -> Result<Self::Value, E>
-            where
-                E: de::Error,
-            {
-                OpacidadVentana::desde_u64(v)
-                    .ok_or_else(|| E::invalid_value(de::Unexpected::Unsigned(v), &self))
-            }
-
-            fn visit_f64<E>(self, v: f64) -> Result<Self::Value, E>
-            where
-                E: de::Error,
-            {
-                OpacidadVentana::desde_f64(v)
-                    .ok_or_else(|| E::invalid_value(de::Unexpected::Float(v), &self))
-            }
-        }
-
-        deserializer.deserialize_any(OpacidadVentanaVisitor)
     }
 }
 
@@ -419,6 +236,8 @@ mod tests {
         assert_eq!(OpacidadVentana::nuevo(150).valor(), OpacidadVentana::MAX);
         assert!((OpacidadVentana::nuevo(75).factor() - 0.75).abs() < f32::EPSILON);
 
+        assert_eq!(OpacidadVentana::desde_f32(74.6), Some(OpacidadVentana::nuevo(75)));
+        assert_eq!(OpacidadVentana::desde_f32(f32::NAN), None);
         for no_finito in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 0.0, -10.0] {
             assert_eq!(OpacidadVentana::desde_f64(no_finito), None);
         }
