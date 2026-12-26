@@ -162,8 +162,9 @@ fn escribir_atomico(ruta: &Path, contenido: &str) -> io::Result<()> {
 mod tests {
     use super::*;
     use crate::{
-        ActualizacionesConfig, AparienciaConfig, DiasRetencion, EstiloBordes, FormatoFecha,
-        FormatoNumero, NivelLog, Preferencias, RegistroConfig, TamanoFuente, VistaInicial,
+        ActualizacionesConfig, AparienciaConfig, DiasRetencion, EfectoFondo, EstiloBordes,
+        FormatoFecha, FormatoNumero, NivelLog, OpacidadVentana, Preferencias, RegistroConfig,
+        TamanoFuente, VistaInicial,
     };
     use tempfile::{TempDir, tempdir};
 
@@ -202,6 +203,8 @@ mod tests {
         cfg.apariencia.fuente_mono = Some("DejaVu Sans Mono".into());
         cfg.apariencia.tamano_fuente = TamanoFuente::nuevo(22);
         cfg.apariencia.estilo_bordes = EstiloBordes::Redondeado;
+        cfg.apariencia.opacidad = OpacidadVentana::nuevo(75);
+        cfg.apariencia.efecto_fondo = EfectoFondo::Desenfoque;
         cfg.apariencia.sidebar_colapsada_inicio = true;
         cfg.formato.formato_fecha = FormatoFecha::Latam;
         cfg.formato.formato_numero = FormatoNumero::ComaDecimal;
@@ -263,6 +266,8 @@ formato_fecha = "latam"
 
         let cfg = Configuracion::cargar(&dir).unwrap();
         assert_eq!(cfg.apariencia.tema, "Neon");
+        assert_eq!(cfg.apariencia.opacidad, OpacidadVentana::default());
+        assert_eq!(cfg.apariencia.efecto_fondo, EfectoFondo::Ninguno);
         assert_eq!(cfg.formato.formato_fecha, FormatoFecha::Latam);
         assert_eq!(cfg.registro, RegistroConfig::default());
         assert_eq!(cfg.actualizaciones, ActualizacionesConfig::default());

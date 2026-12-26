@@ -17,7 +17,8 @@ use gpui_kit::*;
 
 use crate::components::ButtonEtiquetaExt;
 use crate::components::dialogs::{
-    ANCHO_COMPACTO, FormularioDialog, abrir_dialog_confirmar, abrir_dialog_formulario,
+    ALTO_COMPACTO, ANCHO_COMPACTO, FormularioDialog, abrir_dialog_confirmar,
+    abrir_dialog_formulario,
 };
 use crate::components::form::{error_banner, form_field};
 use crate::store::{AppStore, AppStoreEvent};
@@ -550,12 +551,12 @@ fn abrir_dialog_renombrar_db(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let form = cx.new(|cx| RenombrarDbForm::new(store, origen, window, cx));
     abrir_dialog_formulario(
         "Renombrar base de datos",
         ANCHO_COMPACTO,
+        ALTO_COMPACTO,
         "Renombrar",
-        form,
+        move |window, cx| cx.new(|cx| RenombrarDbForm::new(store, origen, window, cx)),
         window,
         cx,
     );
@@ -645,12 +646,12 @@ fn abrir_dialog_respaldar_db(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let form = cx.new(|cx| RespaldarDbForm::new(store, origen, window, cx));
     abrir_dialog_formulario(
         "Respaldar base de datos",
         ANCHO_COMPACTO,
+        ALTO_COMPACTO,
         "Crear respaldo",
-        form,
+        move |window, cx| cx.new(|cx| RespaldarDbForm::new(store, origen, window, cx)),
         window,
         cx,
     );

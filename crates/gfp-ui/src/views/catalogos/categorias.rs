@@ -8,7 +8,8 @@ use gpui_kit::*;
 
 use crate::components::badges::tag_flujo;
 use crate::components::dialogs::{
-    ANCHO_COMPACTO, FormularioDialog, abrir_dialog_confirmar, abrir_dialog_formulario,
+    ALTO_COMPACTO, ANCHO_COMPACTO, FormularioDialog, abrir_dialog_confirmar,
+    abrir_dialog_formulario,
 };
 use crate::components::form::{error_banner, form_field, toggle_button};
 use crate::components::{EmptyState, RowActions};
@@ -141,16 +142,17 @@ pub fn abrir_dialog_categoria(
     } else {
         "Nueva categoría"
     };
-    let form = cx.new(|cx| CategoriaForm::new(store, editar.as_ref(), window, cx));
+    let accion = if editar.is_some() {
+        "Guardar cambios"
+    } else {
+        "Crear categoría"
+    };
     abrir_dialog_formulario(
         titulo,
         ANCHO_COMPACTO,
-        if editar.is_some() {
-            "Guardar cambios"
-        } else {
-            "Crear categoría"
-        },
-        form,
+        ALTO_COMPACTO,
+        accion,
+        move |window, cx| cx.new(|cx| CategoriaForm::new(store, editar.as_ref(), window, cx)),
         window,
         cx,
     );

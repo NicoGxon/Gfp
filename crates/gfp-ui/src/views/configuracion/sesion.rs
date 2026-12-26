@@ -3,7 +3,7 @@ use gpui_kit::component::WindowExt;
 use gpui_kit::component::notification::Notification;
 use gpui_kit::{App, Entity, Window};
 
-use crate::apariencia::{CatalogoApariencia, aplicar_apariencia};
+use crate::apariencia::{CatalogoApariencia, aplicar_apariencia_en_ventana};
 use crate::store::AppStore;
 
 /// Determina si el cambio de apariencia altera la ventana actual.
@@ -25,9 +25,19 @@ pub(super) fn configuracion_visible(config: &Configuracion, cx: &App) -> Configu
 
 /// Persiste una preferencia en disco y, solo si hubo cambio real y guardado exitoso,
 /// actualiza la apariencia activa cuando corresponde.
+#[cfg(test)]
 pub(super) fn aplicar_preferencia(
     store: &Entity<AppStore>,
     cambio: impl FnOnce(&mut Configuracion),
+    cx: &mut App,
+) -> Result<bool, String> {
+    aplicar_preferencia_con_ventana(store, cambio, None, cx)
+}
+
+fn aplicar_preferencia_con_ventana(
+    store: &Entity<AppStore>,
+    cambio: impl FnOnce(&mut Configuracion),
+    ventana_activa: Option<&mut Window>,
     cx: &mut App,
 ) -> Result<bool, String> {
     let apariencia_anterior = store.read(cx).configuracion().apariencia.clone();
@@ -37,7 +47,7 @@ pub(super) fn aplicar_preferencia(
         if cambio_visual(&apariencia_anterior, &nueva_apariencia)
             && cx.has_global::<CatalogoApariencia>()
         {
-            aplicar_apariencia(&nueva_apariencia, cx);
+            aplicar_apariencia_en_ventana(&nueva_apariencia, ventana_activa, cx);
         }
     }
     Ok(cambio_aplicado)
@@ -50,7 +60,7 @@ pub(super) fn aplicar_preferencia_en_ventana(
     window: &mut Window,
     cx: &mut App,
 ) -> bool {
-    match aplicar_preferencia(store, cambio, cx) {
+    match aplicar_preferencia_con_ventana(store, cambio, Some(window), cx) {
         Ok(aplicado) => aplicado,
         Err(error) => {
             window.push_notification(Notification::error(error), cx);
@@ -63,7 +73,7 @@ pub(super) fn aplicar_preferencia_en_ventana(
 mod tests {
     use super::*;
     use crate::test_support::abrir_store_en_disco;
-    use gfp_config::{EstiloBordes, FormatoFecha, TamanoFuente};
+    use gfp_config::{EfectoFondo, EstiloBordes, FormatoFecha, OpacidadVentana, TamanoFuente};
     use gpui_kit::component::theme::Theme;
     use gpui_kit::{TestAppContext, px};
     use std::fs;
@@ -97,6 +107,14 @@ mod tests {
         let mut bordes = base.clone();
         bordes.estilo_bordes = EstiloBordes::Redondeado;
         assert!(cambio_visual(&base, &bordes));
+
+        let mut opacidad = base.clone();
+        opacidad.opacidad = OpacidadVentana::nuevo(80);
+        assert!(cambio_visual(&base, &opacidad));
+
+        let mut efecto = base.clone();
+        efecto.efecto_fondo = EfectoFondo::Desenfoque;
+        assert!(cambio_visual(&base, &efecto));
     }
 
     #[gpui_kit::test]

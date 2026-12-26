@@ -206,7 +206,6 @@ fn panel(titulo: &'static str, subtitulo: String, base: Rems, cx: &App) -> Div {
         .rounded(theme.radius_lg)
         .border_1()
         .border_color(theme.border)
-        .bg(theme.background)
         .child(
             v_flex()
                 .gap_1()

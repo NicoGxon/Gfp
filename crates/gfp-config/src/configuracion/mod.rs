@@ -5,7 +5,7 @@ mod persistencia;
 mod registro;
 
 pub use actualizaciones::ActualizacionesConfig;
-pub use apariencia::{AparienciaConfig, EstiloBordes, TamanoFuente};
+pub use apariencia::{AparienciaConfig, EfectoFondo, EstiloBordes, OpacidadVentana, TamanoFuente};
 pub use formato::{FormatoConfig, FormatoFecha, FormatoNumero, VistaInicial};
 pub use registro::{DiasRetencion, NivelLog, RegistroConfig};
 

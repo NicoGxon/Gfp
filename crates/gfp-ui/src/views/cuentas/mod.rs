@@ -272,10 +272,13 @@ mod tests {
         assert!(cx.debug_bounds("cta-invertir-1").is_none());
         assert!(cx.debug_bounds("cta-invertir-2").is_some());
 
-        // Pulsar "Invertir" en la tarjeta abre el diálogo dedicado con el control Aportar/Retirar.
+        // Pulsar "Invertir" en la tarjeta abre la ventana modal dedicada con el control Aportar/Retirar.
         pulsar(cx, "cta-invertir-2");
-        assert!(cx.debug_bounds("inv-modo-aportar").is_some());
-        assert!(cx.debug_bounds("inv-modo-retirar").is_some());
-        pulsar(cx, "inv-modo-retirar");
+        let mut modal = crate::test_support::abrir_contexto_modal(cx);
+        modal.simulate_resize(size(px(520.), px(520.)));
+        dibujar(&mut modal);
+        assert!(modal.debug_bounds("inv-modo-aportar").is_some());
+        assert!(modal.debug_bounds("inv-modo-retirar").is_some());
+        pulsar(&mut modal, "inv-modo-retirar");
     }
 }

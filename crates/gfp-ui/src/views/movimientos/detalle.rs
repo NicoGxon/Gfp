@@ -4,13 +4,16 @@ use gfp_dominio::entidades::{
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::{ActiveTheme, StyledExt, WindowExt, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, StyledExt, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use crate::components::ButtonEtiquetaExt;
 use crate::components::badges::barra_progreso;
-use crate::components::dialogs::ANCHO_DETALLE;
+use crate::components::dialogs::{
+    ALTO_DETALLE, ALTO_DETALLE_DEUDA, ANCHO_DETALLE, ConfigVentanaModal, OpcionesVentanaModal,
+    abrir_ventana_modal,
+};
 use crate::components::escala::rem_seguro;
 use crate::format::{
     etiqueta_clasificacion, etiqueta_conteo_pagos, etiqueta_deuda_vinculada, etiqueta_estado,
@@ -212,7 +215,12 @@ fn render_seccion_deuda(
         })
 }
 
-fn render_footer_detalle(puede_pagar: bool, store: Entity<AppStore>, mov: Movimiento) -> Div {
+fn render_footer_detalle(
+    puede_pagar: bool,
+    store: Entity<AppStore>,
+    mov: Movimiento,
+    ventana_padre: AnyWindowHandle,
+) -> Div {
     if puede_pagar {
         h_flex()
             .w_full()
@@ -222,8 +230,8 @@ fn render_footer_detalle(puede_pagar: bool, store: Entity<AppStore>, mov: Movimi
                 Button::new("mov-detalle-cerrar")
                     .outline()
                     .etiqueta("Cerrar")
-                    .on_click(|_, window, cx| {
-                        window.close_dialog(cx);
+                    .on_click(|_, window, _| {
+                        window.remove_window();
                     }),
             )
             .child(
@@ -232,8 +240,12 @@ fn render_footer_detalle(puede_pagar: bool, store: Entity<AppStore>, mov: Movimi
                     .icon(IconName::ArrowLeftRight)
                     .etiqueta("Registrar pago")
                     .on_click(move |_, window, cx| {
-                        window.close_dialog(cx);
-                        abrir_dialog_pago_deuda(store.clone(), mov.clone(), window, cx);
+                        window.remove_window();
+                        let store = store.clone();
+                        let mov = mov.clone();
+                        let _ = ventana_padre.update(cx, |_, parent_window, cx| {
+                            abrir_dialog_pago_deuda(store, mov, parent_window, cx);
+                        });
                     }),
             )
     } else {
@@ -241,8 +253,8 @@ fn render_footer_detalle(puede_pagar: bool, store: Entity<AppStore>, mov: Movimi
             Button::new("mov-detalle-cerrar")
                 .primary()
                 .etiqueta("Cerrar")
-                .on_click(|_, window, cx| {
-                    window.close_dialog(cx);
+                .on_click(|_, window, _| {
+                    window.remove_window();
                 }),
         )
     }
@@ -255,40 +267,63 @@ pub(super) fn abrir_dialog_detalle(
     cx: &mut App,
 ) {
     let contexto = preparar_contexto_detalle(store.read(cx), &fila.movimiento);
+    let tiene_deuda = contexto.detalle_deuda.is_some();
     let puede_pagar = contexto
         .detalle_deuda
         .as_ref()
         .is_some_and(|d| d.puede_pagar);
     let mov_para_pago = fila.movimiento.clone();
     let store_para_pago = store.clone();
+    let titulo: SharedString = format!("Movimiento #{}", fila.movimiento.id).into();
+    let titulo_ventana = titulo.clone();
+    let rem = rem_seguro(window.rem_size());
+    let ancho = ANCHO_DETALLE.to_pixels(rem);
+    let alto = if tiene_deuda {
+        ALTO_DETALLE_DEUDA
+    } else {
+        ALTO_DETALLE
+    }
+    .to_pixels(rem);
+    let ventana_padre = window.window_handle();
 
-    window.open_dialog(cx, move |dialog, window, cx| {
-        let theme = cx.theme();
-        let seccion_deuda = contexto.detalle_deuda.as_ref().map(|detalle| {
-            render_seccion_deuda(
-                detalle,
-                &fila.movimiento.monto.moneda,
-                contexto.formato_num,
-                cx,
-            )
-        });
-        let categoria = if matches!(
-            fila.movimiento.transaccion,
-            ClasificacionTransaccion::Transferencia
-        ) {
-            "Movimiento entre cuentas".into()
-        } else {
-            fila.categoria.clone()
-        };
+    abrir_ventana_modal(
+        window,
+        ConfigVentanaModal {
+            titulo: titulo_ventana,
+            tamano: size(ancho, alto),
+            tamano_min: size(px(340.), px(260.)),
+            al_abrir: None,
+        },
+        move |_, _| {
+            let opciones = OpcionesVentanaModal {
+                titulo: titulo.clone(),
+                cuerpo_sin_relleno: false,
+                on_ok: None,
+                on_close: None,
+            };
 
-        dialog
-            .centered()
-            .title(format!("Movimiento #{}", fila.movimiento.id))
-            .w(ANCHO_DETALLE.to_pixels(rem_seguro(window.rem_size())))
-            .child(
+            let cuerpo = Box::new(move |_: &mut Window, cx: &mut App| {
+                let theme = cx.theme();
+                let seccion_deuda = contexto.detalle_deuda.as_ref().map(|detalle| {
+                    render_seccion_deuda(
+                        detalle,
+                        &fila.movimiento.monto.moneda,
+                        contexto.formato_num,
+                        cx,
+                    )
+                });
+                let categoria = if matches!(
+                    fila.movimiento.transaccion,
+                    ClasificacionTransaccion::Transferencia
+                ) {
+                    "Movimiento entre cuentas".into()
+                } else {
+                    fila.categoria.clone()
+                };
+
                 v_flex()
                     .gap_2()
-                    .py_2()
+                    .py_1()
                     .child(render_linea_detalle("Fecha", fila.fecha.clone(), cx))
                     .child(render_linea_detalle("Cuenta", fila.cuenta.clone(), cx))
                     .child(render_linea_detalle("Categoría", categoria, cx))
@@ -331,14 +366,24 @@ pub(super) fn abrir_dialog_detalle(
                                     .text_color(theme.foreground)
                                     .child(fila.descripcion.clone()),
                             ),
-                    ),
-            )
-            .footer(render_footer_detalle(
-                puede_pagar,
-                store_para_pago.clone(),
-                mov_para_pago.clone(),
-            ))
-    });
+                    )
+                    .into_any_element()
+            });
+
+            let pie = Box::new(move |_: &mut Window, _: &mut App| {
+                render_footer_detalle(
+                    puede_pagar,
+                    store_para_pago.clone(),
+                    mov_para_pago.clone(),
+                    ventana_padre,
+                )
+                .into_any_element()
+            });
+
+            (opciones, cuerpo, Some(pie))
+        },
+        cx,
+    );
 }
 
 #[cfg(all(test, debug_assertions))]

@@ -45,3 +45,26 @@ pub(crate) fn pulsar(cx: &mut gpui_kit::VisualTestContext, selector: &'static st
     cx.simulate_click(centro, gpui_kit::Modifiers::default());
     dibujar(cx);
 }
+
+#[cfg(debug_assertions)]
+pub(crate) fn pulsar_y_cerrar(cx: &mut gpui_kit::VisualTestContext, selector: &'static str) {
+    let centro = cx.debug_bounds(selector).expect(selector).center();
+    cx.simulate_click(centro, gpui_kit::Modifiers::default());
+    cx.run_until_parked();
+}
+
+#[cfg(debug_assertions)]
+pub(crate) fn abrir_contexto_modal(
+    cx: &gpui_kit::TestAppContext,
+) -> gpui_kit::VisualTestContext {
+    cx.run_until_parked();
+    let ventanas = cx.windows();
+    assert!(
+        ventanas.len() >= 2,
+        "se esperaba una ventana modal abierta (ventanas activas: {})",
+        ventanas.len()
+    );
+    let mut modal = gpui_kit::VisualTestContext::from_window(*ventanas.last().unwrap(), cx);
+    dibujar(&mut modal);
+    modal
+}

@@ -697,8 +697,9 @@ mod tests {
 
     #[gpui_kit::test]
     fn acciones_transferir_e_invertir_respetan_disponibilidad_de_cuentas(cx: &mut TestAppContext) {
-        use gpui_kit::component::Root;
+        use crate::test_support::abrir_contexto_modal;
         use gpui_kit::AppContext;
+        use gpui_kit::component::Root;
 
         let (_tmp, store) = abrir_store_en_memoria(cx);
         let cop = store.update(cx, |s, cx| {
@@ -727,21 +728,23 @@ mod tests {
         });
 
         cx.update(gpui_kit::init);
-        let (_root, cx) = cx.add_window_view(|window, cx| {
+        let (_root, padre) = cx.add_window_view(|window, cx| {
             let vista = cx.new(|cx| MovimientosView::new(store.clone(), cx));
             Root::new(vista, window, cx)
         });
-        cx.simulate_resize(size(px(1200.), px(900.)));
-        dibujar(cx);
+        padre.simulate_resize(size(px(1200.), px(900.)));
+        dibujar(padre);
 
         // Con 1 operativa (Visa) + 1 inversión (Fondo): ambos botones están deshabilitados.
-        pulsar(cx, "mov-invertir");
-        assert!(cx.debug_bounds("inv-modo-aportar").is_none());
-        pulsar(cx, "mov-transferir");
-        assert!(cx.debug_bounds("dialog-form-guardar").is_none());
+        pulsar(padre, "mov-invertir");
+        padre.run_until_parked();
+        assert_eq!(padre.windows().len(), 1);
+        pulsar(padre, "mov-transferir");
+        padre.run_until_parked();
+        assert_eq!(padre.windows().len(), 1);
 
         // Al añadir una cuenta de Banco en COP, tanto Invertir como Transferir se habilitan.
-        store.update(cx, |s, cx| {
+        store.update(padre, |s, cx| {
             s.crear_cuenta(
                 NuevaCuenta {
                     nombre: "Banco".into(),
@@ -753,10 +756,13 @@ mod tests {
             )
             .unwrap();
         });
-        dibujar(cx);
+        dibujar(padre);
 
-        pulsar(cx, "mov-invertir");
-        assert!(cx.debug_bounds("inv-modo-aportar").is_some());
-        assert!(cx.debug_bounds("inv-modo-retirar").is_some());
+        pulsar(padre, "mov-invertir");
+        let mut modal = abrir_contexto_modal(padre);
+        modal.simulate_resize(size(px(520.), px(520.)));
+        dibujar(&mut modal);
+        assert!(modal.debug_bounds("inv-modo-aportar").is_some());
+        assert!(modal.debug_bounds("inv-modo-retirar").is_some());
     }
 }

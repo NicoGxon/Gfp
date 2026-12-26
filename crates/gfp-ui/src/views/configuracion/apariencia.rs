@@ -1,11 +1,12 @@
-use gfp_config::{DirectorioApp, EstiloBordes, TamanoFuente};
+use gfp_config::{DirectorioApp, EfectoFondo, EstiloBordes, OpacidadVentana, TamanoFuente};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{InputEvent, InputState, NumberInput};
 use gpui_kit::component::setting::{SettingField, SettingItem, SettingPage};
-use gpui_kit::component::{ActiveTheme, Sizable};
+use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
+use gpui_kit::component::{ActiveTheme, Icon, Sizable, h_flex};
 use gpui_kit::*;
 
-use crate::apariencia::{CatalogoApariencia, TemaDisponible};
+use crate::apariencia::{CatalogoApariencia, TemaDisponible, aplicar_apariencia_en_ventana};
 use crate::store::{AppStore, AppStoreEvent};
 
 use super::campos::{Campos, abrir_carpeta, grupo};
@@ -86,6 +87,54 @@ pub(super) fn pagina(
         ],
     );
 
+    let control_opacidad = cx.new(|cx| ControlOpacidad::new(campos.store.clone(), window, cx));
+    let store_aviso = campos.store.clone();
+    let control_opacidad_aviso = control_opacidad.clone();
+    let transparencia = grupo(
+        "Transparencia",
+        &["Apariencia", "transparencia", "ventana", "cristal"],
+        [
+            campo_opacidad(campos, control_opacidad),
+            campos
+                .selector_con_palabras(
+                    "Efecto de fondo",
+                    EfectoFondo::TODOS.map(|e| (e, e.etiqueta())),
+                    &[
+                        "blur",
+                        "desenfoque",
+                        "efecto",
+                        "fondo",
+                        "cristal",
+                        "transparencia",
+                    ],
+                    |p| p.apariencia.efecto_fondo,
+                    |p, v| p.apariencia.efecto_fondo = v,
+                )
+                .description(
+                    "Difumina el contenido detrás de la ventana cuando la opacidad es menor al 100%. Requiere soporte del compositor.",
+                ),
+        ],
+    )
+    .footer(move |_, cx| {
+        let efecto = store_aviso.read(cx).configuracion().apariencia.efecto_fondo;
+        let opacidad = control_opacidad_aviso.read(cx).valor_visible();
+        if efecto == EfectoFondo::Desenfoque && opacidad.es_opaca() {
+            h_flex()
+                .debug_selector(|| "cfg-aviso-desenfoque-opaco".into())
+                .items_center()
+                .gap_2()
+                .text_xs()
+                .text_color(cx.theme().warning)
+                .child(Icon::new(IconName::Info).size(px(14.)).flex_shrink_0())
+                .child(
+                    "El desenfoque de fondo solo es visible cuando la opacidad es menor al 100%.",
+                )
+                .into_any_element()
+        } else {
+            Empty.into_any_element()
+        }
+    });
+
     let tipografia = grupo(
         "Tipografía",
         &["Apariencia", "tipografia"],
@@ -119,7 +168,189 @@ pub(super) fn pagina(
     SettingPage::new("Apariencia")
         .icon(IconName::Palette)
         .default_open(true)
-        .groups([interfaz, tipografia])
+        .groups([interfaz, transparencia, tipografia])
+}
+
+fn campo_opacidad(campos: &Campos, control: Entity<ControlOpacidad>) -> SettingItem {
+    let inicial = campos.inicial.apariencia.opacidad;
+    let store_dirty = campos.store.clone();
+    let store_reset = campos.store.clone();
+
+    let control_confirmar = control.downgrade();
+    campos.al_confirmar(move |window, cx| {
+        let _ = control_confirmar.update(cx, |this, cx| this.confirmar_pendiente(window, cx));
+    });
+
+    SettingItem::new(
+        "Opacidad de la ventana",
+        SettingField::render(move |_, _, _| control.clone()).on_reset(
+            move |cx| store_dirty.read(cx).configuracion().apariencia.opacidad != inicial,
+            move |window, cx| {
+                aplicar_preferencia_en_ventana(
+                    &store_reset,
+                    |cfg| cfg.apariencia.opacidad = inicial,
+                    window,
+                    cx,
+                );
+            },
+        ),
+    )
+    .description(format!(
+        "Transparencia del fondo de la ventana ({}% a {}%). Al {}% la ventana es sólida.",
+        OpacidadVentana::MIN,
+        OpacidadVentana::MAX,
+        OpacidadVentana::MAX
+    ))
+    .keywords([
+        "opacidad",
+        "transparencia",
+        "alfa",
+        "ventana",
+        "fondo",
+        "cristal",
+    ])
+}
+
+struct ControlOpacidad {
+    store: Entity<AppStore>,
+    slider: Entity<SliderState>,
+    valor_visible: OpacidadVentana,
+    ultimo_guardado: OpacidadVentana,
+    _subscriptions: [Subscription; 2],
+}
+
+impl ControlOpacidad {
+    fn new(store: Entity<AppStore>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let actual = store.read(cx).configuracion().apariencia.opacidad;
+        let slider = cx.new(|_| {
+            SliderState::new()
+                .min(f32::from(OpacidadVentana::MIN))
+                .max(f32::from(OpacidadVentana::MAX))
+                .step(1.0)
+                .default_value(f32::from(actual.valor()))
+        });
+
+        let sub_slider = cx.subscribe_in(
+            &slider,
+            window,
+            |this, _, event: &SliderEvent, window, cx| match event {
+                SliderEvent::Change(valor) => {
+                    if let Some(opacidad) = OpacidadVentana::desde_f64(f64::from(valor.start())) {
+                        this.previsualizar(opacidad, window, cx);
+                    }
+                }
+                SliderEvent::Release(valor) => {
+                    let opacidad = OpacidadVentana::desde_f64(f64::from(valor.start()))
+                        .unwrap_or(this.valor_visible);
+                    this.persistir(opacidad, window, cx);
+                }
+            },
+        );
+        let sub_store = cx.subscribe(&store, |_, _, _: &AppStoreEvent, cx| cx.notify());
+
+        Self {
+            store,
+            slider,
+            valor_visible: actual,
+            ultimo_guardado: actual,
+            _subscriptions: [sub_slider, sub_store],
+        }
+    }
+
+    fn valor_visible(&self) -> OpacidadVentana {
+        self.valor_visible
+    }
+
+    fn previsualizar(
+        &mut self,
+        opacidad: OpacidadVentana,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.valor_visible == opacidad {
+            return;
+        }
+        self.valor_visible = opacidad;
+        let mut vista_previa = self.store.read(cx).configuracion().apariencia.clone();
+        vista_previa.opacidad = opacidad;
+        aplicar_apariencia_en_ventana(&vista_previa, Some(window), cx);
+        cx.notify();
+    }
+
+    fn persistir(
+        &mut self,
+        opacidad: OpacidadVentana,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.valor_visible = opacidad;
+        let actual = self.store.read(cx).configuracion().apariencia.opacidad;
+        if actual == opacidad {
+            self.ultimo_guardado = actual;
+            return;
+        }
+        if aplicar_preferencia_en_ventana(
+            &self.store,
+            |cfg| cfg.apariencia.opacidad = opacidad,
+            window,
+            cx,
+        ) {
+            self.ultimo_guardado = opacidad;
+        } else {
+            let persistida = self.store.read(cx).configuracion().apariencia.clone();
+            self.ultimo_guardado = persistida.opacidad;
+            self.valor_visible = persistida.opacidad;
+            aplicar_apariencia_en_ventana(&persistida, Some(window), cx);
+            self.slider.update(cx, |slider, cx| {
+                slider.set_value(f32::from(persistida.opacidad.valor()), window, cx);
+            });
+        }
+        cx.notify();
+    }
+
+    fn confirmar_pendiente(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let actual = self.store.read(cx).configuracion().apariencia.opacidad;
+        if self.valor_visible != actual {
+            self.persistir(self.valor_visible, window, cx);
+        }
+    }
+}
+
+impl Render for ControlOpacidad {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let actual = self.store.read(cx).configuracion().apariencia.opacidad;
+        if actual != self.ultimo_guardado {
+            self.ultimo_guardado = actual;
+            self.valor_visible = actual;
+            self.slider.update(cx, |slider, cx| {
+                slider.set_value(f32::from(actual.valor()), window, cx);
+            });
+        }
+
+        let theme = cx.theme();
+        h_flex()
+            .debug_selector(|| "cfg-opacidad-control".into())
+            .w(rems(13.5))
+            .items_center()
+            .gap_3()
+            .child(
+                div().flex_1().min_w_0().child(
+                    Slider::new(&self.slider)
+                        .accessibility_label("Opacidad de la ventana"),
+                ),
+            )
+            .child(
+                div()
+                    .debug_selector(|| "cfg-opacidad-valor".into())
+                    .w(rems(2.75))
+                    .flex_shrink_0()
+                    .text_right()
+                    .text_xs()
+                    .font_family(theme.mono_font_family.clone())
+                    .text_color(theme.muted_foreground)
+                    .child(format!("{}%", self.valor_visible.valor())),
+            )
+    }
 }
 
 fn campo_tamano_fuente(campos: &Campos, window: &mut Window, cx: &mut App) -> SettingItem {

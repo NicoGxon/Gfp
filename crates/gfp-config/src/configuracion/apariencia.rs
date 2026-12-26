@@ -15,6 +15,8 @@ pub struct AparienciaConfig {
     pub fuente_mono: Option<String>,
     pub tamano_fuente: TamanoFuente,
     pub estilo_bordes: EstiloBordes,
+    pub opacidad: OpacidadVentana,
+    pub efecto_fondo: EfectoFondo,
     pub sidebar_colapsada_inicio: bool,
 }
 
@@ -30,6 +32,8 @@ impl Default for AparienciaConfig {
             fuente_mono: None,
             tamano_fuente: TamanoFuente::default(),
             estilo_bordes: EstiloBordes::Estandar,
+            opacidad: OpacidadVentana::default(),
+            efecto_fondo: EfectoFondo::Ninguno,
             sidebar_colapsada_inicio: false,
         }
     }
@@ -193,9 +197,140 @@ impl EstiloBordes {
     }
 }
 
+/// Opacidad de la ventana en porcentaje entero, acotada entre [`Self::MIN`] y [`Self::MAX`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(transparent)]
+pub struct OpacidadVentana(u8);
+
+impl OpacidadVentana {
+    pub const MIN: u8 = 30;
+    pub const MAX: u8 = 100;
+    pub const PREDETERMINADO: u8 = 100;
+
+    pub const fn nuevo(porcentaje: u8) -> Self {
+        if porcentaje < Self::MIN {
+            Self(Self::MIN)
+        } else if porcentaje > Self::MAX {
+            Self(Self::MAX)
+        } else {
+            Self(porcentaje)
+        }
+    }
+
+    /// Convierte un entero con signo positivo en `OpacidadVentana`, acotándolo al rango seguro.
+    pub fn desde_i64(valor: i64) -> Option<Self> {
+        u64::try_from(valor).ok().and_then(Self::desde_u64)
+    }
+
+    /// Convierte un entero sin signo positivo en `OpacidadVentana`, acotándolo al rango seguro.
+    pub fn desde_u64(valor: u64) -> Option<Self> {
+        if valor == 0 {
+            return None;
+        }
+        let acotado = valor.clamp(u64::from(Self::MIN), u64::from(Self::MAX));
+        u8::try_from(acotado).ok().map(Self::nuevo)
+    }
+
+    /// Convierte un número en punto flotante finito y positivo en `OpacidadVentana`.
+    pub fn desde_f64(valor: f64) -> Option<Self> {
+        if !valor.is_finite() || valor <= 0.0 {
+            return None;
+        }
+        let acotado = valor
+            .round()
+            .clamp(f64::from(Self::MIN), f64::from(Self::MAX));
+        Some(Self::nuevo(acotado as u8))
+    }
+
+    pub const fn valor(self) -> u8 {
+        self.0
+    }
+
+    pub const fn factor(self) -> f32 {
+        self.0 as f32 / 100.0
+    }
+
+    pub const fn es_opaca(self) -> bool {
+        self.0 == Self::MAX
+    }
+}
+
+impl Default for OpacidadVentana {
+    fn default() -> Self {
+        Self(Self::PREDETERMINADO)
+    }
+}
+
+impl<'de> Deserialize<'de> for OpacidadVentana {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        struct OpacidadVentanaVisitor;
+
+        impl Visitor<'_> for OpacidadVentanaVisitor {
+            type Value = OpacidadVentana;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                write!(
+                    formatter,
+                    "un porcentaje de opacidad entre {} y {}",
+                    OpacidadVentana::MIN,
+                    OpacidadVentana::MAX
+                )
+            }
+
+            fn visit_i64<E>(self, v: i64) -> Result<Self::Value, E>
+            where
+                E: de::Error,
+            {
+                OpacidadVentana::desde_i64(v)
+                    .ok_or_else(|| E::invalid_value(de::Unexpected::Signed(v), &self))
+            }
+
+            fn visit_u64<E>(self, v: u64) -> Result<Self::Value, E>
+            where
+                E: de::Error,
+            {
+                OpacidadVentana::desde_u64(v)
+                    .ok_or_else(|| E::invalid_value(de::Unexpected::Unsigned(v), &self))
+            }
+
+            fn visit_f64<E>(self, v: f64) -> Result<Self::Value, E>
+            where
+                E: de::Error,
+            {
+                OpacidadVentana::desde_f64(v)
+                    .ok_or_else(|| E::invalid_value(de::Unexpected::Float(v), &self))
+            }
+        }
+
+        deserializer.deserialize_any(OpacidadVentanaVisitor)
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EfectoFondo {
+    #[default]
+    Ninguno,
+    Desenfoque,
+}
+
+impl EfectoFondo {
+    pub const TODOS: [EfectoFondo; 2] = [EfectoFondo::Ninguno, EfectoFondo::Desenfoque];
+
+    pub fn etiqueta(self) -> &'static str {
+        match self {
+            EfectoFondo::Ninguno => "Ninguno",
+            EfectoFondo::Desenfoque => "Desenfoque",
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{AparienciaConfig, EstiloBordes, TamanoFuente};
+    use super::{AparienciaConfig, EfectoFondo, EstiloBordes, OpacidadVentana, TamanoFuente};
 
     #[test]
     fn parseo_en_vivo_evita_saltos_en_digitos_iniciales() {
@@ -269,6 +404,53 @@ mod tests {
             let texto = toml::to_string(&cfg).unwrap();
             let recargada: AparienciaConfig = toml::from_str(&texto).unwrap();
             assert_eq!(recargada.estilo_bordes, estilo);
+        }
+    }
+
+    #[test]
+    fn opacidad_acota_extremos_calcula_factor_y_rechaza_invalidos() {
+        assert_eq!(OpacidadVentana::default(), OpacidadVentana::nuevo(100));
+        assert!(OpacidadVentana::default().es_opaca());
+        assert!(!OpacidadVentana::nuevo(99).es_opaca());
+        assert_eq!(OpacidadVentana::nuevo(0).valor(), OpacidadVentana::MIN);
+        assert_eq!(OpacidadVentana::nuevo(29).valor(), OpacidadVentana::MIN);
+        assert_eq!(OpacidadVentana::nuevo(30).valor(), 30);
+        assert_eq!(OpacidadVentana::nuevo(85).valor(), 85);
+        assert_eq!(OpacidadVentana::nuevo(150).valor(), OpacidadVentana::MAX);
+        assert!((OpacidadVentana::nuevo(75).factor() - 0.75).abs() < f32::EPSILON);
+
+        for no_finito in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 0.0, -10.0] {
+            assert_eq!(OpacidadVentana::desde_f64(no_finito), None);
+        }
+    }
+
+    #[test]
+    fn toml_acota_opacidad_y_preserva_todos_los_efectos_de_fondo() {
+        let desde_toml = |valor: &str| {
+            let contenido = format!("opacidad = {valor}\n");
+            toml::from_str::<AparienciaConfig>(&contenido).map(|c| c.opacidad.valor())
+        };
+
+        assert_eq!(desde_toml("30"), Ok(30));
+        assert_eq!(desde_toml("85"), Ok(85));
+        assert_eq!(desde_toml("100"), Ok(100));
+        assert_eq!(desde_toml("10"), Ok(OpacidadVentana::MIN));
+        assert_eq!(desde_toml("180"), Ok(OpacidadVentana::MAX));
+        assert_eq!(desde_toml("84.6"), Ok(85));
+        assert!(desde_toml("0").is_err());
+        assert!(desde_toml("-15").is_err());
+        assert!(desde_toml("\"alta\"").is_err());
+
+        for efecto in EfectoFondo::TODOS {
+            assert!(!efecto.etiqueta().is_empty());
+
+            let cfg = AparienciaConfig {
+                efecto_fondo: efecto,
+                ..Default::default()
+            };
+            let texto = toml::to_string(&cfg).unwrap();
+            let recargada: AparienciaConfig = toml::from_str(&texto).unwrap();
+            assert_eq!(recargada.efecto_fondo, efecto);
         }
     }
 }

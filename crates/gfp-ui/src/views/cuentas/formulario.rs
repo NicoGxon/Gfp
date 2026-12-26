@@ -6,7 +6,8 @@ use gpui_kit::*;
 
 use crate::components::badges::icono_tipo_cuenta;
 use crate::components::dialogs::{
-    ANCHO_FORMULARIO, FormularioDialog, abrir_dialog_confirmar, abrir_dialog_formulario,
+    ALTO_FORMULARIO, ANCHO_FORMULARIO, FormularioDialog, abrir_dialog_confirmar,
+    abrir_dialog_formulario,
 };
 use crate::components::form::{desplegable, error_banner, fila_campos, form_field, toggle_button};
 use crate::format::{etiqueta_tipo_cuenta, formatear_dinero, parsear_monto};
@@ -255,16 +256,17 @@ pub fn abrir_dialog_cuenta(
     } else {
         "Nueva cuenta"
     };
-    let form = cx.new(|cx| CuentaForm::new(store, editar.as_ref(), window, cx));
+    let accion = if editar.is_some() {
+        "Guardar cambios"
+    } else {
+        "Crear cuenta"
+    };
     abrir_dialog_formulario(
         titulo,
         ANCHO_FORMULARIO,
-        if editar.is_some() {
-            "Guardar cambios"
-        } else {
-            "Crear cuenta"
-        },
-        form,
+        ALTO_FORMULARIO,
+        accion,
+        move |window, cx| cx.new(|cx| CuentaForm::new(store, editar.as_ref(), window, cx)),
         window,
         cx,
     );

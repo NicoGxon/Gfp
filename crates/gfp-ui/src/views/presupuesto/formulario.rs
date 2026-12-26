@@ -10,7 +10,7 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use crate::components::dialogs::{
-    ANCHO_COMPACTO, AvisoConfirmacion, EstiloConfirmacion, FormularioDialog,
+    ALTO_COMPACTO, ANCHO_COMPACTO, AvisoConfirmacion, EstiloConfirmacion, FormularioDialog,
     abrir_dialog_confirmar, abrir_dialog_confirmar_accion, abrir_dialog_formulario,
 };
 use crate::components::form::{desplegable, error_banner, form_field};
@@ -320,18 +320,27 @@ pub fn abrir_dialog_presupuesto(
     } else {
         "Guardar presupuesto"
     };
-    let form = cx.new(|cx| {
-        PresupuestoForm::new(
-            store,
-            periodo,
-            moneda,
-            editar.as_ref(),
-            categoria_preseleccionada,
-            window,
-            cx,
-        )
-    });
-    abrir_dialog_formulario(titulo, ANCHO_COMPACTO, accion, form, window, cx);
+    abrir_dialog_formulario(
+        titulo,
+        ANCHO_COMPACTO,
+        ALTO_COMPACTO,
+        accion,
+        move |window, cx| {
+            cx.new(|cx| {
+                PresupuestoForm::new(
+                    store,
+                    periodo,
+                    moneda,
+                    editar.as_ref(),
+                    categoria_preseleccionada,
+                    window,
+                    cx,
+                )
+            })
+        },
+        window,
+        cx,
+    );
 }
 
 pub fn abrir_dialog_eliminar_presupuesto(

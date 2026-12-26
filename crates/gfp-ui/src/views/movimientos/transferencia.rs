@@ -7,7 +7,9 @@ use gpui_kit::component::{ActiveTheme, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
-use crate::components::dialogs::{ANCHO_FORMULARIO, FormularioDialog, abrir_dialog_formulario};
+use crate::components::dialogs::{
+    ALTO_FORMULARIO, ANCHO_FORMULARIO, FormularioDialog, abrir_dialog_formulario,
+};
 use crate::components::form::{desplegable, error_banner, fila_campos, form_field};
 use crate::format::{
     etiqueta_conteo_pagos, fecha_actual, formatear_dinero, formatear_monto_editable,
@@ -427,12 +429,12 @@ impl Render for TransferenciaForm {
 }
 
 pub fn abrir_dialog_transferencia(store: Entity<AppStore>, window: &mut Window, cx: &mut App) {
-    let form = cx.new(|cx| TransferenciaForm::new(store, window, cx));
     abrir_dialog_formulario(
         "Transferir entre cuentas",
         ANCHO_FORMULARIO,
+        ALTO_FORMULARIO,
         "Transferir",
-        form,
+        move |window, cx| cx.new(|cx| TransferenciaForm::new(store, window, cx)),
         window,
         cx,
     );
@@ -444,12 +446,14 @@ pub fn abrir_dialog_pago_deuda(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let form = cx.new(|cx| TransferenciaForm::new_con_deuda(store, Some(&deuda), window, cx));
     abrir_dialog_formulario(
         "Registrar pago de deuda",
         ANCHO_FORMULARIO,
+        ALTO_FORMULARIO,
         "Registrar pago",
-        form,
+        move |window, cx| {
+            cx.new(|cx| TransferenciaForm::new_con_deuda(store, Some(&deuda), window, cx))
+        },
         window,
         cx,
     );
@@ -553,7 +557,9 @@ mod tests {
         use gpui_kit::{AppContext, px, size};
 
         use super::abrir_dialog_pago_deuda;
-        use crate::test_support::{abrir_store_en_memoria, dibujar, pulsar};
+        use crate::test_support::{
+            abrir_contexto_modal, abrir_store_en_memoria, dibujar, pulsar_y_cerrar,
+        };
 
         let (_tmp, store) = abrir_store_en_memoria(cx);
 
@@ -604,21 +610,24 @@ mod tests {
         });
 
         cx.update(gpui_kit::init);
-        let (_root, cx) = cx.add_window_view(|window, cx| {
+        let (_root, padre) = cx.add_window_view(|window, cx| {
             let vista = cx.new(|_| gpui_kit::Empty);
             Root::new(vista, window, cx)
         });
-        cx.simulate_resize(size(px(1000.), px(800.)));
+        padre.simulate_resize(size(px(1000.), px(800.)));
 
         let store_dialog = store.clone();
         let deuda_dialog = deuda.clone();
-        cx.update(|window, cx| {
+        padre.update(|window, cx| {
             abrir_dialog_pago_deuda(store_dialog, deuda_dialog, window, cx);
         });
-        dibujar(cx);
+        let mut modal = abrir_contexto_modal(cx);
+        modal.simulate_resize(size(px(520.), px(520.)));
+        dibujar(&mut modal);
 
         // Sin hacer clic en ningún input (monto o descripción), pulsar el botón principal directamente.
-        pulsar(cx, "dialog-form-guardar");
+        pulsar_y_cerrar(&mut modal, "dialog-form-guardar");
+        assert_eq!(cx.windows().len(), 1);
 
         store.read_with(cx, |s, _| {
             // Cuota sugerida: 300_000 / 3 = 100_000

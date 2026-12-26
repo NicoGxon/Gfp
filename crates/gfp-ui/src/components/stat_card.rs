@@ -62,11 +62,7 @@ impl RenderOnce for StatCard {
             .rounded(theme.radius_lg)
             .border_1()
             .border_color(theme.border)
-            .bg(if self.destacado {
-                theme.secondary
-            } else {
-                theme.background
-            })
+            .when(self.destacado, |el| el.bg(theme.secondary))
             .child(
                 h_flex()
                     .items_center()

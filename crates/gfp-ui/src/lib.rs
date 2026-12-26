@@ -76,6 +76,8 @@ pub fn ejecutar(
                 "Abriendo ventana principal de GFP"
             );
 
+            let window_background =
+                apariencia::apariencia_ventana(&store.read(cx).configuracion().apariencia);
             let window_options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
                     None,
@@ -86,11 +88,19 @@ pub fn ejecutar(
                     title: Some(titulo_inicial.into()),
                     ..TitleBar::title_bar_options()
                 }),
+                window_background,
                 app_id: Some("gfp".into()),
                 ..TitleBar::window_options()
             };
 
-            gpui_kit::open_window(window_options, cx, move |_, cx| {
+            gpui_kit::open_window(window_options, cx, move |window, cx| {
+                let id_principal = window.window_handle().window_id();
+                cx.on_window_closed(move |cx, cerrada_id| {
+                    if cerrada_id == id_principal {
+                        cx.quit();
+                    }
+                })
+                .detach();
                 cx.new(|cx| GfpApp::new_con_args(store, args_reinicio, cx))
             })
             .detach_and_log_err(cx);

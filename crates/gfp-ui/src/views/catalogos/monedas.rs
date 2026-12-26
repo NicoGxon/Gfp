@@ -6,7 +6,8 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use crate::components::dialogs::{
-    ANCHO_COMPACTO, FormularioDialog, abrir_dialog_confirmar, abrir_dialog_formulario,
+    ALTO_COMPACTO, ANCHO_COMPACTO, FormularioDialog, abrir_dialog_confirmar,
+    abrir_dialog_formulario,
 };
 use crate::components::form::{error_banner, form_field};
 use crate::components::{EmptyState, RowActions};
@@ -139,16 +140,17 @@ pub fn abrir_dialog_moneda(
     } else {
         "Nueva moneda"
     };
-    let form = cx.new(|cx| MonedaForm::new(store, editar.as_ref(), window, cx));
+    let accion = if editar.is_some() {
+        "Guardar cambios"
+    } else {
+        "Crear moneda"
+    };
     abrir_dialog_formulario(
         titulo,
         ANCHO_COMPACTO,
-        if editar.is_some() {
-            "Guardar cambios"
-        } else {
-            "Crear moneda"
-        },
-        form,
+        ALTO_COMPACTO,
+        accion,
+        move |window, cx| cx.new(|cx| MonedaForm::new(store, editar.as_ref(), window, cx)),
         window,
         cx,
     );

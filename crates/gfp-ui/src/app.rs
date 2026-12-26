@@ -234,7 +234,6 @@ impl Render for GfpApp {
 
         v_flex()
             .size_full()
-            .bg(theme.background)
             .text_color(theme.foreground)
             .child(title_bar)
             .child(

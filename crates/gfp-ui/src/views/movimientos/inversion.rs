@@ -8,7 +8,9 @@ use gpui_kit::component::{ActiveTheme, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
-use crate::components::dialogs::{ANCHO_FORMULARIO, FormularioDialog, abrir_dialog_formulario};
+use crate::components::dialogs::{
+    ALTO_FORMULARIO, ANCHO_FORMULARIO, FormularioDialog, abrir_dialog_formulario,
+};
 use crate::components::form::{
     desplegable, error_banner, fila_campos, form_field, segmentos, toggle_button,
 };
@@ -396,12 +398,14 @@ pub(crate) fn abrir_dialog_inversion(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let form = cx.new(|cx| InversionForm::new(store, cuenta_inversion_inicial, window, cx));
     abrir_dialog_formulario(
         "Operación de inversión",
         ANCHO_FORMULARIO,
+        ALTO_FORMULARIO,
         "Registrar operación",
-        form,
+        move |window, cx| {
+            cx.new(|cx| InversionForm::new(store, cuenta_inversion_inicial, window, cx))
+        },
         window,
         cx,
     );
@@ -457,15 +461,20 @@ mod tests {
     fn aportar_y_retirar_inversion_actualizan_saldos_y_descripciones(
         cx: &mut gpui_kit::TestAppContext,
     ) {
+        use std::cell::RefCell;
+        use std::rc::Rc;
+
         use gfp_dominio::entidades::NuevaCuenta;
         use gpui_kit::component::Root;
         use gpui_kit::{AppContext, px, size};
 
         use super::{InversionForm, ModoInversion};
         use crate::components::dialogs::{
-            ANCHO_FORMULARIO, FormularioDialog, abrir_dialog_formulario,
+            ALTO_FORMULARIO, ANCHO_FORMULARIO, FormularioDialog, abrir_dialog_formulario,
         };
-        use crate::test_support::{abrir_store_en_memoria, dibujar, pulsar};
+        use crate::test_support::{
+            abrir_contexto_modal, abrir_store_en_memoria, dibujar, pulsar, pulsar_y_cerrar,
+        };
 
         let (_tmp, store) = abrir_store_en_memoria(cx);
 
@@ -508,41 +517,47 @@ mod tests {
         });
 
         cx.update(gpui_kit::init);
-        let (_root, cx) = cx.add_window_view(|window, cx| {
+        let (_root, padre) = cx.add_window_view(|window, cx| {
             let vista = cx.new(|_| gpui_kit::Empty);
             Root::new(vista, window, cx)
         });
-        cx.simulate_resize(size(px(1000.), px(800.)));
+        padre.simulate_resize(size(px(1000.), px(800.)));
 
         // 1. Aportar 400_000 desde Banco hacia Fondo S&P 500.
         let store_aporte = store.clone();
-        let form_aporte = cx.update(|window, cx| {
-            let form = cx.new(|cx| InversionForm::new(store_aporte, Some(fondo_id), window, cx));
-            form.update(cx, |f, cx| {
-                assert_eq!(f.modo, ModoInversion::Aportar);
-                assert_eq!(f.cuentas_liquidas.len(), 1);
-                assert_eq!(f.inversion_id, Some(fondo_id));
-                assert_eq!(f.liquida_id, Some(banco_id));
-                f.operacion.establecer_monto("400000".into(), window, cx);
-                f.descripcion_input.update(cx, |input, cx| {
-                    input.replace_all("Aporte mensual", window, cx);
-                });
-            });
+        padre.update(|window, cx| {
             abrir_dialog_formulario(
                 "Operación de inversión",
                 ANCHO_FORMULARIO,
+                ALTO_FORMULARIO,
                 "Registrar operación",
-                form.clone(),
+                move |window, cx| {
+                    let form = cx.new(|cx| {
+                        InversionForm::new(store_aporte, Some(fondo_id), window, cx)
+                    });
+                    form.update(cx, |f, cx| {
+                        assert_eq!(f.modo, ModoInversion::Aportar);
+                        assert_eq!(f.cuentas_liquidas.len(), 1);
+                        assert_eq!(f.inversion_id, Some(fondo_id));
+                        assert_eq!(f.liquida_id, Some(banco_id));
+                        f.operacion.establecer_monto("400000".into(), window, cx);
+                        f.descripcion_input.update(cx, |input, cx| {
+                            input.replace_all("Aporte mensual", window, cx);
+                        });
+                    });
+                    form
+                },
                 window,
                 cx,
             );
-            form
         });
-        dibujar(cx);
-        pulsar(cx, "dialog-form-guardar");
-        drop(form_aporte);
+        let mut modal_aporte = abrir_contexto_modal(padre);
+        modal_aporte.simulate_resize(size(px(520.), px(520.)));
+        dibujar(&mut modal_aporte);
+        pulsar_y_cerrar(&mut modal_aporte, "dialog-form-guardar");
+        assert_eq!(padre.windows().len(), 1);
 
-        store.read_with(cx, |s, _| {
+        store.read_with(padre, |s, _| {
             assert_eq!(s.cuenta(banco_id).unwrap().saldo, 600_000);
             assert_eq!(s.cuenta(fondo_id).unwrap().saldo, 400_000);
             let movs = s.movimientos();
@@ -553,23 +568,36 @@ mod tests {
 
         // 2. Retirar 150_000 desde Fondo S&P 500 hacia Banco usando el toggle "Retirar".
         let store_retiro = store.clone();
-        let form_retiro = cx.update(|window, cx| {
-            let form = cx.new(|cx| InversionForm::new(store_retiro, Some(fondo_id), window, cx));
+        let form_retiro_slot = Rc::new(RefCell::new(None));
+        let form_retiro_capture = Rc::clone(&form_retiro_slot);
+        padre.update(|window, cx| {
             abrir_dialog_formulario(
                 "Operación de inversión",
                 ANCHO_FORMULARIO,
+                ALTO_FORMULARIO,
                 "Registrar operación",
-                form.clone(),
+                move |window, cx| {
+                    let form = cx.new(|cx| {
+                        InversionForm::new(store_retiro, Some(fondo_id), window, cx)
+                    });
+                    *form_retiro_capture.borrow_mut() = Some(form.clone());
+                    form
+                },
                 window,
                 cx,
             );
-            form
         });
-        dibujar(cx);
-        pulsar(cx, "inv-modo-retirar");
+        let mut modal_retiro = abrir_contexto_modal(padre);
+        modal_retiro.simulate_resize(size(px(520.), px(520.)));
+        dibujar(&mut modal_retiro);
+        let form_retiro = form_retiro_slot
+            .borrow_mut()
+            .take()
+            .expect("debe haber construido el formulario de retiro");
+        pulsar(&mut modal_retiro, "inv-modo-retirar");
 
         // Primero intentar retirar más del saldo disponible -> error sin modificar saldos.
-        cx.update(|window, cx| {
+        modal_retiro.update(|window, cx| {
             form_retiro.update(cx, |f, cx| {
                 assert_eq!(f.modo, ModoInversion::Retirar);
                 f.operacion.establecer_monto("500000".into(), window, cx);
@@ -577,8 +605,9 @@ mod tests {
                 f.operacion.establecer_monto("150000".into(), window, cx);
             });
         });
-        dibujar(cx);
-        pulsar(cx, "dialog-form-guardar");
+        dibujar(&mut modal_retiro);
+        pulsar_y_cerrar(&mut modal_retiro, "dialog-form-guardar");
+        assert_eq!(padre.windows().len(), 1);
 
         store.read_with(cx, |s, _| {
             assert_eq!(s.cuenta(banco_id).unwrap().saldo, 750_000);

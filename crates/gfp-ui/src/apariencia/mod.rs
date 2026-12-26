@@ -4,10 +4,12 @@ mod temas;
 
 use std::rc::Rc;
 
-use gfp_config::{AparienciaConfig, DirectorioApp};
+use gfp_config::{AparienciaConfig, DirectorioApp, EfectoFondo, OpacidadVentana};
 use gpui_kit::component::ActiveTheme;
-use gpui_kit::component::theme::Theme;
-use gpui_kit::{App, BorrowAppContext, Global, SharedString, px};
+use gpui_kit::component::theme::{Theme, ThemeToken};
+use gpui_kit::{
+    App, BorrowAppContext, Global, Hsla, SharedString, Window, WindowBackgroundAppearance, px,
+};
 
 pub(crate) use catalogo::CatalogoApariencia;
 pub(crate) use temas::TemaDisponible;
@@ -18,6 +20,16 @@ struct AjusteOpticoFuenteUi {
 }
 
 impl Global for AjusteOpticoFuenteUi {}
+
+struct FondoVentanaActivo(WindowBackgroundAppearance);
+
+impl Global for FondoVentanaActivo {}
+
+pub(crate) fn fondo_ventana_actual(cx: &App) -> WindowBackgroundAppearance {
+    cx.try_global::<FondoVentanaActivo>()
+        .map(|fondo| fondo.0)
+        .unwrap_or(WindowBackgroundAppearance::Opaque)
+}
 
 pub(crate) fn inicializar(directorio: &DirectorioApp, config: &AparienciaConfig, cx: &mut App) {
     let mut catalogo = CatalogoApariencia::new(cx);
@@ -52,9 +64,31 @@ pub(crate) fn establecer_desplazamiento_optico_prueba(desplazamiento_em: f32, cx
     });
 }
 
+/// Resuelve la apariencia de fondo de ventana para GPUI según la opacidad y el efecto configurados.
+/// Con opacidad al 100% se mantiene `Opaque` para preservar el renderizado subpíxel y el rendimiento.
+pub(crate) fn apariencia_ventana(config: &AparienciaConfig) -> WindowBackgroundAppearance {
+    if config.opacidad.es_opaca() {
+        WindowBackgroundAppearance::Opaque
+    } else {
+        match config.efecto_fondo {
+            EfectoFondo::Ninguno => WindowBackgroundAppearance::Transparent,
+            EfectoFondo::Desenfoque => WindowBackgroundAppearance::Blurred,
+        }
+    }
+}
+
 pub(crate) fn aplicar_apariencia(config: &AparienciaConfig, cx: &mut App) {
+    aplicar_apariencia_en_ventana(config, None, cx);
+}
+
+pub(crate) fn aplicar_apariencia_en_ventana(
+    config: &AparienciaConfig,
+    ventana_activa: Option<&mut Window>,
+    cx: &mut App,
+) {
     let catalogo = cx.global::<CatalogoApariencia>();
     let config = catalogo.resolver(config);
+    let fondo = apariencia_ventana(&config);
     // Cada aplicación de apariencia parte del sistema, no de la anterior. Así un tema
     // parcial no hereda atributos de otro ni deja una fuente personalizada.
     let sistema = &catalogo.sistema;
@@ -75,13 +109,134 @@ pub(crate) fn aplicar_apariencia(config: &AparienciaConfig, cx: &mut App) {
     tema.notification.placement = gpui_kit::Anchor::TopCenter;
     tema.radius = px(radio);
     tema.radius_lg = px(grande);
+    aplicar_opacidad_tema(&mut tema, config.opacidad);
     let familia_ui = tema.font_family.clone();
     let desplazamiento_em = fuentes::desplazamiento_optico_em(&familia_ui, cx);
     cx.set_global(AjusteOpticoFuenteUi {
         familia: familia_ui,
         desplazamiento_em,
     });
+    cx.set_global(FondoVentanaActivo(fondo));
     instalar_tema(tema, cx);
+    aplicar_fondo_ventanas(fondo, ventana_activa, cx);
+}
+
+/// Escala el alfa de las superficies del tema por capas para evitar doble composición
+/// sobre `Root`, preservando al 100% textos, bordes, popovers y colores semánticos.
+fn aplicar_opacidad_tema(tema: &mut Theme, opacidad: OpacidadVentana) {
+    if opacidad.es_opaca() {
+        return;
+    }
+
+    let factor_base = opacidad.factor();
+    // Chrome y contenedores pintados encima de `Root`: tinte ligero para no opacar el blur.
+    let factor_chrome = factor_base * 0.35;
+    // Superficies secundarias (cabeceras de tabla, tarjetas destacadas, grupos): contraste suave.
+    let factor_superficie = factor_base * 0.55;
+
+    escalar_token(
+        &mut tema.colors.background,
+        &mut tema.tokens.background,
+        factor_base,
+    );
+
+    escalar_token(
+        &mut tema.colors.sidebar,
+        &mut tema.tokens.sidebar,
+        factor_chrome,
+    );
+    escalar_token(
+        &mut tema.colors.title_bar,
+        &mut tema.tokens.title_bar,
+        factor_chrome,
+    );
+    escalar_token(
+        &mut tema.colors.status_bar,
+        &mut tema.tokens.status_bar,
+        factor_chrome,
+    );
+    escalar_token(
+        &mut tema.colors.tab_bar,
+        &mut tema.tokens.tab_bar,
+        factor_chrome,
+    );
+    escalar_token(
+        &mut tema.colors.table,
+        &mut tema.tokens.table,
+        factor_chrome,
+    );
+    escalar_token(&mut tema.colors.list, &mut tema.tokens.list, factor_chrome);
+
+    escalar_token(
+        &mut tema.colors.secondary,
+        &mut tema.tokens.secondary,
+        factor_superficie,
+    );
+    escalar_token(
+        &mut tema.colors.muted,
+        &mut tema.tokens.muted,
+        factor_superficie,
+    );
+    escalar_token(
+        &mut tema.colors.group_box,
+        &mut tema.tokens.group_box,
+        factor_superficie,
+    );
+    escalar_token(
+        &mut tema.colors.tab_bar_segmented,
+        &mut tema.tokens.tab_bar_segmented,
+        factor_superficie,
+    );
+    escalar_token(
+        &mut tema.colors.table_head,
+        &mut tema.tokens.table_head,
+        factor_superficie,
+    );
+    escalar_token(
+        &mut tema.colors.table_even,
+        &mut tema.tokens.table_even,
+        factor_superficie,
+    );
+    escalar_token(
+        &mut tema.colors.table_foot,
+        &mut tema.tokens.table_foot,
+        factor_superficie,
+    );
+    escalar_token(
+        &mut tema.colors.list_even,
+        &mut tema.tokens.list_even,
+        factor_superficie,
+    );
+    escalar_token(
+        &mut tema.colors.list_head,
+        &mut tema.tokens.list_head,
+        factor_superficie,
+    );
+}
+
+fn escalar_token(color: &mut Hsla, token: &mut ThemeToken, factor: f32) {
+    let factor = factor.clamp(0.0, 1.0);
+    color.a = (color.a * factor).clamp(0.0, 1.0);
+    *token = (*color).into();
+}
+
+fn aplicar_fondo_ventanas(
+    fondo: WindowBackgroundAppearance,
+    ventana_activa: Option<&mut Window>,
+    cx: &mut App,
+) {
+    let id_activa = ventana_activa.map(|ventana| {
+        ventana.set_background_appearance(fondo);
+        ventana.window_handle().window_id()
+    });
+    for handle in cx.windows() {
+        if Some(handle.window_id()) == id_activa {
+            continue;
+        }
+        let _ = handle.update(cx, |_, ventana, _| {
+            ventana.set_background_appearance(fondo);
+        });
+    }
 }
 
 fn instalar_tema(mut nuevo: Theme, cx: &mut App) {
@@ -97,4 +252,106 @@ fn instalar_tema(mut nuevo: Theme, cx: &mut App) {
         }
         *actual = nuevo;
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{apariencia_ventana, aplicar_apariencia, inicializar};
+    use gfp_config::{AparienciaConfig, DirectorioApp, EfectoFondo, OpacidadVentana};
+    use gpui_kit::component::theme::Theme;
+    use gpui_kit::{TestAppContext, WindowBackgroundAppearance};
+    use tempfile::tempdir;
+
+    #[test]
+    fn apariencia_ventana_mapea_opacidad_y_efecto_de_fondo() {
+        let opaca_sin_efecto = AparienciaConfig::default();
+        assert_eq!(
+            apariencia_ventana(&opaca_sin_efecto),
+            WindowBackgroundAppearance::Opaque
+        );
+
+        let opaca_con_blur = AparienciaConfig {
+            opacidad: OpacidadVentana::nuevo(100),
+            efecto_fondo: EfectoFondo::Desenfoque,
+            ..Default::default()
+        };
+        assert_eq!(
+            apariencia_ventana(&opaca_con_blur),
+            WindowBackgroundAppearance::Opaque
+        );
+
+        let translucida_sin_blur = AparienciaConfig {
+            opacidad: OpacidadVentana::nuevo(80),
+            efecto_fondo: EfectoFondo::Ninguno,
+            ..Default::default()
+        };
+        assert_eq!(
+            apariencia_ventana(&translucida_sin_blur),
+            WindowBackgroundAppearance::Transparent
+        );
+
+        let translucida_con_blur = AparienciaConfig {
+            opacidad: OpacidadVentana::nuevo(80),
+            efecto_fondo: EfectoFondo::Desenfoque,
+            ..Default::default()
+        };
+        assert_eq!(
+            apariencia_ventana(&translucida_con_blur),
+            WindowBackgroundAppearance::Blurred
+        );
+    }
+
+    #[gpui_kit::test]
+    fn aplicar_apariencia_escala_superficies_sincroniza_tokens_y_restaura_opacidad(
+        cx: &mut TestAppContext,
+    ) {
+        let tmp = tempdir().unwrap();
+        let dir = DirectorioApp::desde_raiz(tmp.path().to_path_buf()).unwrap();
+        let base = AparienciaConfig::default();
+
+        cx.update(gpui_kit::init);
+        cx.update(|cx| inicializar(&dir, &base, cx));
+
+        let (bg_opaco, sidebar_opaco, sec_opaco, fg_opaco, popover_opaco) = cx.read(|cx| {
+            let t = Theme::global(cx);
+            (
+                t.colors.background,
+                t.colors.sidebar,
+                t.colors.secondary,
+                t.colors.foreground,
+                t.colors.popover,
+            )
+        });
+
+        let translucida = AparienciaConfig {
+            opacidad: OpacidadVentana::nuevo(70),
+            efecto_fondo: EfectoFondo::Desenfoque,
+            ..base.clone()
+        };
+        cx.update(|cx| aplicar_apariencia(&translucida, cx));
+
+        cx.read(|cx| {
+            let t = Theme::global(cx);
+            assert!((t.colors.background.a - bg_opaco.a * 0.70).abs() < 1e-4);
+            assert_eq!(t.tokens.background.color, t.colors.background);
+            assert!((t.colors.sidebar.a - sidebar_opaco.a * 0.70 * 0.35).abs() < 1e-4);
+            assert_eq!(t.tokens.sidebar.color, t.colors.sidebar);
+            assert!((t.colors.secondary.a - sec_opaco.a * 0.70 * 0.55).abs() < 1e-4);
+            assert_eq!(t.tokens.secondary.color, t.colors.secondary);
+            // Texto y superficies flotantes conservan su opacidad íntegra.
+            assert_eq!(t.colors.foreground, fg_opaco);
+            assert_eq!(t.colors.popover, popover_opaco);
+            assert_eq!(t.tokens.popover.color, popover_opaco);
+        });
+
+        // Al volver a 100% se restauran los valores exactos del tema.
+        cx.update(|cx| aplicar_apariencia(&base, cx));
+        cx.read(|cx| {
+            let t = Theme::global(cx);
+            assert_eq!(t.colors.background, bg_opaco);
+            assert_eq!(t.tokens.background.color, bg_opaco);
+            assert_eq!(t.colors.sidebar, sidebar_opaco);
+            assert_eq!(t.colors.secondary, sec_opaco);
+        });
+    }
 }
