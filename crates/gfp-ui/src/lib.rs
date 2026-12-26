@@ -76,8 +76,7 @@ pub fn ejecutar(
                 "Abriendo ventana principal de GFP"
             );
 
-            let window_background =
-                apariencia::apariencia_ventana(&store.read(cx).configuracion().apariencia);
+            let window_background = apariencia::fondo_ventana_actual(cx);
             let window_options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
                     None,

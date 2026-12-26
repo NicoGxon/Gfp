@@ -14,6 +14,17 @@ use gpui_kit::{
 pub(crate) use catalogo::CatalogoApariencia;
 pub(crate) use temas::TemaDisponible;
 
+const FACTOR_CAPA_CHROME: f32 = 0.35;
+const FACTOR_CAPA_SUPERFICIE: f32 = 0.55;
+
+macro_rules! escalar_campos {
+    ($tema:expr, $factor:expr, [$($campo:ident),+ $(,)?]) => {
+        $(
+            escalar_token(&mut $tema.colors.$campo, &mut $tema.tokens.$campo, $factor);
+        )+
+    };
+}
+
 struct AjusteOpticoFuenteUi {
     familia: SharedString,
     desplazamiento_em: f32,
@@ -35,7 +46,7 @@ pub(crate) fn inicializar(directorio: &DirectorioApp, config: &AparienciaConfig,
     let mut catalogo = CatalogoApariencia::new(cx);
     catalogo.actualizar_inicio(directorio, config, cx);
     cx.set_global(catalogo);
-    aplicar_apariencia(config, cx);
+    aplicar_apariencia_en_ventana(config, None, cx);
 }
 
 pub(crate) fn actualizar_catalogo(directorio: &DirectorioApp, cx: &mut App) {
@@ -66,7 +77,7 @@ pub(crate) fn establecer_desplazamiento_optico_prueba(desplazamiento_em: f32, cx
 
 /// Resuelve la apariencia de fondo de ventana para GPUI según la opacidad y el efecto configurados.
 /// Con opacidad al 100% se mantiene `Opaque` para preservar el renderizado subpíxel y el rendimiento.
-pub(crate) fn apariencia_ventana(config: &AparienciaConfig) -> WindowBackgroundAppearance {
+fn apariencia_ventana(config: &AparienciaConfig) -> WindowBackgroundAppearance {
     if config.opacidad.es_opaca() {
         WindowBackgroundAppearance::Opaque
     } else {
@@ -77,18 +88,31 @@ pub(crate) fn apariencia_ventana(config: &AparienciaConfig) -> WindowBackgroundA
     }
 }
 
-pub(crate) fn aplicar_apariencia(config: &AparienciaConfig, cx: &mut App) {
-    aplicar_apariencia_en_ventana(config, None, cx);
-}
-
 pub(crate) fn aplicar_apariencia_en_ventana(
     config: &AparienciaConfig,
     ventana_activa: Option<&mut Window>,
     cx: &mut App,
 ) {
-    let catalogo = cx.global::<CatalogoApariencia>();
-    let config = catalogo.resolver(config);
-    let fondo = apariencia_ventana(&config);
+    let (tema, fondo) = {
+        let catalogo = cx.global::<CatalogoApariencia>();
+        let resuelta = catalogo.resolver(config);
+        let fondo = apariencia_ventana(&resuelta);
+        let tema = construir_tema(catalogo, &resuelta);
+        (tema, fondo)
+    };
+    let fondo_cambio = cx
+        .try_global::<FondoVentanaActivo>()
+        .is_none_or(|actual| actual.0 != fondo);
+
+    actualizar_ajuste_optico(tema.font_family.clone(), cx);
+    cx.set_global(FondoVentanaActivo(fondo));
+    instalar_tema(tema, cx);
+    if fondo_cambio {
+        aplicar_fondo_ventanas(fondo, ventana_activa, cx);
+    }
+}
+
+fn construir_tema(catalogo: &CatalogoApariencia, config: &AparienciaConfig) -> Theme {
     // Cada aplicación de apariencia parte del sistema, no de la anterior. Así un tema
     // parcial no hereda atributos de otro ni deja una fuente personalizada.
     let sistema = &catalogo.sistema;
@@ -98,10 +122,12 @@ pub(crate) fn aplicar_apariencia_en_ventana(
     }
     tema.font_family = config
         .fuente_ui
+        .clone()
         .map(Into::into)
         .unwrap_or_else(|| sistema.font_family.clone());
     tema.mono_font_family = config
         .fuente_mono
+        .clone()
         .map(Into::into)
         .unwrap_or_else(|| sistema.mono_font_family.clone());
     tema.font_size = px(config.tamano_fuente.pixeles());
@@ -110,15 +136,21 @@ pub(crate) fn aplicar_apariencia_en_ventana(
     tema.radius = px(radio);
     tema.radius_lg = px(grande);
     aplicar_opacidad_tema(&mut tema, config.opacidad);
-    let familia_ui = tema.font_family.clone();
-    let desplazamiento_em = fuentes::desplazamiento_optico_em(&familia_ui, cx);
+    tema
+}
+
+fn actualizar_ajuste_optico(familia: SharedString, cx: &mut App) {
+    if cx
+        .try_global::<AjusteOpticoFuenteUi>()
+        .is_some_and(|ajuste| ajuste.familia == familia)
+    {
+        return;
+    }
+    let desplazamiento_em = fuentes::desplazamiento_optico_em(&familia, cx);
     cx.set_global(AjusteOpticoFuenteUi {
-        familia: familia_ui,
+        familia,
         desplazamiento_em,
     });
-    cx.set_global(FondoVentanaActivo(fondo));
-    instalar_tema(tema, cx);
-    aplicar_fondo_ventanas(fondo, ventana_activa, cx);
 }
 
 /// Escala el alfa de las superficies del tema por capas para evitar doble composición
@@ -130,87 +162,30 @@ fn aplicar_opacidad_tema(tema: &mut Theme, opacidad: OpacidadVentana) {
 
     let factor_base = opacidad.factor();
     // Chrome y contenedores pintados encima de `Root`: tinte ligero para no opacar el blur.
-    let factor_chrome = factor_base * 0.35;
+    let factor_chrome = factor_base * FACTOR_CAPA_CHROME;
     // Superficies secundarias (cabeceras de tabla, tarjetas destacadas, grupos): contraste suave.
-    let factor_superficie = factor_base * 0.55;
+    let factor_superficie = factor_base * FACTOR_CAPA_SUPERFICIE;
 
-    escalar_token(
-        &mut tema.colors.background,
-        &mut tema.tokens.background,
-        factor_base,
-    );
-
-    escalar_token(
-        &mut tema.colors.sidebar,
-        &mut tema.tokens.sidebar,
+    escalar_campos!(tema, factor_base, [background]);
+    escalar_campos!(
+        tema,
         factor_chrome,
+        [sidebar, title_bar, status_bar, tab_bar, table, list]
     );
-    escalar_token(
-        &mut tema.colors.title_bar,
-        &mut tema.tokens.title_bar,
-        factor_chrome,
-    );
-    escalar_token(
-        &mut tema.colors.status_bar,
-        &mut tema.tokens.status_bar,
-        factor_chrome,
-    );
-    escalar_token(
-        &mut tema.colors.tab_bar,
-        &mut tema.tokens.tab_bar,
-        factor_chrome,
-    );
-    escalar_token(
-        &mut tema.colors.table,
-        &mut tema.tokens.table,
-        factor_chrome,
-    );
-    escalar_token(&mut tema.colors.list, &mut tema.tokens.list, factor_chrome);
-
-    escalar_token(
-        &mut tema.colors.secondary,
-        &mut tema.tokens.secondary,
+    escalar_campos!(
+        tema,
         factor_superficie,
-    );
-    escalar_token(
-        &mut tema.colors.muted,
-        &mut tema.tokens.muted,
-        factor_superficie,
-    );
-    escalar_token(
-        &mut tema.colors.group_box,
-        &mut tema.tokens.group_box,
-        factor_superficie,
-    );
-    escalar_token(
-        &mut tema.colors.tab_bar_segmented,
-        &mut tema.tokens.tab_bar_segmented,
-        factor_superficie,
-    );
-    escalar_token(
-        &mut tema.colors.table_head,
-        &mut tema.tokens.table_head,
-        factor_superficie,
-    );
-    escalar_token(
-        &mut tema.colors.table_even,
-        &mut tema.tokens.table_even,
-        factor_superficie,
-    );
-    escalar_token(
-        &mut tema.colors.table_foot,
-        &mut tema.tokens.table_foot,
-        factor_superficie,
-    );
-    escalar_token(
-        &mut tema.colors.list_even,
-        &mut tema.tokens.list_even,
-        factor_superficie,
-    );
-    escalar_token(
-        &mut tema.colors.list_head,
-        &mut tema.tokens.list_head,
-        factor_superficie,
+        [
+            secondary,
+            muted,
+            group_box,
+            tab_bar_segmented,
+            table_head,
+            table_even,
+            table_foot,
+            list_even,
+            list_head,
+        ]
     );
 }
 
@@ -256,7 +231,10 @@ fn instalar_tema(mut nuevo: Theme, cx: &mut App) {
 
 #[cfg(test)]
 mod tests {
-    use super::{apariencia_ventana, aplicar_apariencia, inicializar};
+    use super::{
+        apariencia_ventana, aplicar_apariencia_en_ventana, desplazamiento_optico_em,
+        establecer_desplazamiento_optico_prueba, fondo_ventana_actual, inicializar,
+    };
     use gfp_config::{AparienciaConfig, DirectorioApp, EfectoFondo, OpacidadVentana};
     use gpui_kit::component::theme::Theme;
     use gpui_kit::{TestAppContext, WindowBackgroundAppearance};
@@ -328,9 +306,16 @@ mod tests {
             efecto_fondo: EfectoFondo::Desenfoque,
             ..base.clone()
         };
-        cx.update(|cx| aplicar_apariencia(&translucida, cx));
+        cx.update(|cx| {
+            establecer_desplazamiento_optico_prueba(0.42, cx);
+            aplicar_apariencia_en_ventana(&translucida, None, cx);
+        });
 
         cx.read(|cx| {
+            assert_eq!(fondo_ventana_actual(cx), WindowBackgroundAppearance::Blurred);
+            // Sin cambio de familia UI se reutiliza el ajuste óptico en caché.
+            assert!((desplazamiento_optico_em(cx) - 0.42).abs() < f32::EPSILON);
+
             let t = Theme::global(cx);
             assert!((t.colors.background.a - bg_opaco.a * 0.70).abs() < 1e-4);
             assert_eq!(t.tokens.background.color, t.colors.background);
@@ -344,9 +329,10 @@ mod tests {
             assert_eq!(t.tokens.popover.color, popover_opaco);
         });
 
-        // Al volver a 100% se restauran los valores exactos del tema.
-        cx.update(|cx| aplicar_apariencia(&base, cx));
+        // Al volver a 100% se restauran los valores exactos del tema y el fondo opaco.
+        cx.update(|cx| aplicar_apariencia_en_ventana(&base, None, cx));
         cx.read(|cx| {
+            assert_eq!(fondo_ventana_actual(cx), WindowBackgroundAppearance::Opaque);
             let t = Theme::global(cx);
             assert_eq!(t.colors.background, bg_opaco);
             assert_eq!(t.tokens.background.color, bg_opaco);

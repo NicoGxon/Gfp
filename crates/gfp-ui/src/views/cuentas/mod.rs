@@ -134,7 +134,6 @@ fn render_tarjeta_cuenta(
     let icono = div()
         .p_2()
         .rounded(theme.radius)
-        .bg(theme.background)
         .border_1()
         .border_color(theme.border)
         .child(
