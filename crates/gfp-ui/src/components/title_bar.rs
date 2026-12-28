@@ -83,6 +83,16 @@ pub(crate) fn opciones_ventana_base(
     }
 }
 
+fn barra_titulo_base(cx: &App) -> TitleBar {
+    let theme = cx.theme();
+    // En ventanas translúcidas evitamos el degradado por defecto de `TitleBar`, que mezcla
+    // `title_bar` y `background` en RGBA no premultiplicado y puede invertir o agrisar el borde superior.
+    TitleBar::new()
+        .window_controls(false)
+        .w_full()
+        .when(theme.background.a < 1.0, |el| el.bg(theme.title_bar))
+}
+
 fn variante_boton_cerrar(cx: &App) -> ButtonCustomVariant {
     let theme = cx.theme();
     ButtonCustomVariant::new(cx)
@@ -142,9 +152,7 @@ pub(crate) fn barra_titulo_modal(
         (None, boton_cerrar)
     };
 
-    TitleBar::new()
-        .window_controls(false)
-        .w_full()
+    barra_titulo_base(cx)
         .h(altura)
         .px_4()
         .child(
@@ -487,9 +495,7 @@ impl RenderOnce for GfpTitleBar {
                 )
             });
 
-        TitleBar::new()
-            .window_controls(false)
-            .w_full()
+        barra_titulo_base(cx)
             .overflow_hidden()
             .h(altura)
             .pr_2()
