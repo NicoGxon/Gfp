@@ -12,6 +12,49 @@ use crate::format::{
     etiqueta_tipo_cuenta,
 };
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TonoSemantico {
+    Exito,
+    Peligro,
+    Aviso,
+    Info,
+}
+
+impl TonoSemantico {
+    pub fn color(self, cx: &App) -> Hsla {
+        let theme = cx.theme();
+        match self {
+            Self::Exito => theme.success,
+            Self::Peligro => theme.danger,
+            Self::Aviso => theme.warning,
+            Self::Info => theme.info,
+        }
+    }
+
+    pub fn tag(self) -> Tag {
+        match self {
+            Self::Exito => Tag::success(),
+            Self::Peligro => Tag::danger(),
+            Self::Aviso => Tag::warning(),
+            Self::Info => Tag::info(),
+        }
+    }
+}
+
+pub fn tono_flujo(flujo: &DireccionFlujo) -> TonoSemantico {
+    match flujo {
+        DireccionFlujo::Entrada => TonoSemantico::Exito,
+        DireccionFlujo::Salida => TonoSemantico::Peligro,
+    }
+}
+
+pub fn tono_estado(estado: &EstadoTransaccion) -> TonoSemantico {
+    match estado {
+        EstadoTransaccion::Completado => TonoSemantico::Exito,
+        EstadoTransaccion::Pendiente => TonoSemantico::Aviso,
+    }
+}
+
 pub fn icono_tipo_cuenta(tipo: &TipoCuenta) -> IconName {
     match tipo {
         TipoCuenta::Efectivo => IconName::Banknote,
@@ -26,28 +69,23 @@ pub fn tag_tipo_cuenta(tipo: &TipoCuenta) -> Tag {
 }
 
 pub fn tag_clasificacion(clasificacion: &ClasificacionTransaccion) -> Tag {
-    let tag = match clasificacion {
-        ClasificacionTransaccion::Ingreso => Tag::success(),
-        ClasificacionTransaccion::Gasto => Tag::danger(),
-        ClasificacionTransaccion::Transferencia => Tag::info(),
+    let tono = match clasificacion {
+        ClasificacionTransaccion::Ingreso => TonoSemantico::Exito,
+        ClasificacionTransaccion::Gasto => TonoSemantico::Peligro,
+        ClasificacionTransaccion::Transferencia => TonoSemantico::Info,
     };
-    tag.child(etiqueta_clasificacion(clasificacion))
+    tono.tag().child(etiqueta_clasificacion(clasificacion))
 }
 
 pub fn tag_flujo(flujo: &DireccionFlujo) -> Tag {
-    let tag = match flujo {
-        DireccionFlujo::Entrada => Tag::success(),
-        DireccionFlujo::Salida => Tag::danger(),
-    };
-    tag.child(etiqueta_flujo(flujo))
+    tono_flujo(flujo).tag().child(etiqueta_flujo(flujo))
 }
 
 pub fn tag_estado(estado: &EstadoTransaccion) -> Tag {
-    let tag = match estado {
-        EstadoTransaccion::Completado => Tag::success().outline(),
-        EstadoTransaccion::Pendiente => Tag::warning().outline(),
-    };
-    tag.child(etiqueta_estado(estado))
+    tono_estado(estado)
+        .tag()
+        .outline()
+        .child(etiqueta_estado(estado))
 }
 
 pub fn tag_estado_presupuesto(estado: EstadoEjecucionPresupuesto, flujo: &DireccionFlujo) -> Tag {
@@ -104,4 +142,25 @@ pub fn barra_progreso_presupuesto(
     };
 
     barra_progreso(porcentaje.unwrap_or(0.0), color, cx)
+}
+
+#[cfg(test)]
+mod tests {
+    use gfp_dominio::entidades::{DireccionFlujo, EstadoTransaccion};
+
+    use super::{TonoSemantico, tono_estado, tono_flujo};
+
+    #[test]
+    fn mapea_flujo_y_estado_a_tonos_semanticos() {
+        assert_eq!(tono_flujo(&DireccionFlujo::Salida), TonoSemantico::Peligro);
+        assert_eq!(tono_flujo(&DireccionFlujo::Entrada), TonoSemantico::Exito);
+        assert_eq!(
+            tono_estado(&EstadoTransaccion::Completado),
+            TonoSemantico::Exito
+        );
+        assert_eq!(
+            tono_estado(&EstadoTransaccion::Pendiente),
+            TonoSemantico::Aviso
+        );
+    }
 }

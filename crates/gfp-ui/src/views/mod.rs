@@ -1,5 +1,9 @@
-use gfp_dominio::entidades::{Moneda, Movimiento, NaiveDate, PeriodoMensual};
+use gfp_dominio::entidades::{DireccionFlujo, Moneda, Movimiento, NaiveDate, PeriodoMensual};
+use gpui_kit::assets::IconName;
+use gpui_kit::{Context, IntoElement, ParentElement, Styled};
 
+use crate::components::badges::tono_flujo;
+use crate::components::form::{segmentos, toggle_semantico};
 use crate::format::formatear_periodo;
 use crate::store::{AppStore, AppStoreEvent};
 
@@ -16,6 +20,43 @@ pub use cuentas::CuentasView;
 pub use movimientos::MovimientosView;
 pub use presupuesto::PresupuestoView;
 pub use resumen::{ResumenEvent, ResumenView};
+
+/// Control segmentado reutilizable para elegir entre Gasto (`Salida`) e Ingreso (`Entrada`).
+pub(super) fn selector_flujo<T: 'static>(
+    id_prefijo: &'static str,
+    actual: &DireccionFlujo,
+    elegir: fn(&mut T, DireccionFlujo, &mut Context<T>),
+    cx: &Context<T>,
+) -> impl IntoElement + use<T> {
+    let es_salida = *actual == DireccionFlujo::Salida;
+    let es_entrada = *actual == DireccionFlujo::Entrada;
+
+    segmentos(cx)
+        .child(
+            toggle_semantico(
+                (id_prefijo, 0usize),
+                "Gasto",
+                Some(IconName::ArrowUpRight),
+                tono_flujo(&DireccionFlujo::Salida),
+                es_salida,
+                cx,
+                cx.listener(move |this, _, _, cx| elegir(this, DireccionFlujo::Salida, cx)),
+            )
+            .flex_1(),
+        )
+        .child(
+            toggle_semantico(
+                (id_prefijo, 1usize),
+                "Ingreso",
+                Some(IconName::ArrowDownLeft),
+                tono_flujo(&DireccionFlujo::Entrada),
+                es_entrada,
+                cx,
+                cx.listener(move |this, _, _, cx| elegir(this, DireccionFlujo::Entrada, cx)),
+            )
+            .flex_1(),
+        )
+}
 
 /// Selección editable de una vista mensual (período y moneda opcional).
 /// Se separa de `FiltroMensual`, que siempre transporta una moneda ya resuelta y válida.

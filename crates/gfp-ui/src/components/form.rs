@@ -1,4 +1,3 @@
-use gfp_dominio::entidades::{DireccionFlujo, EstadoTransaccion};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants};
 use gpui_kit::component::{ActiveTheme, Selectable, StyledExt, h_flex, v_flex};
@@ -6,6 +5,7 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use crate::components::ButtonEtiquetaExt;
+use crate::components::badges::TonoSemantico;
 use crate::components::escala::{altura_maxima_menu, rem_seguro};
 
 /// La selección se identifica por su valor, no por el texto visible.
@@ -155,22 +155,18 @@ pub fn toggle_button(
 
 fn variante_toggle_color(base: Hsla, seleccionado: bool, cx: &App) -> ButtonCustomVariant {
     let theme = cx.theme();
-    let fondo_activo = if theme.is_dark() {
-        base.opacity(0.18)
+    let (alfa_activo, alfa_hover) = if theme.is_dark() {
+        (0.18, 0.24)
     } else {
-        base.opacity(0.14)
+        (0.14, 0.20)
     };
+    let fondo_activo = base.opacity(alfa_activo);
 
     if seleccionado {
-        let fondo_hover = if theme.is_dark() {
-            base.opacity(0.24)
-        } else {
-            base.opacity(0.20)
-        };
         ButtonCustomVariant::new(cx)
             .color(base)
             .foreground(base)
-            .hover(fondo_hover)
+            .hover(base.opacity(alfa_hover))
             .hover_foreground(base)
             .active(fondo_activo)
     } else {
@@ -183,40 +179,17 @@ fn variante_toggle_color(base: Hsla, seleccionado: bool, cx: &App) -> ButtonCust
     }
 }
 
-fn variante_toggle_flujo(
-    flujo: DireccionFlujo,
-    seleccionado: bool,
-    cx: &App,
-) -> ButtonCustomVariant {
-    let theme = cx.theme();
-    let base = match flujo {
-        DireccionFlujo::Salida => theme.danger,
-        DireccionFlujo::Entrada => theme.success,
-    };
-    variante_toggle_color(base, seleccionado, cx)
-}
-
-fn variante_toggle_estado(
-    estado: EstadoTransaccion,
-    seleccionado: bool,
-    cx: &App,
-) -> ButtonCustomVariant {
-    let theme = cx.theme();
-    let base = match estado {
-        EstadoTransaccion::Completado => theme.success,
-        EstadoTransaccion::Pendiente => theme.warning,
-    };
-    variante_toggle_color(base, seleccionado, cx)
-}
-
-fn toggle_semantico(
+/// Botón segmentado con semántica visual según [`TonoSemantico`].
+pub fn toggle_semantico(
     id: impl Into<ElementId>,
     etiqueta: impl Into<SharedString>,
     icono: Option<IconName>,
-    variante: ButtonCustomVariant,
+    tono: TonoSemantico,
     seleccionado: bool,
+    cx: &App,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Button {
+    let variante = variante_toggle_color(tono.color(cx), seleccionado, cx);
     Button::new(id)
         .outline()
         .custom(variante)
@@ -228,73 +201,39 @@ fn toggle_semantico(
         .on_click(on_click)
 }
 
-/// Botón segmentado con semántica visual de flujo (`Gasto` en peligro, `Ingreso` en éxito).
-pub fn toggle_flujo(
-    id: impl Into<ElementId>,
-    etiqueta: impl Into<SharedString>,
-    icono: Option<IconName>,
-    flujo: DireccionFlujo,
-    seleccionado: bool,
-    cx: &App,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> Button {
-    let variante = variante_toggle_flujo(flujo, seleccionado, cx);
-    toggle_semantico(id, etiqueta, icono, variante, seleccionado, on_click)
-}
-
-/// Botón segmentado con semántica visual de estado (`Completado` en éxito, `Pendiente` en aviso).
-pub fn toggle_estado(
-    id: impl Into<ElementId>,
-    etiqueta: impl Into<SharedString>,
-    icono: Option<IconName>,
-    estado: EstadoTransaccion,
-    seleccionado: bool,
-    cx: &App,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> Button {
-    let variante = variante_toggle_estado(estado, seleccionado, cx);
-    toggle_semantico(id, etiqueta, icono, variante, seleccionado, on_click)
-}
-
 #[cfg(test)]
 mod tests {
-    use gfp_dominio::entidades::{DireccionFlujo, EstadoTransaccion};
-
-    use super::{variante_toggle_estado, variante_toggle_flujo};
+    use super::variante_toggle_color;
+    use crate::components::badges::TonoSemantico;
 
     #[gpui_kit::test]
-    fn variante_toggle_flujo_distingue_gasto_ingreso_y_seleccion(
+    fn variante_toggle_color_distingue_tonos_y_estado_de_seleccion(
         cx: &mut gpui_kit::TestAppContext,
     ) {
         cx.update(gpui_kit::init);
         cx.read(|cx| {
-            let gasto_activo = variante_toggle_flujo(DireccionFlujo::Salida, true, cx);
-            let ingreso_activo = variante_toggle_flujo(DireccionFlujo::Entrada, true, cx);
-            let gasto_inactivo = variante_toggle_flujo(DireccionFlujo::Salida, false, cx);
-            let ingreso_inactivo = variante_toggle_flujo(DireccionFlujo::Entrada, false, cx);
+            let tonos = [
+                TonoSemantico::Exito,
+                TonoSemantico::Peligro,
+                TonoSemantico::Aviso,
+                TonoSemantico::Info,
+            ];
+            let activos: Vec<_> = tonos
+                .iter()
+                .map(|t| variante_toggle_color(t.color(cx), true, cx))
+                .collect();
+            let inactivos: Vec<_> = tonos
+                .iter()
+                .map(|t| variante_toggle_color(t.color(cx), false, cx))
+                .collect();
 
-            assert_ne!(gasto_activo, ingreso_activo);
-            assert_ne!(gasto_activo, gasto_inactivo);
-            assert_ne!(ingreso_activo, ingreso_inactivo);
-            assert_ne!(gasto_inactivo, ingreso_inactivo);
-        });
-    }
-
-    #[gpui_kit::test]
-    fn variante_toggle_estado_distingue_completado_pendiente_y_seleccion(
-        cx: &mut gpui_kit::TestAppContext,
-    ) {
-        cx.update(gpui_kit::init);
-        cx.read(|cx| {
-            let comp_activo = variante_toggle_estado(EstadoTransaccion::Completado, true, cx);
-            let pend_activo = variante_toggle_estado(EstadoTransaccion::Pendiente, true, cx);
-            let comp_inactivo = variante_toggle_estado(EstadoTransaccion::Completado, false, cx);
-            let pend_inactivo = variante_toggle_estado(EstadoTransaccion::Pendiente, false, cx);
-
-            assert_ne!(comp_activo, pend_activo);
-            assert_ne!(comp_activo, comp_inactivo);
-            assert_ne!(pend_activo, pend_inactivo);
-            assert_ne!(comp_inactivo, pend_inactivo);
+            for i in 0..tonos.len() {
+                assert_ne!(activos[i], inactivos[i]);
+                for j in (i + 1)..tonos.len() {
+                    assert_ne!(activos[i], activos[j]);
+                    assert_ne!(inactivos[i], inactivos[j]);
+                }
+            }
         });
     }
 }

@@ -1,12 +1,14 @@
 use super::campos::{CamposOperacion, etiqueta_cuenta};
 use crate::components::ButtonEtiquetaExt;
-use crate::components::form::{desplegable_opcional, fila_campos, segmentos};
+use crate::components::badges::tono_estado;
+use crate::components::form::{
+    desplegable_opcional, error_banner, fila_campos, form_field, segmentos, toggle_semantico,
+};
 use gfp_dominio::entidades::{
     Categoria, CategoriaId, ClasificacionTransaccion, Cuenta, CuentaId, Dinero, DireccionFlujo,
     EstadoTransaccion, Movimiento, MovimientoId, TipoCuenta,
 };
 use gfp_dominio::servicios::movimiento_servicio::SolicitudMovimiento;
-use gpui_kit::assets::IconName;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::{ActiveTheme, Disableable, v_flex};
@@ -17,11 +19,11 @@ use crate::components::dialogs::{
     ALTO_FORMULARIO, ANCHO_FORMULARIO, FormularioDialog, abrir_dialog_confirmar,
     abrir_dialog_formulario,
 };
-use crate::components::form::{error_banner, form_field, toggle_estado, toggle_flujo};
 use crate::format::{
     fecha_actual, formatear_dinero, formatear_monto_editable, parsear_cuotas_opcional,
 };
 use crate::store::AppStore;
+use crate::views::selector_flujo;
 
 pub struct MovimientoForm {
     store: Entity<AppStore>,
@@ -149,34 +151,7 @@ impl MovimientoForm {
     }
 
     fn render_selector_flujo(&self, cx: &Context<Self>) -> impl IntoElement {
-        let es_entrada = self.tipo == DireccionFlujo::Entrada;
-        let es_salida = self.tipo == DireccionFlujo::Salida;
-
-        segmentos(cx)
-            .child(
-                toggle_flujo(
-                    "mov-tipo-gasto",
-                    "Gasto",
-                    Some(IconName::ArrowUpRight),
-                    DireccionFlujo::Salida,
-                    es_salida,
-                    cx,
-                    cx.listener(|this, _, _, cx| this.cambiar_tipo(DireccionFlujo::Salida, cx)),
-                )
-                .flex_1(),
-            )
-            .child(
-                toggle_flujo(
-                    "mov-tipo-ingreso",
-                    "Ingreso",
-                    Some(IconName::ArrowDownLeft),
-                    DireccionFlujo::Entrada,
-                    es_entrada,
-                    cx,
-                    cx.listener(|this, _, _, cx| this.cambiar_tipo(DireccionFlujo::Entrada, cx)),
-                )
-                .flex_1(),
-            )
+        selector_flujo("mov-tipo", &self.tipo, Self::cambiar_tipo, cx)
     }
 
     fn render_selector_cuenta(&self, cx: &Context<Self>) -> AnyElement {
@@ -274,11 +249,11 @@ impl MovimientoForm {
 
         segmentos(cx)
             .child(
-                toggle_estado(
+                toggle_semantico(
                     "mov-est-completado",
                     "Completado",
                     None,
-                    EstadoTransaccion::Completado,
+                    tono_estado(&EstadoTransaccion::Completado),
                     completado,
                     cx,
                     cx.listener(|this, _, _, cx| {
@@ -289,11 +264,11 @@ impl MovimientoForm {
                 .flex_1(),
             )
             .child(
-                toggle_estado(
+                toggle_semantico(
                     "mov-est-pendiente",
                     "Pendiente",
                     None,
-                    EstadoTransaccion::Pendiente,
+                    tono_estado(&EstadoTransaccion::Pendiente),
                     pendiente,
                     cx,
                     cx.listener(|this, _, _, cx| {

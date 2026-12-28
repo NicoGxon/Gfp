@@ -1,5 +1,4 @@
 use gfp_dominio::entidades::{Categoria, CategoriaId, DireccionFlujo};
-use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::component::{ActiveTheme, StyledExt, h_flex, v_flex};
@@ -11,9 +10,10 @@ use crate::components::dialogs::{
     ALTO_COMPACTO, ANCHO_COMPACTO, FormularioDialog, abrir_dialog_confirmar,
     abrir_dialog_formulario,
 };
-use crate::components::form::{error_banner, form_field, segmentos, toggle_flujo};
+use crate::components::form::{error_banner, form_field};
 use crate::components::{EmptyState, RowActions};
 use crate::store::AppStore;
+use crate::views::selector_flujo;
 
 pub struct CategoriaForm {
     store: Entity<AppStore>,
@@ -88,45 +88,22 @@ impl FormularioDialog for CategoriaForm {
 
 impl Render for CategoriaForm {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let es_entrada = self.tipo == DireccionFlujo::Entrada;
-        let es_salida = self.tipo == DireccionFlujo::Salida;
-
         v_flex()
             .gap_3()
             .child(form_field("Nombre", Input::new(&self.nombre_input), cx))
             .child(form_field(
                 "Tipo de flujo",
-                segmentos(cx)
-                    .child(
-                        toggle_flujo(
-                            "cat-tipo-salida",
-                            "Gasto",
-                            Some(IconName::ArrowUpRight),
-                            DireccionFlujo::Salida,
-                            es_salida,
-                            cx,
-                            cx.listener(|this, _, _, cx| {
-                                this.tipo = DireccionFlujo::Salida;
-                                cx.notify();
-                            }),
-                        )
-                        .flex_1(),
-                    )
-                    .child(
-                        toggle_flujo(
-                            "cat-tipo-entrada",
-                            "Ingreso",
-                            Some(IconName::ArrowDownLeft),
-                            DireccionFlujo::Entrada,
-                            es_entrada,
-                            cx,
-                            cx.listener(|this, _, _, cx| {
-                                this.tipo = DireccionFlujo::Entrada;
-                                cx.notify();
-                            }),
-                        )
-                        .flex_1(),
-                    ),
+                selector_flujo(
+                    "cat-tipo",
+                    &self.tipo,
+                    |this, tipo, cx| {
+                        if this.tipo != tipo {
+                            this.tipo = tipo;
+                            cx.notify();
+                        }
+                    },
+                    cx,
+                ),
                 cx,
             ))
             .when_some(self.error.clone(), |el, err| {

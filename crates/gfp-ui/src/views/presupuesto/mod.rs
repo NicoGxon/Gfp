@@ -10,9 +10,10 @@ use gpui_kit::component::{ActiveTheme, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
+use crate::components::badges::tono_flujo;
 use crate::components::escala::sincronizar_por_ancho_util;
 use crate::components::filtros::{selector_moneda, selector_periodo};
-use crate::components::form::{error_banner, segmentos, toggle_button, toggle_flujo};
+use crate::components::form::{error_banner, segmentos, toggle_button, toggle_semantico};
 use crate::components::{ButtonEtiquetaExt, EmptyState, PageHeader, StatCard};
 use crate::format::{
     fecha_actual, formatear_diferencia_con_signo, formatear_dinero, formatear_periodo,
@@ -106,11 +107,11 @@ impl PresupuestoView {
                     .flex_1(),
                 )
                 .child(
-                    toggle_flujo(
+                    toggle_semantico(
                         "pres-filtro-gastos",
                         "Gastos",
                         None,
-                        DireccionFlujo::Salida,
+                        tono_flujo(&DireccionFlujo::Salida),
                         self.filtro_flujo == FiltroFlujo::Gastos,
                         cx,
                         cx.listener(|this, _, _, cx| {
@@ -121,11 +122,11 @@ impl PresupuestoView {
                     .flex_1(),
                 )
                 .child(
-                    toggle_flujo(
+                    toggle_semantico(
                         "pres-filtro-ingresos",
                         "Ingresos",
                         None,
-                        DireccionFlujo::Entrada,
+                        tono_flujo(&DireccionFlujo::Entrada),
                         self.filtro_flujo == FiltroFlujo::Ingresos,
                         cx,
                         cx.listener(|this, _, _, cx| {
