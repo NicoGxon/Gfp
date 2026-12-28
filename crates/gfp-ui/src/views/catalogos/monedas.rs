@@ -10,7 +10,7 @@ use crate::components::dialogs::{
     abrir_dialog_formulario,
 };
 use crate::components::form::{error_banner, form_field};
-use crate::components::{EmptyState, RowActions};
+use crate::components::{EmptyState, InputOpticoExt, RowActions};
 use crate::store::AppStore;
 
 pub struct MonedaForm {
@@ -99,7 +99,7 @@ impl FormularioDialog for MonedaForm {
 }
 
 impl Render for MonedaForm {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let editando = self.editar_codigo.is_some();
         let bloqueada = self.moneda_en_uso;
         let theme = cx.theme();
@@ -107,8 +107,20 @@ impl Render for MonedaForm {
         v_flex()
             .gap_3()
             .child(crate::components::form::fila_campos(
-                form_field("Código ISO", Input::new(&self.codigo_input).disabled(editando), cx),
-                form_field("Decimales (0 a 8)", Input::new(&self.decimales_input).disabled(bloqueada), cx),
+                form_field(
+                    "Código ISO",
+                    Input::new(&self.codigo_input)
+                        .disabled(editando)
+                        .centrado_optico(window, cx),
+                    cx,
+                ),
+                form_field(
+                    "Decimales (0 a 8)",
+                    Input::new(&self.decimales_input)
+                        .disabled(bloqueada)
+                        .centrado_optico(window, cx),
+                    cx,
+                ),
             ))
             .when(bloqueada, |el| {
                 el.child(

@@ -19,7 +19,9 @@ macro_rules! diferenciar_campos {
 ///   `colors.background` queda transparente para que `Theme::input_background()` en temas
 ///   claros no vuelva a componer el fondo sobre `Root` en botones `outline`, `Input`, `Checkbox` y `Radio`.
 /// - `popover` (desplegables y calendario) sigue la opacidad con un piso mínimo de legibilidad.
-/// - El resto de superficies, bordes y scrollbars se descomponen a su tinte diferencial de alfa mínimo.
+/// - `window_border` escala su alfa con la opacidad elegida porque `WindowBorder` lo pinta
+///   sobre el escritorio (fondo transparente), no sobre `Root`.
+/// - El resto de superficies, bordes internos y scrollbars se descomponen a su tinte diferencial de alfa mínimo.
 pub(super) fn aplicar_opacidad_tema(tema: &mut Theme, opacidad: OpacidadVentana) {
     if opacidad.es_opaca() {
         return;
@@ -40,6 +42,11 @@ pub(super) fn aplicar_opacidad_tema(tema: &mut Theme, opacidad: OpacidadVentana)
         &mut tema.colors.popover,
         &mut tema.tokens.popover,
         opacidad.factor().max(OPACIDAD_MIN_POPOVER),
+    );
+    escalar_token(
+        &mut tema.colors.window_border,
+        &mut tema.tokens.window_border,
+        opacidad.factor(),
     );
     diferenciar_campos!(
         tema,
@@ -81,7 +88,6 @@ pub(super) fn aplicar_opacidad_tema(tema: &mut Theme, opacidad: OpacidadVentana)
             title_bar_border,
             status_bar_border,
             table_row_border,
-            window_border,
             chart_grid,
         ]
     );
@@ -327,6 +333,11 @@ pub(super) mod tests {
                     (t.colors.popover.a - OPACIDAD_MIN_POPOVER).abs() < 1e-3,
                     "tema '{nombre}': popover debe respetar el piso de legibilidad ({})",
                     t.colors.popover.a
+                );
+                assert!(
+                    (t.colors.window_border.a - 0.75).abs() < 1e-3,
+                    "tema '{nombre}': window_border debe escalar su alfa con la opacidad ({})",
+                    t.colors.window_border.a
                 );
             });
 

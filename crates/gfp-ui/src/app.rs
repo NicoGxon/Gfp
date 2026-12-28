@@ -5,11 +5,12 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::sidebar::{
     Sidebar, SidebarGroup, SidebarItem, SidebarMenu, SidebarMenuItem,
 };
-use gpui_kit::component::{ActiveTheme, h_flex, v_flex, window_corner_radii};
+use gpui_kit::component::{ActiveTheme, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use crate::actualizador::ActualizadorApp;
+use crate::apariencia::radios_internos_ventana;
 use crate::components::GfpTitleBar;
 use crate::components::escala::{limite_en_viewport, rem_seguro};
 use crate::components::form::error_banner;
@@ -222,7 +223,7 @@ impl Render for GfpApp {
         let rem = rem_seguro(window.rem_size());
         let limite_sidebar = limite_en_viewport(window.viewport_size().width, 0.3, px(160.));
         let ancho_sidebar = rems(15.5).to_pixels(rem).min(limite_sidebar).max(px(1.));
-        let radios_ventana = window_corner_radii(window, cx);
+        let radios_ventana = radios_internos_ventana(window, cx);
         let sidebar = Sidebar::new("gfp-sidebar")
             .w(ancho_sidebar)
             .rounded_bl(radios_ventana.bottom_left)

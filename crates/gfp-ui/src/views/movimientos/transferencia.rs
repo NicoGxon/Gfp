@@ -9,6 +9,7 @@ use gpui_kit::component::{ActiveTheme, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
+use crate::components::InputOpticoExt;
 use crate::components::dialogs::{
     ALTO_FORMULARIO, ANCHO_FORMULARIO, FormularioDialog, abrir_dialog_formulario,
 };
@@ -382,10 +383,10 @@ impl Render for TransferenciaForm {
             .gap_3()
             .child(fila_campos(campo_origen, campo_destino))
             .when_some(selector_deuda, |el, selector| el.child(selector))
-            .child(self.operacion.fila_para_moneda(moneda_operacion, cx))
+            .child(self.operacion.fila_para_moneda(moneda_operacion, window, cx))
             .child(form_field(
                 "Descripción",
-                Input::new(&self.descripcion_input),
+                Input::new(&self.descripcion_input).centrado_optico(window, cx),
                 cx,
             ))
             .when_some(self.error.clone(), |el, err| {

@@ -11,7 +11,7 @@ use crate::components::dialogs::{
     abrir_dialog_formulario,
 };
 use crate::components::form::{error_banner, form_field};
-use crate::components::{EmptyState, RowActions};
+use crate::components::{EmptyState, InputOpticoExt, RowActions};
 use crate::store::AppStore;
 use crate::views::selector_flujo;
 
@@ -87,10 +87,14 @@ impl FormularioDialog for CategoriaForm {
 }
 
 impl Render for CategoriaForm {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         v_flex()
             .gap_3()
-            .child(form_field("Nombre", Input::new(&self.nombre_input), cx))
+            .child(form_field(
+                "Nombre",
+                Input::new(&self.nombre_input).centrado_optico(window, cx),
+                cx,
+            ))
             .child(form_field(
                 "Tipo de flujo",
                 selector_flujo(

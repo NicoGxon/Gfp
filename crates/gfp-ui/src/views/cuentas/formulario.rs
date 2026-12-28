@@ -4,6 +4,7 @@ use gpui_kit::component::{ActiveTheme, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
+use crate::components::InputOpticoExt;
 use crate::components::badges::icono_tipo_cuenta;
 use crate::components::dialogs::{
     ALTO_FORMULARIO, ANCHO_FORMULARIO, FormularioDialog, abrir_dialog_confirmar,
@@ -111,7 +112,7 @@ impl CuentaForm {
             }))
     }
 
-    fn render_campos_creacion(&self, cx: &Context<Self>) -> AnyElement {
+    fn render_campos_creacion(&self, window: &Window, cx: &Context<Self>) -> AnyElement {
         let selector_moneda = if self.monedas.is_empty() {
             error_banner(
                 "No hay monedas registradas. Crea una primero en Catálogos.",
@@ -144,7 +145,9 @@ impl CuentaForm {
             form_field("Moneda", selector_moneda, cx),
             form_field(
                 etiqueta_saldo,
-                Input::new(&self.saldo_input).text_right(),
+                Input::new(&self.saldo_input)
+                    .text_right()
+                    .centrado_optico(window, cx),
                 cx,
             ),
         )
@@ -223,16 +226,20 @@ impl FormularioDialog for CuentaForm {
 }
 
 impl Render for CuentaForm {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let detalle = if self.editar_id.is_some() {
             self.render_nota_edicion(cx)
         } else {
-            Some(self.render_campos_creacion(cx))
+            Some(self.render_campos_creacion(window, cx))
         };
 
         v_flex()
             .gap_3()
-            .child(form_field("Nombre", Input::new(&self.nombre_input), cx))
+            .child(form_field(
+                "Nombre",
+                Input::new(&self.nombre_input).centrado_optico(window, cx),
+                cx,
+            ))
             .child(form_field(
                 "Tipo de cuenta",
                 self.render_selector_tipo(cx),

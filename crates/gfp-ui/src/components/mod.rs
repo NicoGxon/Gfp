@@ -1,6 +1,7 @@
 pub mod badges;
 pub mod boton;
 pub mod dialogs;
+pub mod entrada;
 pub mod escala;
 pub mod fecha;
 pub mod filtros;
@@ -12,6 +13,7 @@ pub mod stat_card;
 pub mod title_bar;
 
 pub use boton::ButtonEtiquetaExt;
+pub use entrada::InputOpticoExt;
 pub use list::{EmptyState, RowActions};
 pub use page_header::PageHeader;
 pub use stat_card::StatCard;

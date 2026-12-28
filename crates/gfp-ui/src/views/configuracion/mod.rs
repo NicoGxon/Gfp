@@ -6,12 +6,13 @@ mod general;
 mod geometria;
 mod sesion;
 
+use gpui_kit::component::Sizable;
 use gpui_kit::component::group_box::GroupBoxVariant;
 use gpui_kit::component::setting::Settings;
-use gpui_kit::component::{Sizable, window_corner_radii};
 use gpui_kit::*;
 
 use crate::actualizador::ActualizadorApp;
+use crate::apariencia::radios_internos_ventana;
 use crate::apariencia::actualizar_catalogo;
 use crate::components::dialogs::{ContenidoModal, GrupoModal, Modal, enfocar_si_activo};
 use crate::store::AppStore;
@@ -52,7 +53,7 @@ pub fn abrir_dialog_configuracion(
 
                 ContenidoModal::new(move |window, cx| {
                     let geom = GeometriaConfiguracion::desde_ventana(window);
-                    let radios_ventana = window_corner_radii(window, cx);
+                    let radios_ventana = radios_internos_ventana(window, cx);
                     let estilo_sidebar =
                         StyleRefinement::default().rounded_bl(radios_ventana.bottom_left);
                     Settings::new("cfg-ajustes")

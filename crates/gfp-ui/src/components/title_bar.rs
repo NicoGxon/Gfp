@@ -10,7 +10,7 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use crate::VERSION_APP;
-use crate::apariencia::es_ventana_translucida;
+use crate::apariencia::{es_ventana_translucida, radios_internos_ventana};
 use crate::components::ButtonEtiquetaExt;
 use crate::components::escala::{acotar_seguro, rem_seguro};
 
@@ -84,13 +84,16 @@ pub(crate) fn opciones_ventana_base(
     }
 }
 
-fn barra_titulo_base(cx: &App) -> TitleBar {
+fn barra_titulo_base(window: &Window, cx: &App) -> TitleBar {
     let theme = cx.theme();
+    let radios = radios_internos_ventana(window, cx);
     // En ventanas translúcidas evitamos el degradado por defecto de `TitleBar`, que mezcla
     // `title_bar` y `background` en RGBA no premultiplicado y puede invertir o agrisar el borde superior.
     TitleBar::new()
         .window_controls(false)
         .w_full()
+        .rounded_tl(radios.top_left)
+        .rounded_tr(radios.top_right)
         .when(es_ventana_translucida(cx), |el| el.bg(theme.title_bar))
 }
 
@@ -153,7 +156,7 @@ pub(crate) fn barra_titulo_modal(
         (None, boton_cerrar)
     };
 
-    barra_titulo_base(cx)
+    barra_titulo_base(window, cx)
         .h(altura)
         .px_4()
         .child(
@@ -496,7 +499,7 @@ impl RenderOnce for GfpTitleBar {
                 )
             });
 
-        barra_titulo_base(cx)
+        barra_titulo_base(window, cx)
             .overflow_hidden()
             .h(altura)
             .pr_2()

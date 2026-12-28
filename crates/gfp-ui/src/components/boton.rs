@@ -2,7 +2,7 @@ use gpui_kit::component::Size;
 use gpui_kit::component::button::Button;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    App, IntoElement, ParentElement, Pixels, RenderOnce, SharedString, Styled, Window, div, px,
+    App, IntoElement, ParentElement, Pixels, RenderOnce, SharedString, Styled, Window, div,
 };
 
 use crate::apariencia;
@@ -83,12 +83,7 @@ fn escala_rem_boton(tamano: Size) -> f32 {
 }
 
 fn desplazamiento_en_pixeles(desplazamiento_em: f32, escala_rem: f32, rem_px: f32) -> Pixels {
-    let valor = desplazamiento_em * escala_rem * rem_px;
-    if valor.is_finite() && valor > 0.0 {
-        px(valor)
-    } else {
-        Pixels::ZERO
-    }
+    apariencia::desplazamiento_optico_px(desplazamiento_em, escala_rem * rem_px)
 }
 
 #[cfg(test)]
@@ -119,7 +114,7 @@ mod tests {
     #[gpui_kit::test]
     fn etiqueta_desplaza_texto_sin_alterar_altura_del_boton(cx: &mut gpui_kit::TestAppContext) {
         use gpui_kit::component::theme::Theme;
-        use gpui_kit::{Context, InteractiveElement, Render, VisualContext, size};
+        use gpui_kit::{Context, InteractiveElement, Render, VisualContext, px, size};
 
         use crate::test_support::dibujar;
 

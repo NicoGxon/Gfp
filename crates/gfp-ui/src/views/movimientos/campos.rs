@@ -6,6 +6,7 @@ use gpui_kit::component::{ActiveTheme, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
+use crate::components::InputOpticoExt;
 use crate::components::fecha::CampoFecha;
 use crate::components::form::{desplegable_opcional, form_field};
 use crate::components::money_input::campo_monto;
@@ -75,15 +76,20 @@ impl CamposOperacion {
         self.error_monto = None;
     }
 
-    pub fn fila_para_moneda(&self, moneda: Option<&Moneda>, cx: &App) -> impl IntoElement {
+    pub fn fila_para_moneda(
+        &self,
+        moneda: Option<&Moneda>,
+        window: &Window,
+        cx: &App,
+    ) -> impl IntoElement {
         let etiqueta_monto = match moneda {
             Some(m) => format!("Monto ({})", m.codigo),
             None => "Monto".to_string(),
         };
-        self.fila(etiqueta_monto, cx)
+        self.fila(etiqueta_monto, window, cx)
     }
 
-    fn fila(&self, etiqueta_monto: String, cx: &App) -> impl IntoElement {
+    fn fila(&self, etiqueta_monto: String, window: &Window, cx: &App) -> impl IntoElement {
         let columna = |control: AnyElement, error: Option<String>| {
             v_flex()
                 .flex_1()
@@ -99,7 +105,13 @@ impl CamposOperacion {
             self.fecha.clone(),
             cx,
         );
-        let monto = form_field(etiqueta_monto, Input::new(&self.monto).text_right(), cx);
+        let monto = form_field(
+            etiqueta_monto,
+            Input::new(&self.monto)
+                .text_right()
+                .centrado_optico(window, cx),
+            cx,
+        );
         h_flex()
             .items_start()
             .gap_3()
