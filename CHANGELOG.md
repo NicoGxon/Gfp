@@ -4,6 +4,23 @@ Todos los cambios relevantes de **GFP** se documentan en este archivo.
 
 El formato está basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
 
+## [0.2.2] - 2026-12-28
+
+### Añadido
+
+- **Semántica visual en formularios:** diferenciación mediante colores semánticos en los controles segmentados de flujo (Ingreso en éxito, Gasto en peligro) y estado de movimiento (Completado en éxito, Pendiente en advertencia), reservando el acento primario para la acción de confirmación.
+- **Selección explícita en creación de operaciones y presupuestos:** los formularios de nuevo movimiento, transferencia, operación de inversión y presupuesto inician con cuenta y categoría vacías (con placeholders claros) para evitar registros accidentales, preservando las preselecciones contextuales (edición, pago de deuda, inversión desde tarjeta o asignación desde presupuesto).
+- **Estilo de bordes aplicado a ventanas:** los estilos de bordes (`Cuadrado`, `Sutil`, `Estándar`, `Redondeado`) ahora sincronizan `window_radius` tanto en la ventana principal como en las ventanas modales nativas, con radios internos concéntricos (`max(0, window_radius − 1 px)`) en `Root`, `TitleBar` y `Sidebar`.
+
+### Corregido
+
+- **Contraste y translucidez en temas claros y oscuros:** descomposición diferencial de alfa mínimo para superficies, bordes internos, botones `outline`, inputs y carriles de scrollbar en ventanas translúcidas, evitando la doble composición sobre `Root` y preservando los acentos en todos los temas embebidos; los menús desplegables y popovers siguen la opacidad con un piso mínimo de legibilidad del 85% y `window_border` escala con la opacidad activa.
+- **Esquinas concéntricas y centrado óptico en inputs:** nuevo plugin `EsquinasVentanaConcentricas` en `Root` que evita rendijas en esquinas redondeadas con decoraciones de cliente, y nuevo componente `Entrada` que centra ópticamente el texto de una línea y compensa sus sufijos (como el selector de fecha) según las métricas reales de la fuente UI.
+
+### Cambiado
+
+- Refactorización modular de `apariencia` (`transparencia.rs`, `bordes.rs`, `fuentes.rs`), controles reutilizables (`Entrada`, `ButtonEtiquetaExt`, `toggle_semantico`, `selector_flujo`), helpers de formularios (`CamposOperacion`, `campo_cuenta_con_saldo`) y utilidades de pruebas, junto con actualización de la guía de diseño.
+
 ## [0.2.1] - 2026-12-26
 
 ### Añadido
