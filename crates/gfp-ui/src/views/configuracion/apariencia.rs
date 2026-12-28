@@ -79,7 +79,7 @@ pub(super) fn pagina(
                     |p| p.apariencia.estilo_bordes,
                     |p, v| p.apariencia.estilo_bordes = v,
                 )
-                .description("Forma de las esquinas en botones y paneles."),
+                .description("Forma de las esquinas en ventanas, botones y paneles."),
             abrir_carpeta("Temas personalizados", directorio.carpeta_themes())
                 .description("Carpeta para archivos de tema .json."),
         ],

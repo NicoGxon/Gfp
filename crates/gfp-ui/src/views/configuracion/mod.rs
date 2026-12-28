@@ -8,7 +8,7 @@ mod sesion;
 
 use gpui_kit::component::group_box::GroupBoxVariant;
 use gpui_kit::component::setting::Settings;
-use gpui_kit::component::Sizable;
+use gpui_kit::component::{Sizable, window_corner_radii};
 use gpui_kit::*;
 
 use crate::actualizador::ActualizadorApp;
@@ -50,11 +50,15 @@ pub fn abrir_dialog_configuracion(
                 ];
                 let confirmadores = campos.confirmadores();
 
-                ContenidoModal::new(move |window, _cx| {
+                ContenidoModal::new(move |window, cx| {
                     let geom = GeometriaConfiguracion::desde_ventana(window);
+                    let radios_ventana = window_corner_radii(window, cx);
+                    let estilo_sidebar =
+                        StyleRefinement::default().rounded_bl(radios_ventana.bottom_left);
                     Settings::new("cfg-ajustes")
                         .sidebar_width(geom.sidebar_ancho)
                         .sidebar_size_range(geom.sidebar_rango)
+                        .sidebar_style(&estilo_sidebar)
                         .with_group_variant(GroupBoxVariant::Outline)
                         .small()
                         .pages(paginas.clone())
@@ -105,6 +109,12 @@ mod tests {
         assert!(modal.debug_bounds("dialog-0").is_some());
         assert!(modal.debug_bounds("cfg-guardar").is_none());
         assert!(modal.debug_bounds("cfg-cancelar").is_none());
+        cx.read(|cx| {
+            assert_eq!(
+                Theme::global(cx).window_radius,
+                px(apariencia_inicial.estilo_bordes.radio_ventana_px())
+            );
+        });
 
         let selector = modal
             .debug_bounds("cfg-sel-Estilo de bordes")
@@ -127,7 +137,10 @@ mod tests {
                 .estilo_bordes,
             EstiloBordes::Cuadrado
         );
-        cx.read(|cx| assert_eq!(Theme::global(cx).radius, px(0.)));
+        cx.read(|cx| {
+            assert_eq!(Theme::global(cx).radius, px(0.));
+            assert_eq!(Theme::global(cx).window_radius, px(0.));
+        });
         assert_eq!(cx.windows().len(), 2);
 
         // Enter no debe cerrar la ventana cuando no hay acción de confirmación.
@@ -150,7 +163,10 @@ mod tests {
                 .estilo_bordes,
             EstiloBordes::Cuadrado
         );
-        cx.read(|cx| assert_eq!(Theme::global(cx).radius, px(0.)));
+        cx.read(|cx| {
+            assert_eq!(Theme::global(cx).radius, px(0.));
+            assert_eq!(Theme::global(cx).window_radius, px(0.));
+        });
     }
 
     #[gpui_kit::test]

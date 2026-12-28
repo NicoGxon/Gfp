@@ -135,6 +135,7 @@ fn construir_tema(catalogo: &CatalogoApariencia, config: &AparienciaConfig) -> T
     tema.notification.placement = gpui_kit::Anchor::TopCenter;
     tema.radius = px(radio);
     tema.radius_lg = px(grande);
+    tema.window_radius = px(config.estilo_bordes.radio_ventana_px());
     aplicar_opacidad_tema(&mut tema, config.opacidad);
     tema
 }
@@ -235,9 +236,9 @@ mod tests {
         apariencia_ventana, aplicar_apariencia_en_ventana, desplazamiento_optico_em,
         establecer_desplazamiento_optico_prueba, fondo_ventana_actual, inicializar,
     };
-    use gfp_config::{AparienciaConfig, DirectorioApp, EfectoFondo, OpacidadVentana};
+    use gfp_config::{AparienciaConfig, DirectorioApp, EfectoFondo, EstiloBordes, OpacidadVentana};
     use gpui_kit::component::theme::Theme;
-    use gpui_kit::{TestAppContext, WindowBackgroundAppearance};
+    use gpui_kit::{TestAppContext, WindowBackgroundAppearance, px};
     use tempfile::tempdir;
 
     #[test]
@@ -339,5 +340,30 @@ mod tests {
             assert_eq!(t.colors.sidebar, sidebar_opaco);
             assert_eq!(t.colors.secondary, sec_opaco);
         });
+    }
+
+    #[gpui_kit::test]
+    fn aplicar_apariencia_sincroniza_radios_de_componentes_y_ventana(cx: &mut TestAppContext) {
+        let tmp = tempdir().unwrap();
+        let dir = DirectorioApp::desde_raiz(tmp.path().to_path_buf()).unwrap();
+        let base = AparienciaConfig::default();
+
+        cx.update(gpui_kit::init);
+        cx.update(|cx| inicializar(&dir, &base, cx));
+
+        for estilo in EstiloBordes::TODOS {
+            let cfg = AparienciaConfig {
+                estilo_bordes: estilo,
+                ..base.clone()
+            };
+            cx.update(|cx| aplicar_apariencia_en_ventana(&cfg, None, cx));
+            cx.read(|cx| {
+                let (radio, grande) = estilo.radio_px();
+                let t = Theme::global(cx);
+                assert_eq!(t.radius, px(radio));
+                assert_eq!(t.radius_lg, px(grande));
+                assert_eq!(t.window_radius, px(estilo.radio_ventana_px()));
+            });
+        }
     }
 }
