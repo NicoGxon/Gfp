@@ -94,24 +94,6 @@ impl EstiloBordes {
             EstiloBordes::Redondeado => "Redondeado",
         }
     }
-
-    pub fn radio_px(self) -> (f32, f32) {
-        match self {
-            EstiloBordes::Cuadrado => (0.0, 0.0),
-            EstiloBordes::Sutil => (4.0, 6.0),
-            EstiloBordes::Estandar => (6.0, 8.0),
-            EstiloBordes::Redondeado => (12.0, 16.0),
-        }
-    }
-
-    pub fn radio_ventana_px(self) -> f32 {
-        match self {
-            EstiloBordes::Cuadrado => 0.0,
-            EstiloBordes::Sutil => 6.0,
-            EstiloBordes::Estandar => 10.0,
-            EstiloBordes::Redondeado => 14.0,
-        }
-    }
 }
 
 definir_entero_acotado! {
@@ -218,14 +200,8 @@ mod tests {
         assert!(desde_toml("-10").is_err());
         assert!(desde_toml("\"normal\"").is_err());
 
-        let mut radio_ventana_anterior = -1.0_f32;
         for estilo in EstiloBordes::TODOS {
             assert!(!estilo.etiqueta().is_empty());
-            let (menor, mayor) = estilo.radio_px();
-            assert!(menor <= mayor);
-            let ventana = estilo.radio_ventana_px();
-            assert!(ventana > radio_ventana_anterior);
-            radio_ventana_anterior = ventana;
 
             let cfg = AparienciaConfig {
                 estilo_bordes: estilo,
@@ -235,10 +211,6 @@ mod tests {
             let recargada: AparienciaConfig = toml::from_str(&texto).unwrap();
             assert_eq!(recargada.estilo_bordes, estilo);
         }
-        assert_eq!(EstiloBordes::Cuadrado.radio_ventana_px(), 0.0);
-        assert_eq!(EstiloBordes::Sutil.radio_ventana_px(), 6.0);
-        assert_eq!(EstiloBordes::Estandar.radio_ventana_px(), 10.0);
-        assert_eq!(EstiloBordes::Redondeado.radio_ventana_px(), 14.0);
     }
 
     #[test]

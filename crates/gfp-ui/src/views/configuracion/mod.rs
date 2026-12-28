@@ -112,7 +112,7 @@ mod tests {
         cx.read(|cx| {
             assert_eq!(
                 Theme::global(cx).window_radius,
-                px(apariencia_inicial.estilo_bordes.radio_ventana_px())
+                crate::apariencia::radios_bordes(apariencia_inicial.estilo_bordes).ventana
             );
         });
 

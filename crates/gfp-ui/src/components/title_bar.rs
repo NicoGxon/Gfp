@@ -10,6 +10,7 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use crate::VERSION_APP;
+use crate::apariencia::es_ventana_translucida;
 use crate::components::ButtonEtiquetaExt;
 use crate::components::escala::{acotar_seguro, rem_seguro};
 
@@ -90,7 +91,7 @@ fn barra_titulo_base(cx: &App) -> TitleBar {
     TitleBar::new()
         .window_controls(false)
         .w_full()
-        .when(theme.background.a < 1.0, |el| el.bg(theme.title_bar))
+        .when(es_ventana_translucida(cx), |el| el.bg(theme.title_bar))
 }
 
 fn variante_boton_cerrar(cx: &App) -> ButtonCustomVariant {
