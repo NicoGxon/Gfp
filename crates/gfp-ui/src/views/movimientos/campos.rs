@@ -1,12 +1,14 @@
 use chrono::NaiveDate;
 use gfp_config::{FormatoConfig, FormatoNumero};
-use gfp_dominio::entidades::{Cuenta, Moneda};
+use gfp_dominio::entidades::{Cuenta, CuentaId, Moneda};
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::{ActiveTheme, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
-use crate::components::{fecha::CampoFecha, form::form_field, money_input::campo_monto};
+use crate::components::fecha::CampoFecha;
+use crate::components::form::{desplegable_opcional, form_field};
+use crate::components::money_input::campo_monto;
 use crate::format::{formatear_dinero, parsear_monto};
 
 /// Los formularios de movimientos, transferencias e inversiones comparten
@@ -106,11 +108,54 @@ impl CamposOperacion {
     }
 }
 
-pub(super) fn etiqueta_cuenta(cuenta: &Cuenta) -> String {
+pub(super) fn buscar_cuenta(cuentas: &[Cuenta], id: Option<CuentaId>) -> Option<&Cuenta> {
+    let id = id?;
+    cuentas.iter().find(|c| c.id == id)
+}
+
+pub(super) fn opciones_cuentas<'a>(
+    cuentas: impl IntoIterator<Item = &'a Cuenta>,
+) -> Vec<(CuentaId, String)> {
+    cuentas
+        .into_iter()
+        .map(|c| (c.id, etiqueta_cuenta(c)))
+        .collect()
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn campo_cuenta_con_saldo<T: 'static>(
+    id: &'static str,
+    etiqueta: &'static str,
+    placeholder: &'static str,
+    opciones: Vec<(CuentaId, String)>,
+    actual: Option<&Cuenta>,
+    formato: FormatoNumero,
+    elegir: fn(&mut T, CuentaId),
+    cx: &Context<T>,
+) -> AnyElement {
+    v_flex()
+        .gap_1()
+        .child(form_field(
+            etiqueta,
+            desplegable_opcional(
+                id,
+                placeholder,
+                opciones,
+                actual.map(|c| c.id),
+                elegir,
+                cx,
+            ),
+            cx,
+        ))
+        .when_some(actual, |el, c| el.child(texto_saldo_cuenta(c, formato, cx)))
+        .into_any_element()
+}
+
+fn etiqueta_cuenta(cuenta: &Cuenta) -> String {
     format!("{} ({})", cuenta.nombre, cuenta.moneda.codigo)
 }
 
-pub(super) fn texto_saldo_cuenta(cuenta: &Cuenta, formato: FormatoNumero, cx: &App) -> Div {
+fn texto_saldo_cuenta(cuenta: &Cuenta, formato: FormatoNumero, cx: &App) -> Div {
     div()
         .text_sm()
         .text_color(cx.theme().muted_foreground)

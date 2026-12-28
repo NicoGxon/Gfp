@@ -1,4 +1,6 @@
-use super::campos::{CamposOperacion, etiqueta_cuenta, texto_saldo_cuenta};
+use super::campos::{
+    CamposOperacion, buscar_cuenta, campo_cuenta_con_saldo, opciones_cuentas,
+};
 use gfp_config::FormatoNumero;
 use gfp_dominio::entidades::{Cuenta, CuentaId, Moneda};
 use gfp_dominio::servicios::transferencia_servicio::SolicitudTransferencia;
@@ -11,9 +13,7 @@ use gpui_kit::*;
 use crate::components::dialogs::{
     ALTO_FORMULARIO, ANCHO_FORMULARIO, FormularioDialog, abrir_dialog_formulario,
 };
-use crate::components::form::{
-    desplegable_opcional, error_banner, fila_campos, form_field, segmentos, toggle_button,
-};
+use crate::components::form::{error_banner, fila_campos, form_field, segmentos, toggle_button};
 use crate::format::{fecha_actual, formatear_dinero};
 use crate::store::AppStore;
 
@@ -56,8 +56,8 @@ impl InversionForm {
             (inversiones, liquidas, s.configuracion().formato.clone())
         };
 
-        let inversion_id = cuenta_inversion_inicial
-            .and_then(|id| cuentas_inversion.iter().find(|c| c.id == id).map(|c| c.id));
+        let inversion_id =
+            buscar_cuenta(&cuentas_inversion, cuenta_inversion_inicial).map(|c| c.id);
 
         let operacion =
             CamposOperacion::new(fecha_actual(), String::new(), formato_cfg, window, cx);
@@ -81,8 +81,7 @@ impl InversionForm {
     }
 
     fn cuenta_inversion_actual(&self) -> Option<&Cuenta> {
-        let id = self.inversion_id?;
-        self.cuentas_inversion.iter().find(|c| c.id == id)
+        buscar_cuenta(&self.cuentas_inversion, self.inversion_id)
     }
 
     fn cuentas_liquidas_compatibles<'a>(
@@ -95,8 +94,7 @@ impl InversionForm {
     }
 
     fn cuenta_liquida_actual(&self) -> Option<&Cuenta> {
-        let id = self.liquida_id?;
-        let liquida = self.cuentas_liquidas.iter().find(|c| c.id == id)?;
+        let liquida = buscar_cuenta(&self.cuentas_liquidas, self.liquida_id)?;
         match self.cuenta_inversion_actual() {
             Some(inv) if !liquida.misma_moneda(&inv.moneda) => None,
             _ => Some(liquida),
@@ -112,6 +110,14 @@ impl InversionForm {
             self.liquida_id = None;
         }
         self.operacion.limpiar_errores();
+        self.error = None;
+    }
+
+    fn seleccionar_liquida(&mut self, nuevo_id: CuentaId) {
+        if self.liquida_id != Some(nuevo_id) {
+            self.liquida_id = Some(nuevo_id);
+            self.operacion.limpiar_errores();
+        }
         self.error = None;
     }
 
@@ -159,28 +165,16 @@ impl InversionForm {
         formato: FormatoNumero,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let opciones = self
-            .cuentas_inversion
-            .iter()
-            .map(|c| (c.id, etiqueta_cuenta(c)))
-            .collect();
-
-        v_flex()
-            .gap_1()
-            .child(form_field(
-                etiqueta,
-                desplegable_opcional(
-                    "inv-cuenta-inversion",
-                    "Seleccionar inversión…",
-                    opciones,
-                    actual.map(|c| c.id),
-                    |this: &mut Self, id| this.seleccionar_inversion(id),
-                    cx,
-                ),
-                cx,
-            ))
-            .when_some(actual, |el, c| el.child(texto_saldo_cuenta(c, formato, cx)))
-            .into_any_element()
+        campo_cuenta_con_saldo(
+            "inv-cuenta-inversion",
+            etiqueta,
+            "Seleccionar inversión…",
+            opciones_cuentas(&self.cuentas_inversion),
+            actual,
+            formato,
+            Self::seleccionar_inversion,
+            cx,
+        )
     }
 
     fn render_campo_liquida(
@@ -191,16 +185,9 @@ impl InversionForm {
         formato: FormatoNumero,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let opciones: Vec<(CuentaId, String)> = match inv {
-            Some(inv) => self
-                .cuentas_liquidas_compatibles(&inv.moneda)
-                .map(|c| (c.id, etiqueta_cuenta(c)))
-                .collect(),
-            None => self
-                .cuentas_liquidas
-                .iter()
-                .map(|c| (c.id, etiqueta_cuenta(c)))
-                .collect(),
+        let opciones = match inv {
+            Some(inv) => opciones_cuentas(self.cuentas_liquidas_compatibles(&inv.moneda)),
+            None => opciones_cuentas(&self.cuentas_liquidas),
         };
 
         if opciones.is_empty() {
@@ -214,36 +201,27 @@ impl InversionForm {
             return form_field(etiqueta, error_banner(mensaje, cx), cx).into_any_element();
         }
 
-        v_flex()
-            .gap_1()
-            .child(form_field(
-                etiqueta,
-                desplegable_opcional(
-                    "inv-cuenta-liquida",
-                    "Seleccionar cuenta…",
-                    opciones,
-                    actual.map(|c| c.id),
-                    |this: &mut Self, id| {
-                        this.liquida_id = Some(id);
-                        this.error = None;
-                    },
-                    cx,
-                ),
-                cx,
-            ))
-            .when_some(actual, |el, c| el.child(texto_saldo_cuenta(c, formato, cx)))
-            .into_any_element()
+        campo_cuenta_con_saldo(
+            "inv-cuenta-liquida",
+            etiqueta,
+            "Seleccionar cuenta…",
+            opciones,
+            actual,
+            formato,
+            Self::seleccionar_liquida,
+            cx,
+        )
     }
 }
 
 impl FormularioDialog for InversionForm {
     fn guardar(&mut self, cx: &mut Context<Self>) -> Result<String, String> {
+        self.operacion.limpiar_errores();
+
         if self.cuentas_inversion.is_empty() {
-            self.operacion.limpiar_errores();
             return Err("Registra una cuenta de inversión para realizar esta operación.".into());
         }
         let Some(inversion) = self.cuenta_inversion_actual().cloned() else {
-            self.operacion.limpiar_errores();
             return Err("Debes seleccionar una cuenta de inversión.".into());
         };
         if self
@@ -251,14 +229,12 @@ impl FormularioDialog for InversionForm {
             .next()
             .is_none()
         {
-            self.operacion.limpiar_errores();
             return Err(format!(
                 "Registra una cuenta de Banco o Efectivo en {} para operar con «{}».",
                 inversion.moneda.codigo, inversion.nombre
             ));
         }
         let Some(liquida) = self.cuenta_liquida_actual().cloned() else {
-            self.operacion.limpiar_errores();
             let rol = match self.modo {
                 ModoInversion::Aportar => "de origen",
                 ModoInversion::Retirar => "de destino",

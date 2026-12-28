@@ -1,4 +1,4 @@
-use super::campos::{CamposOperacion, etiqueta_cuenta};
+use super::campos::{CamposOperacion, buscar_cuenta, opciones_cuentas};
 use crate::components::ButtonEtiquetaExt;
 use crate::components::badges::tono_estado;
 use crate::components::form::{
@@ -60,12 +60,17 @@ impl MovimientoForm {
         let editar_id = inicial.map(|m| m.id);
         let es_transferencia =
             inicial.is_some_and(|m| m.transaccion == ClasificacionTransaccion::Transferencia);
-        let cuenta_id = inicial
-            .and_then(|m| cuentas.iter().find(|c| c.id == m.cuenta_id).map(|c| c.id));
+        let cuenta_id = buscar_cuenta(&cuentas, inicial.map(|m| m.cuenta_id)).map(|c| c.id);
         let tipo = inicial
             .map(|m| m.tipo.clone())
             .unwrap_or(DireccionFlujo::Salida);
-        let categoria_id = inicial.and_then(|m| m.categoria_id);
+        let categoria_id = if es_transferencia {
+            None
+        } else {
+            inicial
+                .and_then(|m| m.categoria_id)
+                .filter(|id| categorias.iter().any(|c| c.id == *id && c.tipo == tipo))
+        };
         let estado = inicial
             .map(|m| m.estado.clone())
             .unwrap_or(EstadoTransaccion::Completado);
@@ -125,12 +130,26 @@ impl MovimientoForm {
     }
 
     fn cuenta_actual(&self) -> Option<&Cuenta> {
-        let id = self.cuenta_id?;
-        self.cuentas.iter().find(|c| c.id == id)
+        buscar_cuenta(&self.cuentas, self.cuenta_id)
     }
 
     fn categorias_para_flujo(&self) -> impl Iterator<Item = &Categoria> {
         self.categorias.iter().filter(|cat| cat.tipo == self.tipo)
+    }
+
+    fn etiqueta_flujo_plural(&self) -> &'static str {
+        match self.tipo {
+            DireccionFlujo::Salida => "gastos",
+            DireccionFlujo::Entrada => "ingresos",
+        }
+    }
+
+    fn seleccionar_cuenta(&mut self, id: CuentaId) {
+        if self.cuenta_id != Some(id) {
+            self.cuenta_id = Some(id);
+            self.operacion.limpiar_errores();
+        }
+        self.error = None;
     }
 
     fn admite_cuotas(&self) -> bool {
@@ -163,20 +182,12 @@ impl MovimientoForm {
             .into_any_element();
         }
 
-        let opciones = self
-            .cuentas
-            .iter()
-            .map(|cuenta| (cuenta.id, etiqueta_cuenta(cuenta)))
-            .collect();
         desplegable_opcional(
             "mov-cuenta",
             "Seleccionar cuenta…",
-            opciones,
+            opciones_cuentas(&self.cuentas),
             self.cuenta_id,
-            |this, id| {
-                this.cuenta_id = Some(id);
-                this.error = None;
-            },
+            Self::seleccionar_cuenta,
             cx,
         )
         .into_any_element()
@@ -197,12 +208,11 @@ impl MovimientoForm {
             .map(|cat| (cat.id, cat.nombre.clone()))
             .collect();
         if opciones.is_empty() {
-            let flujo = match self.tipo {
-                DireccionFlujo::Salida => "gastos",
-                DireccionFlujo::Entrada => "ingresos",
-            };
             return error_banner(
-                format!("No hay categorías de {flujo}. Crea una primero en Catálogos."),
+                format!(
+                    "No hay categorías de {}. Crea una primero en Catálogos.",
+                    self.etiqueta_flujo_plural()
+                ),
                 cx,
             )
             .into_any_element();
@@ -283,27 +293,22 @@ impl MovimientoForm {
 
 impl FormularioDialog for MovimientoForm {
     fn guardar(&mut self, cx: &mut Context<Self>) -> Result<String, String> {
+        self.operacion.limpiar_errores();
+
         if self.cuentas.is_empty() {
-            self.operacion.limpiar_errores();
             return Err("Primero debes crear al menos una cuenta.".to_string());
         }
         let Some(cuenta) = self.cuenta_actual().cloned() else {
-            self.operacion.limpiar_errores();
             return Err("Debes seleccionar una cuenta.".to_string());
         };
         if !self.es_transferencia {
             if self.categorias_para_flujo().next().is_none() {
-                self.operacion.limpiar_errores();
-                let flujo = match self.tipo {
-                    DireccionFlujo::Salida => "gastos",
-                    DireccionFlujo::Entrada => "ingresos",
-                };
                 return Err(format!(
-                    "Primero debes crear al menos una categoría de {flujo} en Catálogos."
+                    "Primero debes crear al menos una categoría de {} en Catálogos.",
+                    self.etiqueta_flujo_plural()
                 ));
             }
             if self.categoria_id.is_none() {
-                self.operacion.limpiar_errores();
                 return Err("Debes seleccionar una categoría.".to_string());
             }
         }

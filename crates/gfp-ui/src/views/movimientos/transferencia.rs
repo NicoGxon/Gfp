@@ -1,4 +1,6 @@
-use super::campos::{CamposOperacion, etiqueta_cuenta, texto_saldo_cuenta};
+use super::campos::{
+    CamposOperacion, buscar_cuenta, campo_cuenta_con_saldo, opciones_cuentas,
+};
 use gfp_config::FormatoNumero;
 use gfp_dominio::entidades::{Cuenta, CuentaId, Movimiento, MovimientoId, ProgresoDeuda, TipoCuenta};
 use gfp_dominio::servicios::transferencia_servicio::SolicitudTransferencia;
@@ -10,9 +12,7 @@ use gpui_kit::*;
 use crate::components::dialogs::{
     ALTO_FORMULARIO, ANCHO_FORMULARIO, FormularioDialog, abrir_dialog_formulario,
 };
-use crate::components::form::{
-    desplegable, desplegable_opcional, error_banner, fila_campos, form_field,
-};
+use crate::components::form::{desplegable, error_banner, fila_campos, form_field};
 use crate::format::{
     etiqueta_conteo_pagos, fecha_actual, formatear_dinero, formatear_monto_editable,
     sugerir_descripcion_pago,
@@ -48,10 +48,7 @@ impl TransferenciaForm {
             let formato_cfg = s.configuracion().formato.clone();
 
             if let Some(deuda) = deuda_inicial {
-                let destino_id = cuentas
-                    .iter()
-                    .find(|c| c.id == deuda.cuenta_id)
-                    .map(|c| c.id);
+                let destino_id = buscar_cuenta(&cuentas, Some(deuda.cuenta_id)).map(|c| c.id);
                 let progreso = s.progreso_deuda(deuda);
                 let (monto_str, desc_str) =
                     sugerencia_pago_deuda(deuda, progreso, formato_cfg.formato_numero);
@@ -100,13 +97,29 @@ impl TransferenciaForm {
     }
 
     fn cuenta_origen(&self) -> Option<&Cuenta> {
-        let id = self.origen_id?;
-        self.cuentas.iter().find(|c| c.id == id)
+        buscar_cuenta(&self.cuentas, self.origen_id)
     }
 
     fn cuenta_destino(&self) -> Option<&Cuenta> {
-        let id = self.destino_id?;
-        self.cuentas.iter().find(|c| c.id == id)
+        buscar_cuenta(&self.cuentas, self.destino_id)
+    }
+
+    fn seleccionar_origen(&mut self, id: CuentaId) {
+        if self.origen_id != Some(id) {
+            self.origen_id = Some(id);
+            self.operacion.limpiar_errores();
+        }
+        self.error = None;
+    }
+
+    fn seleccionar_destino(&mut self, id: CuentaId) {
+        if self.destino_id != Some(id) {
+            self.destino_id = Some(id);
+            self.deuda_id = None;
+            self.pendiente_prellenar = None;
+            self.operacion.limpiar_errores();
+        }
+        self.error = None;
     }
 
     fn aplicar_prellenado_deuda(
@@ -136,48 +149,6 @@ impl TransferenciaForm {
                 });
             }
         }
-    }
-
-    fn render_selector_cuentas(
-        &self,
-        id_prefix: &'static str,
-        seleccionada: Option<CuentaId>,
-        es_origen: bool,
-        cx: &Context<Self>,
-    ) -> AnyElement {
-        let opciones = self
-            .cuentas
-            .iter()
-            .map(|cuenta| (cuenta.id, etiqueta_cuenta(cuenta)))
-            .collect();
-        let placeholder = if es_origen {
-            "Seleccionar origen…"
-        } else {
-            "Seleccionar destino…"
-        };
-        desplegable_opcional(
-            id_prefix,
-            placeholder,
-            opciones,
-            seleccionada,
-            if es_origen {
-                |this: &mut Self, id| {
-                    this.origen_id = Some(id);
-                    this.error = None;
-                }
-            } else {
-                |this: &mut Self, id| {
-                    if this.destino_id != Some(id) {
-                        this.destino_id = Some(id);
-                        this.deuda_id = None;
-                        this.pendiente_prellenar = None;
-                    }
-                    this.error = None;
-                }
-            },
-            cx,
-        )
-        .into_any_element()
     }
 
     fn render_selector_deuda(&self, destino: &Cuenta, cx: &Context<Self>) -> Option<AnyElement> {
@@ -305,25 +276,22 @@ fn formatear_ayuda_deuda(
 
 impl FormularioDialog for TransferenciaForm {
     fn guardar(&mut self, cx: &mut Context<Self>) -> Result<String, String> {
+        self.operacion.limpiar_errores();
+
         if self.cuentas.len() < 2 {
-            self.operacion.limpiar_errores();
             return Err("Necesitas al menos 2 cuentas operativas registradas.".to_string());
         }
         let Some(origen) = self.cuenta_origen().cloned() else {
-            self.operacion.limpiar_errores();
             return Err("Debes seleccionar una cuenta de origen.".to_string());
         };
         let Some(destino) = self.cuenta_destino().cloned() else {
-            self.operacion.limpiar_errores();
             return Err("Debes seleccionar una cuenta de destino.".to_string());
         };
 
         if origen.id == destino.id {
-            self.operacion.limpiar_errores();
             return Err("Elige una cuenta de destino distinta de la de origen.".into());
         }
         if !origen.misma_moneda(&destino.moneda) {
-            self.operacion.limpiar_errores();
             return Err("Las cuentas deben tener la misma moneda.".into());
         }
 
@@ -389,30 +357,30 @@ impl Render for TransferenciaForm {
         let moneda_operacion = origen.or(destino).map(|c| &c.moneda);
         let selector_deuda = destino.and_then(|d| self.render_selector_deuda(d, cx));
 
+        let campo_origen = campo_cuenta_con_saldo(
+            "trf-origen",
+            "Cuenta de origen",
+            "Seleccionar origen…",
+            opciones_cuentas(&self.cuentas),
+            origen,
+            formato,
+            Self::seleccionar_origen,
+            cx,
+        );
+        let campo_destino = campo_cuenta_con_saldo(
+            "trf-destino",
+            "Cuenta de destino",
+            "Seleccionar destino…",
+            opciones_cuentas(&self.cuentas),
+            destino,
+            formato,
+            Self::seleccionar_destino,
+            cx,
+        );
+
         v_flex()
             .gap_3()
-            .child(fila_campos(
-                v_flex()
-                    .gap_1()
-                    .child(form_field(
-                        "Cuenta de origen",
-                        self.render_selector_cuentas("trf-origen", self.origen_id, true, cx),
-                        cx,
-                    ))
-                    .when_some(origen, |el, c| {
-                        el.child(texto_saldo_cuenta(c, formato, cx))
-                    }),
-                v_flex()
-                    .gap_1()
-                    .child(form_field(
-                        "Cuenta de destino",
-                        self.render_selector_cuentas("trf-destino", self.destino_id, false, cx),
-                        cx,
-                    ))
-                    .when_some(destino, |el, c| {
-                        el.child(texto_saldo_cuenta(c, formato, cx))
-                    }),
-            ))
+            .child(fila_campos(campo_origen, campo_destino))
             .when_some(selector_deuda, |el, selector| el.child(selector))
             .child(self.operacion.fila_para_moneda(moneda_operacion, cx))
             .child(form_field(

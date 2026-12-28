@@ -103,14 +103,31 @@ impl PresupuestoForm {
 
 impl FormularioDialog for PresupuestoForm {
     fn guardar(&mut self, cx: &mut Context<Self>) -> Result<String, String> {
-        if self.editar_id.is_none() {
-            if self.categorias.is_empty() {
-                return Err("Primero debes crear al menos una categoría en Catálogos.".to_string());
-            }
-            if self.categoria_id.is_none() {
-                return Err("Debes seleccionar una categoría.".to_string());
-            }
+        enum OperacionPresupuesto {
+            Editar { id: PresupuestoId, nombre_cat: String },
+            Crear(Categoria),
         }
+
+        let operacion = match self.editar_id {
+            Some(id) => OperacionPresupuesto::Editar {
+                id,
+                nombre_cat: self
+                    .categoria_actual()
+                    .map(|c| c.nombre.clone())
+                    .unwrap_or_else(|| "la categoría".to_string()),
+            },
+            None => {
+                if self.categorias.is_empty() {
+                    return Err(
+                        "Primero debes crear al menos una categoría en Catálogos.".to_string(),
+                    );
+                }
+                let Some(categoria) = self.categoria_actual().cloned() else {
+                    return Err("Debes seleccionar una categoría.".to_string());
+                };
+                OperacionPresupuesto::Crear(categoria)
+            }
+        };
 
         let formato = self.store.read(cx).formato_numero();
         let texto_monto = self.monto_input.read(cx).value();
@@ -120,12 +137,8 @@ impl FormularioDialog for PresupuestoForm {
             return Err("El monto presupuestado debe ser mayor que cero.".to_string());
         }
 
-        if let Some(id) = self.editar_id {
-            let nombre_cat = self
-                .categoria_actual()
-                .map(|c| c.nombre.clone())
-                .unwrap_or_else(|| "la categoría".to_string());
-            return self
+        match operacion {
+            OperacionPresupuesto::Editar { id, nombre_cat } => self
                 .store
                 .update(cx, |s, cx| s.actualizar_presupuesto(id, monto, cx))
                 .map(|p| {
@@ -135,54 +148,45 @@ impl FormularioDialog for PresupuestoForm {
                         formatear_dinero(p.monto.monto, &p.monto.moneda, formato)
                     )
                 })
-                .map_err(|err| err.to_string());
+                .map_err(|err| err.to_string()),
+            OperacionPresupuesto::Crear(categoria) => {
+                let ya_existia = self.presupuesto_existente_para_seleccion(cx).is_some();
+                let periodo = self.periodo;
+                let codigo_moneda = self.moneda.codigo.clone();
+
+                self.store
+                    .update(cx, |s, cx| {
+                        s.definir_presupuesto(
+                            SolicitudPresupuesto {
+                                periodo,
+                                categoria_id: categoria.id,
+                                codigo_moneda,
+                                monto,
+                            },
+                            cx,
+                        )
+                    })
+                    .map(|p| {
+                        let importe = formatear_dinero(p.monto.monto, &p.monto.moneda, formato);
+                        if ya_existia {
+                            format!(
+                                "Presupuesto de '{}' actualizado a {} para {}.",
+                                categoria.nombre,
+                                importe,
+                                formatear_periodo(periodo)
+                            )
+                        } else {
+                            format!(
+                                "Presupuesto de '{}' asignado en {} para {}.",
+                                categoria.nombre,
+                                importe,
+                                formatear_periodo(periodo)
+                            )
+                        }
+                    })
+                    .map_err(|err| err.to_string())
+            }
         }
-
-        let categoria_id = self
-            .categoria_id
-            .expect("categoria_id ya fue validada para creación");
-        let nombre_cat = self
-            .categorias
-            .iter()
-            .find(|c| c.id == categoria_id)
-            .map(|c| c.nombre.clone())
-            .unwrap_or_else(|| format!("Categoría #{}", categoria_id));
-        let ya_existia = self.presupuesto_existente_para_seleccion(cx).is_some();
-
-        let periodo = self.periodo;
-        let codigo_moneda = self.moneda.codigo.clone();
-
-        self.store
-            .update(cx, |s, cx| {
-                s.definir_presupuesto(
-                    SolicitudPresupuesto {
-                        periodo,
-                        categoria_id,
-                        codigo_moneda,
-                        monto,
-                    },
-                    cx,
-                )
-            })
-            .map(|p| {
-                let importe = formatear_dinero(p.monto.monto, &p.monto.moneda, formato);
-                if ya_existia {
-                    format!(
-                        "Presupuesto de '{}' actualizado a {} para {}.",
-                        nombre_cat,
-                        importe,
-                        formatear_periodo(periodo)
-                    )
-                } else {
-                    format!(
-                        "Presupuesto de '{}' asignado en {} para {}.",
-                        nombre_cat,
-                        importe,
-                        formatear_periodo(periodo)
-                    )
-                }
-            })
-            .map_err(|err| err.to_string())
     }
 
     fn establecer_error(&mut self, error: Option<String>, cx: &mut Context<Self>) {
