@@ -12,8 +12,7 @@ use gpui_kit::component::setting::Settings;
 use gpui_kit::*;
 
 use crate::actualizador::ActualizadorApp;
-use crate::apariencia::radios_internos_ventana;
-use crate::apariencia::actualizar_catalogo;
+use crate::apariencia::{actualizar_catalogo, radios_internos_ventana};
 use crate::components::dialogs::{ContenidoModal, GrupoModal, Modal, enfocar_si_activo};
 use crate::store::AppStore;
 
@@ -232,12 +231,7 @@ mod tests {
 
         assert!(modal.debug_bounds("cfg-aviso-desenfoque-opaco").is_none());
         cx.read(|cx| {
-            let bg = Theme::global(cx)
-                .tokens
-                .background
-                .background
-                .as_solid()
-                .expect("fondo de ventana sólido");
+            let bg = crate::apariencia::fondo_ventana_tema(Theme::global(cx));
             assert!(bg.a < 0.80 && bg.a > 0.70, "alpha inesperado: {}", bg.a);
         });
     }

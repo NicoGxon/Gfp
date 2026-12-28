@@ -1,3 +1,4 @@
+mod bordes;
 mod catalogo;
 mod fuentes;
 mod temas;
@@ -5,79 +6,19 @@ mod transparencia;
 
 use std::rc::Rc;
 
-use gfp_config::{AparienciaConfig, DirectorioApp, EfectoFondo, EstiloBordes};
-use gpui_kit::base::{Root, RootPlugin};
+use gfp_config::{AparienciaConfig, DirectorioApp, EfectoFondo};
+use gpui_kit::component::ActiveTheme;
 use gpui_kit::component::theme::Theme;
-use gpui_kit::component::{ActiveTheme, window_corner_radii};
 use gpui_kit::{
-    App, BorrowAppContext, Context, Corners, Div, Empty, Global, IntoElement, Pixels, Refineable,
-    Render, SharedString, Stateful, StyleRefinement, Styled, Window, WindowBackgroundAppearance,
-    px,
+    App, BorrowAppContext, Global, SharedString, Window, WindowBackgroundAppearance, px,
 };
 
+pub(crate) use bordes::{radios_bordes, radios_internos_ventana};
 pub(crate) use catalogo::CatalogoApariencia;
+pub(crate) use fuentes::desplazamiento_optico_px;
 pub(crate) use temas::TemaDisponible;
-
-/// Grosor del marco exterior que dibuja `WindowBorder` en ventanas con decoraciones de cliente.
-const GROSOR_BORDE_VENTANA: Pixels = px(1.0);
-
-/// Métricas visuales de esquinas (componentes y ventana) derivadas de [`EstiloBordes`].
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct RadiosBorde {
-    pub radio: Pixels,
-    pub radio_grande: Pixels,
-    pub ventana: Pixels,
-}
-
-pub(crate) fn radios_bordes(estilo: EstiloBordes) -> RadiosBorde {
-    let (radio, radio_grande, ventana) = match estilo {
-        EstiloBordes::Cuadrado => (0.0, 0.0, 0.0),
-        EstiloBordes::Sutil => (4.0, 6.0, 6.0),
-        EstiloBordes::Estandar => (6.0, 8.0, 10.0),
-        EstiloBordes::Redondeado => (12.0, 16.0, 14.0),
-    };
-    RadiosBorde {
-        radio: px(radio),
-        radio_grande: px(radio_grande),
-        ventana: px(ventana),
-    }
-}
-
-fn radios_internos_desde_ventana(externos: Corners<Pixels>) -> Corners<Pixels> {
-    externos.map(|radio| (*radio - GROSOR_BORDE_VENTANA).max(px(0.0)))
-}
-
-/// Radios de esquina concéntricos para superficies situadas dentro del borde de 1 px de `WindowBorder`.
-pub(crate) fn radios_internos_ventana(window: &Window, cx: &App) -> Corners<Pixels> {
-    radios_internos_desde_ventana(window_corner_radii(window, cx))
-}
-
-/// Plugin de `Root` que sobrescribe los radios de la superficie interna con el radio concéntrico
-/// (`window_radius - 1 px`) tras el plugin de `gpui-component`, evitando rendijas en esquinas redondeadas.
-struct EsquinasVentanaConcentricas;
-
-impl Render for EsquinasVentanaConcentricas {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        Empty
-    }
-}
-
-impl RootPlugin for EsquinasVentanaConcentricas {
-    fn style(&self, surface: &mut Stateful<Div>, window: &mut Window, cx: &mut App) {
-        let radios = radios_internos_ventana(window, cx);
-        surface.style().refine(
-            &StyleRefinement::default()
-                .rounded_tl(radios.top_left)
-                .rounded_tr(radios.top_right)
-                .rounded_bl(radios.bottom_left)
-                .rounded_br(radios.bottom_right),
-        );
-    }
-
-    fn has_open_layers(&self, _cx: &App) -> bool {
-        false
-    }
-}
+#[cfg(test)]
+pub(crate) use transparencia::tests::fondo_ventana_tema;
 
 struct AjusteOpticoFuenteUi {
     familia: SharedString,
@@ -101,7 +42,7 @@ pub(crate) fn es_ventana_translucida(cx: &App) -> bool {
 }
 
 pub(crate) fn inicializar(directorio: &DirectorioApp, config: &AparienciaConfig, cx: &mut App) {
-    Root::register_plugin(cx, |_, _| EsquinasVentanaConcentricas);
+    bordes::registrar_esquinas_concentricas(cx);
     let mut catalogo = CatalogoApariencia::new(cx);
     catalogo.actualizar_inicio(directorio, config, cx);
     cx.set_global(catalogo);
@@ -123,16 +64,6 @@ pub(crate) fn desplazamiento_optico_em(cx: &App) -> f32 {
         return ajuste.desplazamiento_em;
     }
     fuentes::desplazamiento_optico_em(familia, cx)
-}
-
-/// Convierte un desplazamiento óptico en `em` a píxeles seguros para un tamaño de texto dado.
-pub(crate) fn desplazamiento_optico_px(desplazamiento_em: f32, tamano_texto_px: f32) -> Pixels {
-    let valor = desplazamiento_em * tamano_texto_px;
-    if valor.is_finite() && valor > 0.0 {
-        px(valor)
-    } else {
-        Pixels::ZERO
-    }
 }
 
 #[cfg(test)]
@@ -264,11 +195,11 @@ mod tests {
     use super::{
         apariencia_ventana, aplicar_apariencia_en_ventana, desplazamiento_optico_em,
         es_ventana_translucida, establecer_desplazamiento_optico_prueba, fondo_ventana_actual,
-        inicializar, radios_bordes, radios_internos_desde_ventana,
+        inicializar, radios_bordes,
     };
     use gfp_config::{AparienciaConfig, DirectorioApp, EfectoFondo, EstiloBordes, OpacidadVentana};
     use gpui_kit::component::theme::Theme;
-    use gpui_kit::{Corners, TestAppContext, WindowBackgroundAppearance, px};
+    use gpui_kit::{TestAppContext, WindowBackgroundAppearance, px};
     use tempfile::{TempDir, tempdir};
 
     pub(super) fn iniciar_apariencia_prueba(
@@ -474,31 +405,5 @@ mod tests {
         assert_eq!(radios_bordes(EstiloBordes::Sutil).ventana, px(6.0));
         assert_eq!(radios_bordes(EstiloBordes::Estandar).ventana, px(10.0));
         assert_eq!(radios_bordes(EstiloBordes::Redondeado).ventana, px(14.0));
-    }
-
-    #[test]
-    fn radios_internos_restan_el_grosor_del_borde_sin_bajar_de_cero() {
-        assert_eq!(
-            radios_internos_desde_ventana(Corners::all(px(0.0))),
-            Corners::all(px(0.0))
-        );
-        assert_eq!(
-            radios_internos_desde_ventana(Corners::all(px(14.0))),
-            Corners::all(px(13.0))
-        );
-        assert_eq!(
-            radios_internos_desde_ventana(Corners {
-                top_left: px(0.0),
-                top_right: px(10.0),
-                bottom_right: px(0.5),
-                bottom_left: px(6.0),
-            }),
-            Corners {
-                top_left: px(0.0),
-                top_right: px(9.0),
-                bottom_right: px(0.0),
-                bottom_left: px(5.0),
-            }
-        );
     }
 }

@@ -27,13 +27,13 @@ pub(super) fn aplicar_opacidad_tema(tema: &mut Theme, opacidad: OpacidadVentana)
         return;
     }
 
+    let factor = opacidad.factor();
     let fondo_opaco = tema.colors.background;
     let fondo_transparente = Hsla {
         a: 0.0,
         ..fondo_opaco
     };
-    let mut fondo_ventana = fondo_opaco;
-    fondo_ventana.a = (fondo_ventana.a * opacidad.factor()).clamp(0.0, 1.0);
+    let fondo_ventana = escalar_alfa(fondo_opaco, factor);
     tema.colors.background = fondo_transparente;
     // `ThemeTokens::reconcile` conserva el `Background` cuando `color == colors.background`.
     tema.tokens.background = ThemeToken::new(fondo_transparente, fondo_ventana.into());
@@ -41,12 +41,12 @@ pub(super) fn aplicar_opacidad_tema(tema: &mut Theme, opacidad: OpacidadVentana)
     escalar_token(
         &mut tema.colors.popover,
         &mut tema.tokens.popover,
-        opacidad.factor().max(OPACIDAD_MIN_POPOVER),
+        factor.max(OPACIDAD_MIN_POPOVER),
     );
     escalar_token(
         &mut tema.colors.window_border,
         &mut tema.tokens.window_border,
-        opacidad.factor(),
+        factor,
     );
     diferenciar_campos!(
         tema,
@@ -93,9 +93,16 @@ pub(super) fn aplicar_opacidad_tema(tema: &mut Theme, opacidad: OpacidadVentana)
     );
 }
 
-fn escalar_token(color: &mut Hsla, token: &mut ThemeToken, factor: f32) {
+fn escalar_alfa(color: Hsla, factor: f32) -> Hsla {
     let factor = factor.clamp(0.0, 1.0);
-    color.a = (color.a * factor).clamp(0.0, 1.0);
+    Hsla {
+        a: (color.a * factor).clamp(0.0, 1.0),
+        ..color
+    }
+}
+
+fn escalar_token(color: &mut Hsla, token: &mut ThemeToken, factor: f32) {
+    *color = escalar_alfa(*color, factor);
     *token = (*color).into();
 }
 
@@ -160,7 +167,7 @@ pub(super) mod tests {
     use super::{OPACIDAD_MIN_POPOVER, tinte_diferencial};
     use crate::apariencia::{CatalogoApariencia, aplicar_apariencia_en_ventana};
 
-    pub(in crate::apariencia) fn fondo_ventana_tema(t: &Theme) -> Hsla {
+    pub(crate) fn fondo_ventana_tema(t: &Theme) -> Hsla {
         t.tokens
             .background
             .background

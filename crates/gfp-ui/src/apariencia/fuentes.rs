@@ -116,6 +116,16 @@ fn desplazamiento_optico_em_desde_metricas(
     }
 }
 
+/// Convierte un desplazamiento óptico en `em` a píxeles seguros para un tamaño de texto dado.
+pub(crate) fn desplazamiento_optico_px(desplazamiento_em: f32, tamano_texto_px: f32) -> Pixels {
+    let valor = desplazamiento_em * tamano_texto_px;
+    if valor.is_finite() && valor > 0.0 {
+        px(valor)
+    } else {
+        Pixels::ZERO
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -215,5 +225,18 @@ mod tests {
             desplazamiento_optico_em_desde_metricas(500.0, -400.0, 900.0, 1000.0),
             MAX_DESPLAZAMIENTO_OPTICO_EM
         );
+    }
+
+    #[test]
+    fn desplazamiento_optico_px_convierte_valores_validos_y_descarta_invalidos() {
+        let urw_14 = f32::from(desplazamiento_optico_px(0.1305, 14.0));
+        assert!((urw_14 - 1.827).abs() < 1e-4);
+
+        assert_eq!(desplazamiento_optico_px(0.0, 14.0), Pixels::ZERO);
+        assert_eq!(desplazamiento_optico_px(-0.05, 14.0), Pixels::ZERO);
+        assert_eq!(desplazamiento_optico_px(0.1305, 0.0), Pixels::ZERO);
+        assert_eq!(desplazamiento_optico_px(0.1305, -14.0), Pixels::ZERO);
+        assert_eq!(desplazamiento_optico_px(f32::NAN, 14.0), Pixels::ZERO);
+        assert_eq!(desplazamiento_optico_px(0.1305, f32::INFINITY), Pixels::ZERO);
     }
 }
