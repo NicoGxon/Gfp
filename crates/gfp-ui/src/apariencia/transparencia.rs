@@ -2,6 +2,10 @@ use gfp_config::OpacidadVentana;
 use gpui_kit::component::theme::{Theme, ThemeToken};
 use gpui_kit::{Hsla, Rgba};
 
+/// Piso de opacidad para menús desplegables y popovers (como el calendario), de modo que
+/// acompañen la estética translúcida sin perder legibilidad al flotar sobre otros textos.
+pub(super) const OPACIDAD_MIN_POPOVER: f32 = 0.85;
+
 macro_rules! diferenciar_campos {
     ($tema:expr, $fondo:expr, [$($campo:ident),+ $(,)?]) => {
         $(
@@ -10,19 +14,32 @@ macro_rules! diferenciar_campos {
     };
 }
 
-/// Ajusta el tema para ventanas translúcidas: `background` toma la opacidad elegida y las
-/// superficies superpuestas sobre `Root` se descomponen a su tinte diferencial de alfa mínimo
-/// para preservar el contraste en temas claros y oscuros sin doble opacidad.
+/// Ajusta el tema para ventanas translúcidas:
+/// - `tokens.background` recibe la opacidad elegida (pintada por `Root`), mientras que
+///   `colors.background` queda transparente para que `Theme::input_background()` en temas
+///   claros no vuelva a componer el fondo sobre `Root` en botones `outline`, `Input`, `Checkbox` y `Radio`.
+/// - `popover` (desplegables y calendario) sigue la opacidad con un piso mínimo de legibilidad.
+/// - El resto de superficies, bordes y scrollbars se descomponen a su tinte diferencial de alfa mínimo.
 pub(super) fn aplicar_opacidad_tema(tema: &mut Theme, opacidad: OpacidadVentana) {
     if opacidad.es_opaca() {
         return;
     }
 
     let fondo_opaco = tema.colors.background;
+    let fondo_transparente = Hsla {
+        a: 0.0,
+        ..fondo_opaco
+    };
+    let mut fondo_ventana = fondo_opaco;
+    fondo_ventana.a = (fondo_ventana.a * opacidad.factor()).clamp(0.0, 1.0);
+    tema.colors.background = fondo_transparente;
+    // `ThemeTokens::reconcile` conserva el `Background` cuando `color == colors.background`.
+    tema.tokens.background = ThemeToken::new(fondo_transparente, fondo_ventana.into());
+
     escalar_token(
-        &mut tema.colors.background,
-        &mut tema.tokens.background,
-        opacidad.factor(),
+        &mut tema.colors.popover,
+        &mut tema.tokens.popover,
+        opacidad.factor().max(OPACIDAD_MIN_POPOVER),
     );
     diferenciar_campos!(
         tema,
@@ -37,6 +54,9 @@ pub(super) fn aplicar_opacidad_tema(tema: &mut Theme, opacidad: OpacidadVentana)
             secondary,
             secondary_hover,
             secondary_active,
+            button,
+            button_hover,
+            button_active,
             button_secondary,
             button_secondary_hover,
             button_secondary_active,
@@ -52,6 +72,9 @@ pub(super) fn aplicar_opacidad_tema(tema: &mut Theme, opacidad: OpacidadVentana)
             list_even,
             list_head,
             list_hover,
+            scrollbar,
+            scrollbar_thumb,
+            scrollbar_thumb_hover,
             border,
             input,
             sidebar_border,
@@ -128,8 +151,16 @@ pub(super) mod tests {
     use gpui_kit::component::theme::Theme;
     use gpui_kit::{App, Hsla, Rgba, TestAppContext};
 
-    use super::tinte_diferencial;
+    use super::{OPACIDAD_MIN_POPOVER, tinte_diferencial};
     use crate::apariencia::{CatalogoApariencia, aplicar_apariencia_en_ventana};
+
+    pub(in crate::apariencia) fn fondo_ventana_tema(t: &Theme) -> Hsla {
+        t.tokens
+            .background
+            .background
+            .as_solid()
+            .expect("fondo de ventana sólido")
+    }
 
     pub(in crate::apariencia) fn componer_sobre(capa: Hsla, base: Rgba) -> Rgba {
         let fg = capa.to_rgb();
@@ -153,7 +184,7 @@ pub(super) mod tests {
     fn capturar_capas(cx: &App) -> (Hsla, [(&'static str, Hsla); 4]) {
         let t = Theme::global(cx);
         (
-            t.colors.background,
+            fondo_ventana_tema(t),
             [
                 ("secondary", t.colors.secondary),
                 ("sidebar", t.colors.sidebar),
@@ -270,6 +301,34 @@ pub(super) mod tests {
             };
             cx.update(|cx| aplicar_apariencia_en_ventana(&translucido_cfg, None, cx));
             let (bg_trans, capas_trans) = cx.read(capturar_capas);
+
+            // `input_background()`, carril de scrollbar y `popover` no deben duplicar fondo ni quedar opacos al 100%.
+            cx.read(|cx| {
+                let t = Theme::global(cx);
+                let input_bg = t.input_background();
+                if !t.is_dark() {
+                    assert_eq!(
+                        input_bg.a, 0.0,
+                        "tema claro '{nombre}': input_background debe ser transparente para no duplicar Root"
+                    );
+                } else {
+                    assert!(
+                        input_bg.a <= 0.35,
+                        "tema oscuro '{nombre}': input_background demasiado opaco ({})",
+                        input_bg.a
+                    );
+                }
+                assert!(
+                    t.colors.scrollbar.a <= 1e-4,
+                    "tema '{nombre}': el carril del scrollbar debe ser transparente (a={})",
+                    t.colors.scrollbar.a
+                );
+                assert!(
+                    (t.colors.popover.a - OPACIDAD_MIN_POPOVER).abs() < 1e-3,
+                    "tema '{nombre}': popover debe respetar el piso de legibilidad ({})",
+                    t.colors.popover.a
+                );
+            });
 
             let bg_rgb = bg_opaco.to_rgb();
             for ((etiqueta, orig), (_, trans)) in capas_opacas.into_iter().zip(capas_trans) {

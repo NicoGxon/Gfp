@@ -206,7 +206,8 @@ fn instalar_tema(mut nuevo: Theme, cx: &mut App) {
 
 #[cfg(test)]
 mod tests {
-    use super::transparencia::tests::{colores_cercanos, componer_sobre};
+    use super::transparencia::OPACIDAD_MIN_POPOVER;
+    use super::transparencia::tests::{colores_cercanos, componer_sobre, fondo_ventana_tema};
     use super::{
         apariencia_ventana, aplicar_apariencia_en_ventana, desplazamiento_optico_em,
         es_ventana_translucida, establecer_desplazamiento_optico_prueba, fondo_ventana_actual,
@@ -312,7 +313,9 @@ mod tests {
             assert!((desplazamiento_optico_em(cx) - 0.42).abs() < f32::EPSILON);
 
             let t = Theme::global(cx);
-            assert!((t.colors.background.a - bg_opaco.a * 0.70).abs() < 1e-4);
+            let bg_ventana = fondo_ventana_tema(t);
+            assert!((bg_ventana.a - bg_opaco.a * 0.70).abs() < 1e-4);
+            assert_eq!(t.colors.background.a, 0.0);
             assert_eq!(t.tokens.background.color, t.colors.background);
             assert!(t.colors.sidebar.a < 0.25);
             assert_eq!(t.tokens.sidebar.color, t.colors.sidebar);
@@ -342,10 +345,23 @@ mod tests {
                 border_opaco.to_rgb(),
                 1e-2,
             ));
-            // Texto y superficies flotantes conservan su opacidad íntegra.
+            assert!(t.colors.scrollbar.a <= 1e-4);
+            // Texto conserva opacidad íntegra y popovers aplican el piso mínimo de legibilidad.
             assert_eq!(t.colors.foreground, fg_opaco);
-            assert_eq!(t.colors.popover, popover_opaco);
-            assert_eq!(t.tokens.popover.color, popover_opaco);
+            assert!((t.colors.popover.a - popover_opaco.a * OPACIDAD_MIN_POPOVER).abs() < 1e-4);
+            assert_eq!(t.tokens.popover.color, t.colors.popover);
+        });
+
+        // Por encima del piso mínimo (92%), `popover` sigue exactamente la opacidad configurada.
+        let translucida_suave = AparienciaConfig {
+            opacidad: OpacidadVentana::nuevo(92),
+            ..translucida
+        };
+        cx.update(|cx| aplicar_apariencia_en_ventana(&translucida_suave, None, cx));
+        cx.read(|cx| {
+            let t = Theme::global(cx);
+            assert!((t.colors.popover.a - popover_opaco.a * 0.92).abs() < 1e-4);
+            assert_eq!(t.tokens.popover.color, t.colors.popover);
         });
 
         // Al volver a 100% se restauran los valores exactos del tema y el fondo opaco.
@@ -355,7 +371,10 @@ mod tests {
             assert!(!es_ventana_translucida(cx));
             let t = Theme::global(cx);
             assert_eq!(t.colors.background, bg_opaco);
+            assert_eq!(fondo_ventana_tema(t), bg_opaco);
             assert_eq!(t.tokens.background.color, bg_opaco);
+            assert_eq!(t.colors.popover, popover_opaco);
+            assert_eq!(t.tokens.popover.color, popover_opaco);
             assert_eq!(t.colors.sidebar, sidebar_opaco);
             assert_eq!(t.colors.title_bar, title_bar_opaco);
             assert_eq!(t.colors.secondary, sec_opaco);

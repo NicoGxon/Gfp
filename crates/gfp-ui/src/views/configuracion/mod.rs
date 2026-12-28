@@ -231,7 +231,12 @@ mod tests {
 
         assert!(modal.debug_bounds("cfg-aviso-desenfoque-opaco").is_none());
         cx.read(|cx| {
-            let bg = Theme::global(cx).colors.background;
+            let bg = Theme::global(cx)
+                .tokens
+                .background
+                .background
+                .as_solid()
+                .expect("fondo de ventana sólido");
             assert!(bg.a < 0.80 && bg.a > 0.70, "alpha inesperado: {}", bg.a);
         });
     }
