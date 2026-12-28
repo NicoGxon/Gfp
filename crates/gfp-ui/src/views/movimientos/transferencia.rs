@@ -473,11 +473,10 @@ mod tests {
     fn transferencia_inicia_sin_cuentas_y_exige_seleccion(cx: &mut gpui_kit::TestAppContext) {
         use gfp_dominio::entidades::NuevaCuenta;
         use gpui_kit::AppContext;
-        use gpui_kit::component::Root;
 
         use super::TransferenciaForm;
         use crate::components::dialogs::FormularioDialog;
-        use crate::test_support::abrir_store_en_memoria;
+        use crate::test_support::{abrir_store_en_memoria, abrir_ventana_prueba};
 
         let (_tmp, store) = abrir_store_en_memoria(cx);
         let (banco_id, efectivo_id) = store.update(cx, |s, cx| {
@@ -507,11 +506,7 @@ mod tests {
             (banco.id, efectivo.id)
         });
 
-        cx.update(gpui_kit::init);
-        let (_root, cx) = cx.add_window_view(|window, cx| {
-            let vista = cx.new(|_| gpui_kit::Empty);
-            Root::new(vista, window, cx)
-        });
+        let cx = abrir_ventana_prueba(cx);
 
         cx.update(|window, cx| {
             let form = cx.new(|cx| TransferenciaForm::new(store.clone(), window, cx));
@@ -546,7 +541,6 @@ mod tests {
 
         use gfp_dominio::entidades::NuevaCuenta;
         use gfp_dominio::servicios::movimiento_servicio::SolicitudMovimiento;
-        use gpui_kit::component::Root;
         use gpui_kit::{AppContext, px, size};
 
         use super::TransferenciaForm;
@@ -554,7 +548,8 @@ mod tests {
             ALTO_FORMULARIO, ANCHO_FORMULARIO, FormularioDialog, abrir_dialog_formulario,
         };
         use crate::test_support::{
-            abrir_contexto_modal, abrir_store_en_memoria, dibujar, pulsar_y_cerrar,
+            abrir_contexto_modal, abrir_store_en_memoria, abrir_ventana_prueba, dibujar,
+            pulsar_y_cerrar,
         };
 
         let (_tmp, store) = abrir_store_en_memoria(cx);
@@ -605,11 +600,7 @@ mod tests {
             (banco.id, visa.id, deuda)
         });
 
-        cx.update(gpui_kit::init);
-        let (_root, padre) = cx.add_window_view(|window, cx| {
-            let vista = cx.new(|_| gpui_kit::Empty);
-            Root::new(vista, window, cx)
-        });
+        let padre = abrir_ventana_prueba(cx);
         padre.simulate_resize(size(px(1000.), px(800.)));
 
         let store_dialog = store.clone();

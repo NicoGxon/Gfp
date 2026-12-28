@@ -500,11 +500,10 @@ mod tests {
         };
         use gfp_dominio::servicios::transferencia_servicio::SolicitudTransferencia;
         use gpui_kit::AppContext;
-        use gpui_kit::component::Root;
 
         use super::MovimientoForm;
         use crate::components::dialogs::FormularioDialog;
-        use crate::test_support::abrir_store_en_memoria;
+        use crate::test_support::{abrir_store_en_memoria, abrir_ventana_prueba};
 
         let (_tmp, store) = abrir_store_en_memoria(cx);
 
@@ -551,11 +550,7 @@ mod tests {
             (banco.id, visa.id, cat_gasto.id, salida_trf)
         });
 
-        cx.update(gpui_kit::init);
-        let (_root, cx) = cx.add_window_view(|window, cx| {
-            let vista = cx.new(|_| gpui_kit::Empty);
-            Root::new(vista, window, cx)
-        });
+        let cx = abrir_ventana_prueba(cx);
 
         // 1. Nuevo movimiento inicia con cuenta y categoría vacías y exige elegir ambas.
         let movimiento_creado = cx.update(|window, cx| {

@@ -30,6 +30,18 @@ pub(crate) fn abrir_store_en_disco(
 }
 
 #[cfg(debug_assertions)]
+pub(crate) fn abrir_ventana_prueba(
+    cx: &mut TestAppContext,
+) -> &mut gpui_kit::VisualTestContext {
+    cx.update(gpui_kit::init);
+    let (_root, ventana) = cx.add_window_view(|window, cx| {
+        let vista = cx.new(|_| gpui_kit::Empty);
+        gpui_kit::component::Root::new(vista, window, cx)
+    });
+    ventana
+}
+
+#[cfg(debug_assertions)]
 pub(crate) fn dibujar(cx: &mut gpui_kit::VisualTestContext) {
     cx.update(|window, cx| {
         window.refresh();
