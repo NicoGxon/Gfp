@@ -4,12 +4,12 @@ use gfp_dominio::entidades::{
 use gfp_dominio::servicios::presupuesto_servicio::{
     ResultadoCopiaPresupuesto, SolicitudPresupuesto,
 };
-use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::input::InputState;
 use gpui_kit::component::{ActiveTheme, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
-use crate::components::InputOpticoExt;
+use crate::components::Entrada;
 use crate::components::badges::tag_flujo;
 use crate::components::dialogs::{
     ALTO_COMPACTO, ANCHO_COMPACTO, AvisoConfirmacion, EstiloConfirmacion, FormularioDialog,
@@ -197,7 +197,7 @@ impl FormularioDialog for PresupuestoForm {
 }
 
 impl Render for PresupuestoForm {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let formato = self.store.read(cx).formato_numero();
         let periodo_txt = formatear_periodo(self.periodo);
@@ -289,9 +289,7 @@ impl Render for PresupuestoForm {
             .when_some(selector_categoria, |el, sel| el.child(sel))
             .child(form_field(
                 format!("Monto presupuestado ({})", self.moneda.codigo),
-                Input::new(&self.monto_input)
-                    .text_right()
-                    .centrado_optico(window, cx),
+                Entrada::new(&self.monto_input).text_right(),
                 cx,
             ))
             .when_some(aviso_existente, |el, aviso| {

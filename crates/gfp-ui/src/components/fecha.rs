@@ -3,11 +3,11 @@ use gfp_config::FormatoFecha;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::calendar::{Calendar, CalendarEvent, CalendarState, Date};
-use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::input::InputState;
 use gpui_kit::component::popover::Popover;
 use gpui_kit::*;
 
-use crate::components::InputOpticoExt;
+use crate::components::Entrada;
 use crate::components::escala::{limite_en_viewport, rem_seguro};
 
 fn interpretar(texto: &str, formato: FormatoFecha) -> Result<NaiveDate, String> {
@@ -65,7 +65,7 @@ impl CampoFecha {
 }
 
 impl Render for CampoFecha {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let calendario = self.calendario.clone();
         let selector = Popover::new("fecha-calendario")
             .open(self.abierto)
@@ -98,9 +98,7 @@ impl Render for CampoFecha {
                     .p_0()
                     .w(ancho)
             });
-        Input::new(&self.entrada)
-            .centrado_optico(window, cx)
-            .sufijo_centrado(selector, window, cx)
+        Entrada::new(&self.entrada).suffix(selector)
     }
 }
 

@@ -1,5 +1,5 @@
 use super::campos::{CamposOperacion, buscar_cuenta, opciones_cuentas};
-use crate::components::{ButtonEtiquetaExt, InputOpticoExt};
+use crate::components::{ButtonEtiquetaExt, Entrada};
 use crate::components::badges::tono_estado;
 use crate::components::form::{
     desplegable_opcional, error_banner, fila_campos, form_field, segmentos, toggle_semantico,
@@ -10,7 +10,7 @@ use gfp_dominio::entidades::{
 };
 use gfp_dominio::servicios::movimiento_servicio::SolicitudMovimiento;
 use gpui_kit::component::button::Button;
-use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::input::InputState;
 use gpui_kit::component::{ActiveTheme, Disableable, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -232,7 +232,7 @@ impl MovimientoForm {
         .into_any_element()
     }
 
-    fn render_campo_cuotas(&self, window: &Window, cx: &Context<Self>) -> impl IntoElement {
+    fn render_campo_cuotas(&self, cx: &Context<Self>) -> impl IntoElement {
         let nota = if self.estado == EstadoTransaccion::Pendiente {
             "La deuda impacta el saldo de la tarjeta y seguirá visible en pendientes durante las cuotas estipuladas."
         } else {
@@ -242,7 +242,7 @@ impl MovimientoForm {
             .gap_1()
             .child(form_field(
                 "Cuotas (opcional)",
-                Input::new(&self.cuotas_input).centrado_optico(window, cx),
+                Entrada::new(&self.cuotas_input),
                 cx,
             ))
             .child(
@@ -380,7 +380,7 @@ impl FormularioDialog for MovimientoForm {
 }
 
 impl Render for MovimientoForm {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let moneda = self.cuenta_actual().map(|c| &c.moneda);
 
         v_flex()
@@ -393,13 +393,13 @@ impl Render for MovimientoForm {
                 form_field("Cuenta", self.render_selector_cuenta(cx), cx),
                 form_field("Categoría", self.render_selector_categoria(cx), cx),
             ))
-            .child(self.operacion.fila_para_moneda(moneda, window, cx))
+            .child(self.operacion.fila_para_moneda(moneda, cx))
             .when(self.admite_cuotas(), |el| {
-                el.child(self.render_campo_cuotas(window, cx))
+                el.child(self.render_campo_cuotas(cx))
             })
             .child(form_field(
                 "Descripción",
-                Input::new(&self.descripcion_input).centrado_optico(window, cx),
+                Entrada::new(&self.descripcion_input),
                 cx,
             ))
             .when_some(self.error.clone(), |el, err| {

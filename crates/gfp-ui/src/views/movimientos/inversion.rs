@@ -5,12 +5,12 @@ use gfp_config::FormatoNumero;
 use gfp_dominio::entidades::{Cuenta, CuentaId, Moneda};
 use gfp_dominio::servicios::transferencia_servicio::SolicitudTransferencia;
 use gpui_kit::assets::IconName;
-use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::input::InputState;
 use gpui_kit::component::{ActiveTheme, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
-use crate::components::InputOpticoExt;
+use crate::components::Entrada;
 use crate::components::dialogs::{
     ALTO_FORMULARIO, ANCHO_FORMULARIO, FormularioDialog, abrir_dialog_formulario,
 };
@@ -291,7 +291,7 @@ impl FormularioDialog for InversionForm {
 }
 
 impl Render for InversionForm {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.cuentas_inversion.is_empty() {
             return v_flex()
                 .py_2()
@@ -340,10 +340,10 @@ impl Render for InversionForm {
                     ),
             )
             .child(fila_campos(izquierda, derecha))
-            .child(self.operacion.fila_para_moneda(moneda, window, cx))
+            .child(self.operacion.fila_para_moneda(moneda, cx))
             .child(form_field(
                 "Descripción",
-                Input::new(&self.descripcion_input).centrado_optico(window, cx),
+                Entrada::new(&self.descripcion_input),
                 cx,
             ))
             .when_some(self.error.clone(), |el, err| {

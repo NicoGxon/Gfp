@@ -1,5 +1,5 @@
 use gfp_dominio::entidades::Moneda;
-use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::input::InputState;
 use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::component::{ActiveTheme, StyledExt, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
@@ -10,7 +10,7 @@ use crate::components::dialogs::{
     abrir_dialog_formulario,
 };
 use crate::components::form::{error_banner, form_field};
-use crate::components::{EmptyState, InputOpticoExt, RowActions};
+use crate::components::{EmptyState, Entrada, RowActions};
 use crate::store::AppStore;
 
 pub struct MonedaForm {
@@ -99,7 +99,7 @@ impl FormularioDialog for MonedaForm {
 }
 
 impl Render for MonedaForm {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let editando = self.editar_codigo.is_some();
         let bloqueada = self.moneda_en_uso;
         let theme = cx.theme();
@@ -109,16 +109,12 @@ impl Render for MonedaForm {
             .child(crate::components::form::fila_campos(
                 form_field(
                     "Código ISO",
-                    Input::new(&self.codigo_input)
-                        .disabled(editando)
-                        .centrado_optico(window, cx),
+                    Entrada::new(&self.codigo_input).disabled(editando),
                     cx,
                 ),
                 form_field(
                     "Decimales (0 a 8)",
-                    Input::new(&self.decimales_input)
-                        .disabled(bloqueada)
-                        .centrado_optico(window, cx),
+                    Entrada::new(&self.decimales_input).disabled(bloqueada),
                     cx,
                 ),
             ))

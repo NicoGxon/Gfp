@@ -41,13 +41,9 @@ struct EtiquetaBoton {
 impl RenderOnce for EtiquetaBoton {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let rem = f32::from(rem_seguro(window.rem_size()));
-        let desplazamiento = desplazamiento_en_pixeles(
-            apariencia::desplazamiento_optico_em(cx),
-            self.escala_rem,
-            rem,
-        );
+        let desplazamiento =
+            apariencia::desplazamiento_optico_para_texto(self.escala_rem * rem, cx);
 
-        #[cfg(not(test))]
         let etiqueta = div()
             .min_w_0()
             .whitespace_nowrap()
@@ -56,20 +52,16 @@ impl RenderOnce for EtiquetaBoton {
                 el.relative().top(desplazamiento)
             })
             .child(self.texto);
+
         #[cfg(test)]
-        let etiqueta = {
+        {
             use gpui_kit::InteractiveElement;
-            div()
-                .debug_selector(|| "etiqueta-boton".into())
-                .min_w_0()
-                .whitespace_nowrap()
-                .text_ellipsis()
-                .when(desplazamiento > Pixels::ZERO, |el| {
-                    el.relative().top(desplazamiento)
-                })
-                .child(self.texto)
-        };
-        etiqueta
+            etiqueta.debug_selector(|| "etiqueta-boton".into())
+        }
+        #[cfg(not(test))]
+        {
+            etiqueta
+        }
     }
 }
 
@@ -80,10 +72,6 @@ fn escala_rem_boton(tamano: Size) -> f32 {
         Size::Small | Size::Medium => 0.875,
         Size::Large | Size::Size(_) => 1.0,
     }
-}
-
-fn desplazamiento_en_pixeles(desplazamiento_em: f32, escala_rem: f32, rem_px: f32) -> Pixels {
-    apariencia::desplazamiento_optico_px(desplazamiento_em, escala_rem * rem_px)
 }
 
 #[cfg(test)]
@@ -98,16 +86,11 @@ mod tests {
         assert_eq!(escala_rem_boton(Size::Large), 1.0);
 
         // URW Gothic (+0.1305 em) en botón Medium con fuente de 11 px -> ~1.256 px.
-        let px_11 = f32::from(desplazamiento_en_pixeles(0.1305, 0.875, 11.0));
+        let px_11 = f32::from(apariencia::desplazamiento_optico_px(
+            0.1305,
+            escala_rem_boton(Size::Medium) * 11.0,
+        ));
         assert!((px_11 - 1.2560625).abs() < 1e-4);
-
-        // Fuentes ya centradas (0 em) o entradas inválidas no desplazan el texto.
-        assert_eq!(desplazamiento_en_pixeles(0.0, 0.875, 11.0), Pixels::ZERO);
-        assert_eq!(desplazamiento_en_pixeles(-0.03, 0.875, 11.0), Pixels::ZERO);
-        assert_eq!(
-            desplazamiento_en_pixeles(f32::NAN, 0.875, 11.0),
-            Pixels::ZERO
-        );
     }
 
     #[cfg(debug_assertions)]

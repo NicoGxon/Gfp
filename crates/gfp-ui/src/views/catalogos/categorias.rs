@@ -1,5 +1,5 @@
 use gfp_dominio::entidades::{Categoria, CategoriaId, DireccionFlujo};
-use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::input::InputState;
 use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::component::{ActiveTheme, StyledExt, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
@@ -11,7 +11,7 @@ use crate::components::dialogs::{
     abrir_dialog_formulario,
 };
 use crate::components::form::{error_banner, form_field};
-use crate::components::{EmptyState, InputOpticoExt, RowActions};
+use crate::components::{EmptyState, Entrada, RowActions};
 use crate::store::AppStore;
 use crate::views::selector_flujo;
 
@@ -87,12 +87,12 @@ impl FormularioDialog for CategoriaForm {
 }
 
 impl Render for CategoriaForm {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         v_flex()
             .gap_3()
             .child(form_field(
                 "Nombre",
-                Input::new(&self.nombre_input).centrado_optico(window, cx),
+                Entrada::new(&self.nombre_input),
                 cx,
             ))
             .child(form_field(

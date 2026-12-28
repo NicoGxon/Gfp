@@ -10,11 +10,12 @@ use gfp_config::{AparienciaConfig, DirectorioApp, EfectoFondo};
 use gpui_kit::component::ActiveTheme;
 use gpui_kit::component::theme::Theme;
 use gpui_kit::{
-    App, BorrowAppContext, Global, SharedString, Window, WindowBackgroundAppearance, px,
+    App, BorrowAppContext, Global, Pixels, SharedString, Window, WindowBackgroundAppearance, px,
 };
 
 pub(crate) use bordes::{radios_bordes, radios_internos_ventana};
 pub(crate) use catalogo::CatalogoApariencia;
+#[cfg(test)]
 pub(crate) use fuentes::desplazamiento_optico_px;
 pub(crate) use temas::TemaDisponible;
 #[cfg(test)]
@@ -56,7 +57,7 @@ pub(crate) fn actualizar_catalogo(directorio: &DirectorioApp, cx: &mut App) {
 /// Devuelve el desplazamiento óptico vertical (en `em`) para la fuente UI activa.
 /// Reutiliza el valor en caché calculado al aplicar apariencia y solo consulta al
 /// motor de texto si la familia activa cambió fuera del flujo estándar.
-pub(crate) fn desplazamiento_optico_em(cx: &App) -> f32 {
+fn desplazamiento_optico_em(cx: &App) -> f32 {
     let familia = &cx.theme().font_family;
     if let Some(ajuste) = cx.try_global::<AjusteOpticoFuenteUi>()
         && ajuste.familia == *familia
@@ -64,6 +65,12 @@ pub(crate) fn desplazamiento_optico_em(cx: &App) -> f32 {
         return ajuste.desplazamiento_em;
     }
     fuentes::desplazamiento_optico_em(familia, cx)
+}
+
+/// Calcula el desplazamiento óptico vertical (en píxeles) para un texto de `tamano_texto_px`
+/// usando la fuente UI activa.
+pub(crate) fn desplazamiento_optico_para_texto(tamano_texto_px: f32, cx: &App) -> Pixels {
+    fuentes::desplazamiento_optico_px(desplazamiento_optico_em(cx), tamano_texto_px)
 }
 
 #[cfg(test)]

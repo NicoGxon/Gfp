@@ -5,7 +5,7 @@ use chrono::Local;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::clipboard::Clipboard;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::setting::{SettingField, SettingGroup, SettingItem, SettingPage};
 use gpui_kit::component::tag::Tag;
@@ -15,7 +15,7 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
-use crate::components::{ButtonEtiquetaExt, InputOpticoExt};
+use crate::components::{ButtonEtiquetaExt, Entrada};
 use crate::components::dialogs::{
     ALTO_COMPACTO, ANCHO_COMPACTO, FormularioDialog, abrir_dialog_confirmar,
     abrir_dialog_formulario,
@@ -432,7 +432,7 @@ impl CrearBaseDatosView {
 }
 
 impl Render for CrearBaseDatosView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         v_flex()
             .w_full()
             .gap_2()
@@ -444,7 +444,7 @@ impl Render for CrearBaseDatosView {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .child(Input::new(&self.nombre_input).centrado_optico(window, cx)),
+                            .child(Entrada::new(&self.nombre_input)),
                     )
                     .child(
                         Button::new("cfg-crear-db")
@@ -515,7 +515,7 @@ impl FormularioDialog for RenombrarDbForm {
 }
 
 impl Render for RenombrarDbForm {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let actual = nombre_archivo(&self.origen);
         v_flex()
@@ -528,7 +528,7 @@ impl Render for RenombrarDbForm {
             )
             .child(form_field(
                 "Nuevo nombre",
-                Input::new(&self.nombre_input).centrado_optico(window, cx),
+                Entrada::new(&self.nombre_input),
                 cx,
             ))
             .when(self.es_activa, |el| {
@@ -612,7 +612,7 @@ impl FormularioDialog for RespaldarDbForm {
 }
 
 impl Render for RespaldarDbForm {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let origen = nombre_archivo(&self.origen);
         v_flex()
@@ -625,7 +625,7 @@ impl Render for RespaldarDbForm {
             )
             .child(form_field(
                 "Nombre del respaldo",
-                Input::new(&self.nombre_input).centrado_optico(window, cx),
+                Entrada::new(&self.nombre_input),
                 cx,
             ))
             .child(

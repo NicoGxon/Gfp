@@ -13,7 +13,7 @@ pub mod stat_card;
 pub mod title_bar;
 
 pub use boton::ButtonEtiquetaExt;
-pub use entrada::InputOpticoExt;
+pub use entrada::Entrada;
 pub use list::{EmptyState, RowActions};
 pub use page_header::PageHeader;
 pub use stat_card::StatCard;
