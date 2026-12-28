@@ -99,7 +99,7 @@ mod tests {
         use gpui_kit::component::theme::Theme;
         use gpui_kit::{Context, InteractiveElement, Render, VisualContext, px, size};
 
-        use crate::test_support::dibujar;
+        use crate::test_support::aplicar_desplazamiento_optico_y_dibujar;
 
         struct VistaPrueba;
         impl Render for VistaPrueba {
@@ -121,12 +121,7 @@ mod tests {
         cx.simulate_window_resize(cx.window_handle(), size(px(320.), px(120.)));
 
         let medir = |cx: &mut gpui_kit::VisualTestContext, offset_em: f32| {
-            cx.update(|window, cx| {
-                apariencia::establecer_desplazamiento_optico_prueba(offset_em, cx);
-                window.set_rem_size(px(11.));
-                vista.update(cx, |_, cx| cx.notify());
-            });
-            dibujar(cx);
+            aplicar_desplazamiento_optico_y_dibujar(&vista, px(11.), offset_em, cx);
             let boton = cx.debug_bounds("btn-prueba").expect("btn-prueba");
             let texto = cx.debug_bounds("etiqueta-boton").expect("etiqueta-boton");
             (boton, texto)

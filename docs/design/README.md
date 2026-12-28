@@ -21,14 +21,14 @@
 | Jerarquía | Título `text_2xl` seminegrita; sección `text_base` seminegrita; cuerpo `text_sm`; metadatos `text_xs`. Respetar el tamaño configurado. |
 | Importes | Fuente monoespaciada del usuario en listados y saldos. Alinear cifras a la derecha en tablas y campos. Mostrar el código de moneda en el valor o la etiqueta. |
 | Superficies | Fondo del tema, borde discreto y `secondary` para destacar saldos o indicar la fila bajo el puntero. Evitar tarjetas anidadas y no repintar `theme.background` sobre `Root`. |
-| Transparencia | Opacidad configurable entre 30% y 100% con efecto de fondo opcional (`Ninguno` o `Desenfoque`, sujeto al compositor del sistema). Al 100% la ventana permanece `Opaque` para preservar el renderizado subpíxel; al activar `Desenfoque` con 100% se mantiene la opacidad y se muestra una indicación. Textos, bordes, popovers y colores semánticos se mantienen opacos. |
+| Transparencia | Opacidad configurable entre 30% y 100% con efecto de fondo opcional (`Ninguno` o `Desenfoque`, sujeto al compositor del sistema). Al 100% la ventana permanece `Opaque` para preservar el renderizado subpíxel; al activar `Desenfoque` con 100% se mantiene la opacidad y se muestra una indicación. Textos y colores semánticos se mantienen opacos; los popovers acompañan la opacidad con un piso mínimo de legibilidad (85%). |
 | Bordes | Usar `theme.radius` en controles, `theme.radius_lg` en contenedores y `theme.window_radius` en ventanas, con radios internos concéntricos (`max(0, window_radius − 1 px)`) en `Root`, `TitleBar` y `Sidebar`. Valores en px (control/contenedor/ventana): cuadrado 0/0/0, sutil 4/6/6, estándar 6/8/10 y redondeado 12/16/14. |
 | Temas | Catálogo integrado agrupado en Oscuros y Claros (Catppuccin, Gruvbox, Kanagawa, Nord, One, Ayu, Tokyo Night, Dracula, Rosé Pine, Solarized, Everforest, Monokai Pro, Neon y los predeterminados del sistema) más temas JSON del usuario. Definir el set completo de tokens (incluido `chart.5`) y no fijar colores ni fuentes por vista. |
 | Semántica | Ingreso: éxito; gasto: peligro; transferencia: información; pendiente: advertencia. Acompañar el color con texto, no usarlo como única señal. |
 
 ## Componentes e interacción
 
-Reutilizar `PageHeader`, `StatCard`, `EmptyState`, `RowActions`, `form_field`, `ButtonEtiquetaExt`, `InputOpticoExt` y los diálogos de `crates/gfp-ui/src/components/`. Aplicar centrado óptico vertical en botones e inputs de una línea para fuentes con métricas compactas (p. ej. `URW Gothic`).
+Reutilizar `PageHeader`, `StatCard`, `EmptyState`, `RowActions`, `form_field`, `ButtonEtiquetaExt`, `Entrada` y los diálogos de `crates/gfp-ui/src/components/`. Aplicar centrado óptico vertical en botones e inputs de una línea para fuentes con métricas compactas (p. ej. `URW Gothic`).
 
 - Una acción principal por contexto. Recargar, Transferir e Invertir son secundarias en la vista; Transferir y Registrar operación son primarias en sus diálogos. Las cuentas de inversión se gestionan desde «Invertir» (aportar/retirar con cuentas de Banco o Efectivo) y se excluyen de «Transferir». Usar verbos concretos: «Crear cuenta», «Guardar cambios», «Eliminar».
 - Mostrar ayudas en acciones de fila que solo tienen icono. Los estados vacíos deben indicar un siguiente paso viable. Explicar requisitos antes de solicitar datos.

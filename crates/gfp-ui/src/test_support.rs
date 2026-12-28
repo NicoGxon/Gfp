@@ -52,6 +52,21 @@ pub(crate) fn dibujar(cx: &mut gpui_kit::VisualTestContext) {
 }
 
 #[cfg(debug_assertions)]
+pub(crate) fn aplicar_desplazamiento_optico_y_dibujar<V: 'static>(
+    vista: &Entity<V>,
+    rem: gpui_kit::Pixels,
+    offset_em: f32,
+    cx: &mut gpui_kit::VisualTestContext,
+) {
+    cx.update(|window, cx| {
+        crate::apariencia::establecer_desplazamiento_optico_prueba(offset_em, cx);
+        window.set_rem_size(rem);
+        vista.update(cx, |_, cx| cx.notify());
+    });
+    dibujar(cx);
+}
+
+#[cfg(debug_assertions)]
 pub(crate) fn pulsar(cx: &mut gpui_kit::VisualTestContext, selector: &'static str) {
     let centro = cx.debug_bounds(selector).expect(selector).center();
     cx.simulate_click(centro, gpui_kit::Modifiers::default());

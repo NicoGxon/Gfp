@@ -135,7 +135,7 @@ mod tests {
         use gpui_kit::component::theme::Theme;
         use gpui_kit::{AppContext, Context, InteractiveElement, Render, VisualContext, size};
 
-        use crate::test_support::dibujar;
+        use crate::test_support::aplicar_desplazamiento_optico_y_dibujar;
 
         struct VistaPrueba {
             entrada: Entity<InputState>,
@@ -171,12 +171,7 @@ mod tests {
         cx.simulate_window_resize(cx.window_handle(), size(px(360.), px(120.)));
 
         let medir = |cx: &mut gpui_kit::VisualTestContext, offset_em: f32| {
-            cx.update(|window, cx| {
-                apariencia::establecer_desplazamiento_optico_prueba(offset_em, cx);
-                window.set_rem_size(px(17.));
-                vista.update(cx, |_, cx| cx.notify());
-            });
-            dibujar(cx);
+            aplicar_desplazamiento_optico_y_dibujar(&vista, px(17.), offset_em, cx);
             let marco = cx.debug_bounds("input-marco").expect("input-marco");
             let sufijo = cx.debug_bounds("input-sufijo").expect("input-sufijo");
             let texto = vista.read_with(cx, |v, cx| {

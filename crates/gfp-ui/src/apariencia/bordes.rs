@@ -74,8 +74,11 @@ impl RootPlugin for EsquinasVentanaConcentricas {
 
 #[cfg(test)]
 mod tests {
-    use super::radios_internos_desde_ventana;
-    use gpui_kit::{Corners, px};
+    use super::{
+        EsquinasVentanaConcentricas, radios_internos_desde_ventana, registrar_esquinas_concentricas,
+    };
+    use gpui_kit::base::{Root, RootPlugin};
+    use gpui_kit::{AppContext, Corners, Empty, TestAppContext, px};
 
     #[test]
     fn radios_internos_restan_el_grosor_del_borde_sin_bajar_de_cero() {
@@ -101,5 +104,24 @@ mod tests {
                 bottom_left: px(5.0),
             }
         );
+    }
+
+    #[gpui_kit::test]
+    fn registrar_esquinas_concentricas_monta_plugin_sin_capas_en_root(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            registrar_esquinas_concentricas(cx);
+        });
+        let (root, cx) = cx.add_window_view(|window, cx| {
+            let vista = cx.new(|_| Empty);
+            Root::new(vista, window, cx)
+        });
+
+        root.read_with(cx, |root, cx| {
+            let plugin = root
+                .plugin::<EsquinasVentanaConcentricas>()
+                .expect("debe montar el plugin de esquinas concéntricas en Root");
+            assert!(!plugin.read(cx).has_open_layers(cx));
+        });
     }
 }
