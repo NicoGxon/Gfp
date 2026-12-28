@@ -1,6 +1,6 @@
 use super::campos::{CamposOperacion, etiqueta_cuenta, texto_saldo_cuenta};
 use gfp_config::FormatoNumero;
-use gfp_dominio::entidades::{Cuenta, CuentaId, Moneda, TipoCuenta};
+use gfp_dominio::entidades::{Cuenta, CuentaId, Moneda};
 use gfp_dominio::servicios::transferencia_servicio::SolicitudTransferencia;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{Input, InputState};
@@ -12,7 +12,7 @@ use crate::components::dialogs::{
     ALTO_FORMULARIO, ANCHO_FORMULARIO, FormularioDialog, abrir_dialog_formulario,
 };
 use crate::components::form::{
-    desplegable, error_banner, fila_campos, form_field, segmentos, toggle_button,
+    desplegable_opcional, error_banner, fila_campos, form_field, segmentos, toggle_button,
 };
 use crate::format::{fecha_actual, formatear_dinero};
 use crate::store::AppStore;
@@ -56,11 +56,8 @@ impl InversionForm {
             (inversiones, liquidas, s.configuracion().formato.clone())
         };
 
-        let (inversion_id, liquida_id) = seleccionar_cuentas_iniciales(
-            &cuentas_inversion,
-            &cuentas_liquidas,
-            cuenta_inversion_inicial,
-        );
+        let inversion_id = cuenta_inversion_inicial
+            .and_then(|id| cuentas_inversion.iter().find(|c| c.id == id).map(|c| c.id));
 
         let operacion =
             CamposOperacion::new(fecha_actual(), String::new(), formato_cfg, window, cx);
@@ -76,7 +73,7 @@ impl InversionForm {
             cuentas_inversion,
             cuentas_liquidas,
             inversion_id,
-            liquida_id,
+            liquida_id: None,
             operacion,
             descripcion_input,
             error: None,
@@ -99,10 +96,11 @@ impl InversionForm {
 
     fn cuenta_liquida_actual(&self) -> Option<&Cuenta> {
         let id = self.liquida_id?;
-        let inv = self.cuenta_inversion_actual()?;
-        self.cuentas_liquidas
-            .iter()
-            .find(|c| c.id == id && c.misma_moneda(&inv.moneda))
+        let liquida = self.cuentas_liquidas.iter().find(|c| c.id == id)?;
+        match self.cuenta_inversion_actual() {
+            Some(inv) if !liquida.misma_moneda(&inv.moneda) => None,
+            _ => Some(liquida),
+        }
     }
 
     fn seleccionar_inversion(&mut self, nuevo_id: CuentaId) {
@@ -111,9 +109,7 @@ impl InversionForm {
         }
         self.inversion_id = Some(nuevo_id);
         if self.cuenta_liquida_actual().is_none() {
-            self.liquida_id = self
-                .cuenta_inversion_actual()
-                .and_then(|inv| primera_liquida_compatible(&self.cuentas_liquidas, &inv.moneda));
+            self.liquida_id = None;
         }
         self.operacion.limpiar_errores();
         self.error = None;
@@ -159,7 +155,7 @@ impl InversionForm {
     fn render_campo_inversion(
         &self,
         etiqueta: &'static str,
-        actual: &Cuenta,
+        actual: Option<&Cuenta>,
         formato: FormatoNumero,
         cx: &Context<Self>,
     ) -> AnyElement {
@@ -173,59 +169,60 @@ impl InversionForm {
             .gap_1()
             .child(form_field(
                 etiqueta,
-                desplegable(
+                desplegable_opcional(
                     "inv-cuenta-inversion",
+                    "Seleccionar inversión…",
                     opciones,
-                    actual.id,
+                    actual.map(|c| c.id),
                     |this: &mut Self, id| this.seleccionar_inversion(id),
                     cx,
                 ),
                 cx,
             ))
-            .child(texto_saldo_cuenta(actual, formato, cx))
+            .when_some(actual, |el, c| el.child(texto_saldo_cuenta(c, formato, cx)))
             .into_any_element()
     }
 
     fn render_campo_liquida(
         &self,
         etiqueta: &'static str,
-        inv: &Cuenta,
+        inv: Option<&Cuenta>,
+        actual: Option<&Cuenta>,
         formato: FormatoNumero,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let mut opciones = Vec::new();
-        let mut actual: Option<&Cuenta> = None;
-        for c in self.cuentas_liquidas_compatibles(&inv.moneda) {
-            opciones.push((c.id, etiqueta_cuenta(c)));
-            if self.liquida_id == Some(c.id) {
-                actual = Some(c);
-            }
-        }
-        if opciones.is_empty() {
-            return form_field(
-                etiqueta,
-                error_banner(
-                    format!(
-                        "No hay cuentas de Banco o Efectivo en {}.",
-                        inv.moneda.codigo
-                    ),
-                    cx,
-                ),
-                cx,
-            )
-            .into_any_element();
-        }
+        let opciones: Vec<(CuentaId, String)> = match inv {
+            Some(inv) => self
+                .cuentas_liquidas_compatibles(&inv.moneda)
+                .map(|c| (c.id, etiqueta_cuenta(c)))
+                .collect(),
+            None => self
+                .cuentas_liquidas
+                .iter()
+                .map(|c| (c.id, etiqueta_cuenta(c)))
+                .collect(),
+        };
 
-        let seleccionada = actual.map(|c| c.id).unwrap_or(opciones[0].0);
+        if opciones.is_empty() {
+            let mensaje = match inv {
+                Some(inv) => format!(
+                    "No hay cuentas de Banco o Efectivo en {}.",
+                    inv.moneda.codigo
+                ),
+                None => "No hay cuentas de Banco o Efectivo registradas.".to_string(),
+            };
+            return form_field(etiqueta, error_banner(mensaje, cx), cx).into_any_element();
+        }
 
         v_flex()
             .gap_1()
             .child(form_field(
                 etiqueta,
-                desplegable(
+                desplegable_opcional(
                     "inv-cuenta-liquida",
+                    "Seleccionar cuenta…",
                     opciones,
-                    seleccionada,
+                    actual.map(|c| c.id),
                     |this: &mut Self, id| {
                         this.liquida_id = Some(id);
                         this.error = None;
@@ -239,50 +236,34 @@ impl InversionForm {
     }
 }
 
-fn primera_liquida_compatible(cuentas_liquidas: &[Cuenta], moneda: &Moneda) -> Option<CuentaId> {
-    let mut respaldo = None;
-    for c in cuentas_liquidas {
-        if c.misma_moneda(moneda) {
-            if c.tipo == TipoCuenta::Banco {
-                return Some(c.id);
-            }
-            respaldo.get_or_insert(c.id);
-        }
-    }
-    respaldo
-}
-
-fn seleccionar_cuentas_iniciales(
-    cuentas_inversion: &[Cuenta],
-    cuentas_liquidas: &[Cuenta],
-    inversion_inicial: Option<CuentaId>,
-) -> (Option<CuentaId>, Option<CuentaId>) {
-    if let Some(inv) =
-        inversion_inicial.and_then(|id| cuentas_inversion.iter().find(|c| c.id == id))
-    {
-        return (
-            Some(inv.id),
-            primera_liquida_compatible(cuentas_liquidas, &inv.moneda),
-        );
-    }
-    if let Some((inv_id, liq_id)) = cuentas_inversion.iter().find_map(|inv| {
-        primera_liquida_compatible(cuentas_liquidas, &inv.moneda).map(|liq| (inv.id, liq))
-    }) {
-        return (Some(inv_id), Some(liq_id));
-    }
-    (cuentas_inversion.first().map(|c| c.id), None)
-}
-
 impl FormularioDialog for InversionForm {
     fn guardar(&mut self, cx: &mut Context<Self>) -> Result<String, String> {
-        let Some(inversion) = self.cuenta_inversion_actual().cloned() else {
+        if self.cuentas_inversion.is_empty() {
+            self.operacion.limpiar_errores();
             return Err("Registra una cuenta de inversión para realizar esta operación.".into());
+        }
+        let Some(inversion) = self.cuenta_inversion_actual().cloned() else {
+            self.operacion.limpiar_errores();
+            return Err("Debes seleccionar una cuenta de inversión.".into());
         };
-        let Some(liquida) = self.cuenta_liquida_actual().cloned() else {
+        if self
+            .cuentas_liquidas_compatibles(&inversion.moneda)
+            .next()
+            .is_none()
+        {
+            self.operacion.limpiar_errores();
             return Err(format!(
                 "Registra una cuenta de Banco o Efectivo en {} para operar con «{}».",
                 inversion.moneda.codigo, inversion.nombre
             ));
+        }
+        let Some(liquida) = self.cuenta_liquida_actual().cloned() else {
+            self.operacion.limpiar_errores();
+            let rol = match self.modo {
+                ModoInversion::Aportar => "de origen",
+                ModoInversion::Retirar => "de destino",
+            };
+            return Err(format!("Debes seleccionar una cuenta {rol}."));
         };
 
         let (fecha, monto) = self.operacion.validar(&inversion.moneda, cx)?;
@@ -334,7 +315,7 @@ impl FormularioDialog for InversionForm {
 
 impl Render for InversionForm {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let Some(inv) = self.cuenta_inversion_actual() else {
+        if self.cuentas_inversion.is_empty() {
             return v_flex()
                 .py_2()
                 .child(error_banner(
@@ -342,17 +323,20 @@ impl Render for InversionForm {
                     cx,
                 ))
                 .into_any_element();
-        };
+        }
 
+        let inv = self.cuenta_inversion_actual();
+        let liq = self.cuenta_liquida_actual();
+        let moneda = inv.or(liq).map(|c| &c.moneda);
         let formato = self.store.read(cx).formato_numero();
         let (izquierda, derecha) = match self.modo {
             ModoInversion::Aportar => (
-                self.render_campo_liquida("Cuenta de origen", inv, formato, cx),
+                self.render_campo_liquida("Cuenta de origen", inv, liq, formato, cx),
                 self.render_campo_inversion("Cuenta de inversión", inv, formato, cx),
             ),
             ModoInversion::Retirar => (
                 self.render_campo_inversion("Cuenta de inversión", inv, formato, cx),
-                self.render_campo_liquida("Cuenta de destino", inv, formato, cx),
+                self.render_campo_liquida("Cuenta de destino", inv, liq, formato, cx),
             ),
         };
 
@@ -379,7 +363,7 @@ impl Render for InversionForm {
                     ),
             )
             .child(fila_campos(izquierda, derecha))
-            .child(self.operacion.fila_para_moneda(Some(&inv.moneda), cx))
+            .child(self.operacion.fila_para_moneda(moneda, cx))
             .child(form_field(
                 "Descripción",
                 Input::new(&self.descripcion_input),
@@ -413,47 +397,79 @@ pub(crate) fn abrir_dialog_inversion(
 
 #[cfg(test)]
 mod tests {
-    use gfp_dominio::entidades::{Cuenta, CuentaId, Moneda, TipoCuenta};
+    #[cfg(debug_assertions)]
+    #[gpui_kit::test]
+    fn inversion_inicia_vacia_sin_preseleccion_y_conserva_inversion_explicita(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use gfp_dominio::entidades::{NuevaCuenta, TipoCuenta};
+        use gpui_kit::AppContext;
+        use gpui_kit::component::Root;
 
-    use super::seleccionar_cuentas_iniciales;
+        use super::InversionForm;
+        use crate::components::dialogs::FormularioDialog;
+        use crate::test_support::abrir_store_en_memoria;
 
-    #[test]
-    fn seleccion_inversion_prioriza_inversion_compatible_y_banco() {
-        let cop = Moneda {
-            codigo: "COP".into(),
-            decimales: 0,
-        };
-        let usd = Moneda {
-            codigo: "USD".into(),
-            decimales: 2,
-        };
-        let cuenta = |id, nombre: &str, tipo, moneda: &Moneda| Cuenta {
-            id: CuentaId(id),
-            nombre: nombre.into(),
-            tipo,
-            moneda: moneda.clone(),
-            saldo: 0,
-        };
+        let (_tmp, store) = abrir_store_en_memoria(cx);
+        let (banco_id, fondo_id) = store.update(cx, |s, cx| {
+            let cop = s.crear_moneda("COP".into(), 0, cx).unwrap();
+            let banco = s
+                .crear_cuenta(
+                    NuevaCuenta {
+                        nombre: "Banco".into(),
+                        tipo: TipoCuenta::Banco,
+                        moneda: cop.clone(),
+                        saldo: 500_000,
+                    },
+                    cx,
+                )
+                .unwrap();
+            let fondo = s
+                .crear_cuenta(
+                    NuevaCuenta {
+                        nombre: "CDT COP".into(),
+                        tipo: TipoCuenta::Inversion,
+                        moneda: cop,
+                        saldo: 0,
+                    },
+                    cx,
+                )
+                .unwrap();
+            (banco.id, fondo.id)
+        });
 
-        let efectivo = cuenta(2, "Efectivo", TipoCuenta::Efectivo, &cop);
-        let banco = cuenta(3, "Banco", TipoCuenta::Banco, &cop);
-        let fondo_usd = cuenta(4, "ETF USD", TipoCuenta::Inversion, &usd);
-        let fondo_cop = cuenta(5, "CDT COP", TipoCuenta::Inversion, &cop);
+        cx.update(gpui_kit::init);
+        let (_root, cx) = cx.add_window_view(|window, cx| {
+            let vista = cx.new(|_| gpui_kit::Empty);
+            Root::new(vista, window, cx)
+        });
 
-        let inversiones = vec![fondo_usd.clone(), fondo_cop.clone()];
-        let liquidas = vec![efectivo, banco];
+        // Sin preselección inicia con ambas cuentas vacías y exige seleccionar ambas.
+        cx.update(|window, cx| {
+            let form = cx.new(|cx| InversionForm::new(store.clone(), None, window, cx));
+            form.update(cx, |f, cx| {
+                assert_eq!(f.inversion_id, None);
+                assert_eq!(f.liquida_id, None);
+                f.operacion.establecer_monto("100000".into(), window, cx);
+                assert!(f.guardar(cx).unwrap_err().contains("inversión"));
 
-        // Sin preselección salta la inversión USD sin contraparte y elige CDT COP + Banco.
-        assert_eq!(
-            seleccionar_cuentas_iniciales(&inversiones, &liquidas, None),
-            (Some(fondo_cop.id), Some(CuentaId(3)))
-        );
+                f.seleccionar_inversion(fondo_id);
+                assert_eq!(f.liquida_id, None);
+                assert!(f.guardar(cx).unwrap_err().contains("origen"));
 
-        // Con preselección explícita respeta la cuenta elegida aunque no tenga contraparte líquida.
-        assert_eq!(
-            seleccionar_cuentas_iniciales(&inversiones, &liquidas, Some(fondo_usd.id)),
-            (Some(fondo_usd.id), None)
-        );
+                f.liquida_id = Some(banco_id);
+                assert!(f.guardar(cx).is_ok());
+            });
+        });
+
+        // Con cuenta de inversión explícita (desde tarjeta de Cuentas) solo preselecciona esa inversión.
+        cx.update(|window, cx| {
+            let form = cx.new(|cx| InversionForm::new(store.clone(), Some(fondo_id), window, cx));
+            form.read_with(cx, |f, _| {
+                assert_eq!(f.inversion_id, Some(fondo_id));
+                assert_eq!(f.liquida_id, None);
+            });
+        });
     }
 
     #[cfg(debug_assertions)]
@@ -464,7 +480,7 @@ mod tests {
         use std::cell::RefCell;
         use std::rc::Rc;
 
-        use gfp_dominio::entidades::NuevaCuenta;
+        use gfp_dominio::entidades::{NuevaCuenta, TipoCuenta};
         use gpui_kit::component::Root;
         use gpui_kit::{AppContext, px, size};
 
@@ -539,7 +555,8 @@ mod tests {
                         assert_eq!(f.modo, ModoInversion::Aportar);
                         assert_eq!(f.cuentas_liquidas.len(), 1);
                         assert_eq!(f.inversion_id, Some(fondo_id));
-                        assert_eq!(f.liquida_id, Some(banco_id));
+                        assert_eq!(f.liquida_id, None);
+                        f.liquida_id = Some(banco_id);
                         f.operacion.establecer_monto("400000".into(), window, cx);
                         f.descripcion_input.update(cx, |input, cx| {
                             input.replace_all("Aporte mensual", window, cx);
@@ -592,10 +609,13 @@ mod tests {
             .expect("debe haber construido el formulario de retiro");
         pulsar(&mut modal_retiro, "inv-modo-retirar");
 
-        // Primero intentar retirar más del saldo disponible -> error sin modificar saldos.
+        // Primero intentar retirar sin cuenta destino o más del saldo disponible -> error sin modificar saldos.
         modal_retiro.update(|window, cx| {
             form_retiro.update(cx, |f, cx| {
                 assert_eq!(f.modo, ModoInversion::Retirar);
+                f.operacion.establecer_monto("150000".into(), window, cx);
+                assert!(f.guardar(cx).unwrap_err().contains("destino"));
+                f.liquida_id = Some(banco_id);
                 f.operacion.establecer_monto("500000".into(), window, cx);
                 assert!(f.guardar(cx).is_err());
                 f.operacion.establecer_monto("150000".into(), window, cx);
@@ -620,82 +640,74 @@ mod tests {
     fn seleccionar_inversion_actualiza_contraparte_y_rechaza_sin_liquida(
         cx: &mut gpui_kit::TestAppContext,
     ) {
-        use gfp_dominio::entidades::NuevaCuenta;
-        use gpui_kit::component::Root;
+        use gfp_dominio::entidades::{NuevaCuenta, TipoCuenta};
         use gpui_kit::AppContext;
+        use gpui_kit::component::Root;
 
         use super::InversionForm;
         use crate::components::dialogs::FormularioDialog;
         use crate::test_support::abrir_store_en_memoria;
 
         let (_tmp, store) = abrir_store_en_memoria(cx);
-        let (efectivo_id, banco_id, fondo_cop_1, fondo_cop_2, fondo_usd) =
-            store.update(cx, |s, cx| {
-                let cop = s.crear_moneda("COP".into(), 0, cx).unwrap();
-                let usd = s.crear_moneda("USD".into(), 2, cx).unwrap();
-                let efectivo = s
-                    .crear_cuenta(
-                        NuevaCuenta {
-                            nombre: "Efectivo".into(),
-                            tipo: TipoCuenta::Efectivo,
-                            moneda: cop.clone(),
-                            saldo: 200_000,
-                        },
-                        cx,
-                    )
-                    .unwrap();
-                let banco = s
-                    .crear_cuenta(
-                        NuevaCuenta {
-                            nombre: "Banco".into(),
-                            tipo: TipoCuenta::Banco,
-                            moneda: cop.clone(),
-                            saldo: 500_000,
-                        },
-                        cx,
-                    )
-                    .unwrap();
-                let fondo_cop_1 = s
-                    .crear_cuenta(
-                        NuevaCuenta {
-                            nombre: "CDT 1".into(),
-                            tipo: TipoCuenta::Inversion,
-                            moneda: cop.clone(),
-                            saldo: 0,
-                        },
-                        cx,
-                    )
-                    .unwrap();
-                let fondo_cop_2 = s
-                    .crear_cuenta(
-                        NuevaCuenta {
-                            nombre: "CDT 2".into(),
-                            tipo: TipoCuenta::Inversion,
-                            moneda: cop,
-                            saldo: 0,
-                        },
-                        cx,
-                    )
-                    .unwrap();
-                let fondo_usd = s
-                    .crear_cuenta(
-                        NuevaCuenta {
-                            nombre: "ETF USD".into(),
-                            tipo: TipoCuenta::Inversion,
-                            moneda: usd,
-                            saldo: 0,
-                        },
-                        cx,
-                    )
-                    .unwrap();
-                (
-                    efectivo.id,
-                    banco.id,
-                    fondo_cop_1.id,
-                    fondo_cop_2.id,
-                    fondo_usd.id,
+        let (efectivo_id, fondo_cop_1, fondo_cop_2, fondo_usd) = store.update(cx, |s, cx| {
+            let cop = s.crear_moneda("COP".into(), 0, cx).unwrap();
+            let usd = s.crear_moneda("USD".into(), 2, cx).unwrap();
+            let efectivo = s
+                .crear_cuenta(
+                    NuevaCuenta {
+                        nombre: "Efectivo".into(),
+                        tipo: TipoCuenta::Efectivo,
+                        moneda: cop.clone(),
+                        saldo: 200_000,
+                    },
+                    cx,
                 )
-            });
+                .unwrap();
+            s.crear_cuenta(
+                NuevaCuenta {
+                    nombre: "Banco".into(),
+                    tipo: TipoCuenta::Banco,
+                    moneda: cop.clone(),
+                    saldo: 500_000,
+                },
+                cx,
+            )
+            .unwrap();
+            let fondo_cop_1 = s
+                .crear_cuenta(
+                    NuevaCuenta {
+                        nombre: "CDT 1".into(),
+                        tipo: TipoCuenta::Inversion,
+                        moneda: cop.clone(),
+                        saldo: 0,
+                    },
+                    cx,
+                )
+                .unwrap();
+            let fondo_cop_2 = s
+                .crear_cuenta(
+                    NuevaCuenta {
+                        nombre: "CDT 2".into(),
+                        tipo: TipoCuenta::Inversion,
+                        moneda: cop,
+                        saldo: 0,
+                    },
+                    cx,
+                )
+                .unwrap();
+            let fondo_usd = s
+                .crear_cuenta(
+                    NuevaCuenta {
+                        nombre: "ETF USD".into(),
+                        tipo: TipoCuenta::Inversion,
+                        moneda: usd,
+                        saldo: 0,
+                    },
+                    cx,
+                )
+                .unwrap();
+            (efectivo.id, fondo_cop_1.id, fondo_cop_2.id, fondo_usd.id)
+        });
 
         cx.update(gpui_kit::init);
         let (_root, cx) = cx.add_window_view(|window, cx| {
@@ -707,7 +719,7 @@ mod tests {
             let form = cx.new(|cx| InversionForm::new(store.clone(), Some(fondo_cop_1), window, cx));
             form.update(cx, |f, cx| {
                 assert_eq!(f.inversion_id, Some(fondo_cop_1));
-                assert_eq!(f.liquida_id, Some(banco_id));
+                assert_eq!(f.liquida_id, None);
 
                 // Al cambiar a otra inversión en la misma moneda se conserva la líquida elegida.
                 f.liquida_id = Some(efectivo_id);
@@ -728,9 +740,9 @@ mod tests {
                 let err = f.guardar(cx).unwrap_err();
                 assert!(err.contains("USD"));
 
-                // Al volver a una inversión en COP selecciona Banco por defecto.
+                // Al volver a una inversión en COP no autoselecciona contraparte líquida.
                 f.seleccionar_inversion(fondo_cop_1);
-                assert_eq!(f.liquida_id, Some(banco_id));
+                assert_eq!(f.liquida_id, None);
             });
         });
     }

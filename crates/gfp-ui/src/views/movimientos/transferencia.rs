@@ -1,6 +1,6 @@
 use super::campos::{CamposOperacion, etiqueta_cuenta, texto_saldo_cuenta};
 use gfp_config::FormatoNumero;
-use gfp_dominio::entidades::{Cuenta, Movimiento, MovimientoId, ProgresoDeuda, TipoCuenta};
+use gfp_dominio::entidades::{Cuenta, CuentaId, Movimiento, MovimientoId, ProgresoDeuda, TipoCuenta};
 use gfp_dominio::servicios::transferencia_servicio::SolicitudTransferencia;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::{ActiveTheme, v_flex};
@@ -10,7 +10,9 @@ use gpui_kit::*;
 use crate::components::dialogs::{
     ALTO_FORMULARIO, ANCHO_FORMULARIO, FormularioDialog, abrir_dialog_formulario,
 };
-use crate::components::form::{desplegable, error_banner, fila_campos, form_field};
+use crate::components::form::{
+    desplegable, desplegable_opcional, error_banner, fila_campos, form_field,
+};
 use crate::format::{
     etiqueta_conteo_pagos, fecha_actual, formatear_dinero, formatear_monto_editable,
     sugerir_descripcion_pago,
@@ -20,8 +22,8 @@ use crate::store::AppStore;
 pub struct TransferenciaForm {
     store: Entity<AppStore>,
     cuentas: Vec<Cuenta>,
-    origen_idx: usize,
-    destino_idx: usize,
+    origen_id: Option<CuentaId>,
+    destino_id: Option<CuentaId>,
     deuda_id: Option<MovimientoId>,
     pendiente_prellenar: Option<MovimientoId>,
     operacion: CamposOperacion,
@@ -40,13 +42,16 @@ impl TransferenciaForm {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let (cuentas, formato_cfg, monto_inicial, desc_inicial, origen_idx, destino_idx, deuda_id) = {
+        let (cuentas, formato_cfg, monto_inicial, desc_inicial, destino_id, deuda_id) = {
             let s = store.read(cx);
             let cuentas = cuentas_transferibles(s.cuentas());
             let formato_cfg = s.configuracion().formato.clone();
 
             if let Some(deuda) = deuda_inicial {
-                let (origen_idx, destino_idx) = seleccionar_cuentas_para_deuda(&cuentas, deuda);
+                let destino_id = cuentas
+                    .iter()
+                    .find(|c| c.id == deuda.cuenta_id)
+                    .map(|c| c.id);
                 let progreso = s.progreso_deuda(deuda);
                 let (monto_str, desc_str) =
                     sugerencia_pago_deuda(deuda, progreso, formato_cfg.formato_numero);
@@ -55,19 +60,16 @@ impl TransferenciaForm {
                     formato_cfg,
                     monto_str,
                     desc_str,
-                    origen_idx,
-                    destino_idx,
+                    destino_id,
                     Some(deuda.id),
                 )
             } else {
-                let (origen_idx, destino_idx) = seleccionar_cuentas_por_defecto(&cuentas);
                 (
                     cuentas,
                     formato_cfg,
                     String::new(),
                     String::new(),
-                    origen_idx,
-                    destino_idx,
+                    None,
                     None,
                 )
             }
@@ -87,14 +89,24 @@ impl TransferenciaForm {
         Self {
             store,
             cuentas,
-            origen_idx,
-            destino_idx,
+            origen_id: None,
+            destino_id,
             deuda_id,
             pendiente_prellenar: None,
             operacion,
             descripcion_input,
             error: None,
         }
+    }
+
+    fn cuenta_origen(&self) -> Option<&Cuenta> {
+        let id = self.origen_id?;
+        self.cuentas.iter().find(|c| c.id == id)
+    }
+
+    fn cuenta_destino(&self) -> Option<&Cuenta> {
+        let id = self.destino_id?;
+        self.cuentas.iter().find(|c| c.id == id)
     }
 
     fn aplicar_prellenado_deuda(
@@ -129,29 +141,38 @@ impl TransferenciaForm {
     fn render_selector_cuentas(
         &self,
         id_prefix: &'static str,
-        seleccionada: usize,
+        seleccionada: Option<CuentaId>,
         es_origen: bool,
         cx: &Context<Self>,
     ) -> AnyElement {
         let opciones = self
             .cuentas
             .iter()
-            .enumerate()
-            .map(|(idx, cuenta)| (idx, etiqueta_cuenta(cuenta)))
+            .map(|cuenta| (cuenta.id, etiqueta_cuenta(cuenta)))
             .collect();
-        desplegable(
+        let placeholder = if es_origen {
+            "Seleccionar origen…"
+        } else {
+            "Seleccionar destino…"
+        };
+        desplegable_opcional(
             id_prefix,
+            placeholder,
             opciones,
             seleccionada,
             if es_origen {
-                |this: &mut Self, idx| this.origen_idx = idx
+                |this: &mut Self, id| {
+                    this.origen_id = Some(id);
+                    this.error = None;
+                }
             } else {
-                |this: &mut Self, idx| {
-                    if this.destino_idx != idx {
-                        this.destino_idx = idx;
+                |this: &mut Self, id| {
+                    if this.destino_id != Some(id) {
+                        this.destino_id = Some(id);
                         this.deuda_id = None;
                         this.pendiente_prellenar = None;
                     }
+                    this.error = None;
                 }
             },
             cx,
@@ -233,40 +254,6 @@ fn cuentas_transferibles(cuentas: &[Cuenta]) -> Vec<Cuenta> {
         .collect()
 }
 
-fn seleccionar_cuentas_para_deuda(cuentas: &[Cuenta], deuda: &Movimiento) -> (usize, usize) {
-    let destino_idx = cuentas
-        .iter()
-        .position(|c| c.id == deuda.cuenta_id)
-        .unwrap_or(0);
-    // Preferir una cuenta líquida (Banco/Efectivo) de la misma moneda como origen.
-    let origen_idx = cuentas
-        .iter()
-        .position(|c| {
-            c.id != deuda.cuenta_id
-                && c.misma_moneda(&deuda.monto.moneda)
-                && c.tipo.es_liquida()
-        })
-        .or_else(|| {
-            cuentas
-                .iter()
-                .position(|c| c.id != deuda.cuenta_id && c.misma_moneda(&deuda.monto.moneda))
-        })
-        .unwrap_or(0);
-    (origen_idx, destino_idx)
-}
-
-fn seleccionar_cuentas_por_defecto(cuentas: &[Cuenta]) -> (usize, usize) {
-    let destino_idx = cuentas
-        .first()
-        .and_then(|origen| {
-            cuentas
-                .iter()
-                .position(|c| c.id != origen.id && c.misma_moneda(&origen.moneda))
-        })
-        .unwrap_or(usize::from(cuentas.len() > 1));
-    (0, destino_idx)
-}
-
 fn sugerencia_pago_deuda(
     deuda: &Movimiento,
     progreso: Option<ProgresoDeuda>,
@@ -318,20 +305,29 @@ fn formatear_ayuda_deuda(
 
 impl FormularioDialog for TransferenciaForm {
     fn guardar(&mut self, cx: &mut Context<Self>) -> Result<String, String> {
-        let (Some(origen), Some(destino)) = (
-            self.cuentas.get(self.origen_idx).cloned(),
-            self.cuentas.get(self.destino_idx).cloned(),
-        ) else {
+        if self.cuentas.len() < 2 {
+            self.operacion.limpiar_errores();
             return Err("Necesitas al menos 2 cuentas operativas registradas.".to_string());
+        }
+        let Some(origen) = self.cuenta_origen().cloned() else {
+            self.operacion.limpiar_errores();
+            return Err("Debes seleccionar una cuenta de origen.".to_string());
+        };
+        let Some(destino) = self.cuenta_destino().cloned() else {
+            self.operacion.limpiar_errores();
+            return Err("Debes seleccionar una cuenta de destino.".to_string());
         };
 
-        let (fecha, monto) = self.operacion.validar(&origen.moneda, cx)?;
         if origen.id == destino.id {
+            self.operacion.limpiar_errores();
             return Err("Elige una cuenta de destino distinta de la de origen.".into());
         }
         if !origen.misma_moneda(&destino.moneda) {
+            self.operacion.limpiar_errores();
             return Err("Las cuentas deben tener la misma moneda.".into());
         }
+
+        let (fecha, monto) = self.operacion.validar(&origen.moneda, cx)?;
 
         let descripcion = self.descripcion_input.read(cx).value().trim().to_string();
         let deuda_id = if destino.tipo == TipoCuenta::TarjetaCredito {
@@ -388,11 +384,10 @@ impl Render for TransferenciaForm {
                 .into_any_element();
         }
         let formato = self.store.read(cx).formato_numero();
-        let moneda_origen = self.cuentas.get(self.origen_idx).map(|c| &c.moneda);
-        let selector_deuda = self
-            .cuentas
-            .get(self.destino_idx)
-            .and_then(|destino| self.render_selector_deuda(destino, cx));
+        let origen = self.cuenta_origen();
+        let destino = self.cuenta_destino();
+        let moneda_operacion = origen.or(destino).map(|c| &c.moneda);
+        let selector_deuda = destino.and_then(|d| self.render_selector_deuda(d, cx));
 
         v_flex()
             .gap_3()
@@ -401,21 +396,25 @@ impl Render for TransferenciaForm {
                     .gap_1()
                     .child(form_field(
                         "Cuenta de origen",
-                        self.render_selector_cuentas("trf-origen", self.origen_idx, true, cx),
+                        self.render_selector_cuentas("trf-origen", self.origen_id, true, cx),
                         cx,
                     ))
-                    .child(texto_saldo_cuenta(&self.cuentas[self.origen_idx], formato, cx)),
+                    .when_some(origen, |el, c| {
+                        el.child(texto_saldo_cuenta(c, formato, cx))
+                    }),
                 v_flex()
                     .gap_1()
                     .child(form_field(
                         "Cuenta de destino",
-                        self.render_selector_cuentas("trf-destino", self.destino_idx, false, cx),
+                        self.render_selector_cuentas("trf-destino", self.destino_id, false, cx),
                         cx,
                     ))
-                    .child(texto_saldo_cuenta(&self.cuentas[self.destino_idx], formato, cx)),
+                    .when_some(destino, |el, c| {
+                        el.child(texto_saldo_cuenta(c, formato, cx))
+                    }),
             ))
             .when_some(selector_deuda, |el, selector| el.child(selector))
-            .child(self.operacion.fila_para_moneda(moneda_origen, cx))
+            .child(self.operacion.fila_para_moneda(moneda_operacion, cx))
             .child(form_field(
                 "Descripción",
                 Input::new(&self.descripcion_input),
@@ -462,17 +461,14 @@ pub fn abrir_dialog_pago_deuda(
 #[cfg(test)]
 mod tests {
     use gfp_dominio::entidades::{
-        ClasificacionTransaccion, Dinero, DireccionFlujo, EstadoTransaccion, NaiveDate, TipoCuenta,
+        ClasificacionTransaccion, Cuenta, CuentaId, Dinero, DireccionFlujo, EstadoTransaccion,
+        Moneda, NaiveDate, TipoCuenta,
     };
 
-    use super::{
-        cuentas_transferibles, seleccionar_cuentas_para_deuda, seleccionar_cuentas_por_defecto,
-    };
+    use super::cuentas_transferibles;
 
     #[test]
-    fn seleccionar_cuentas_prioriza_cuenta_liquida_de_misma_moneda() {
-        use gfp_dominio::entidades::{Cuenta, CuentaId, Moneda, Movimiento, MovimientoId};
-
+    fn cuentas_transferibles_excluye_cuentas_de_inversion() {
         let cop = Moneda {
             codigo: "COP".into(),
             decimales: 0,
@@ -488,48 +484,7 @@ mod tests {
             moneda: moneda.clone(),
             saldo: 0,
         };
-        let deuda = Movimiento {
-            id: MovimientoId(10),
-            fecha: NaiveDate::from_ymd_opt(2026, 12, 1).unwrap(),
-            monto: Dinero {
-                monto: 100_000,
-                moneda: cop.clone(),
-            },
-            cuenta_id: CuentaId(2),
-            categoria_id: None,
-            transaccion: ClasificacionTransaccion::Gasto,
-            tipo: DireccionFlujo::Salida,
-            descripcion: "Compra".into(),
-            estado: EstadoTransaccion::Pendiente,
-            movimiento_asociado_id: None,
-            deuda_id: None,
-            cuotas_totales: Some(2),
-        };
 
-        // Prefiere Banco/Efectivo de la misma moneda sobre otra tarjeta de crédito.
-        let cuentas_con_banco = vec![
-            cuenta(1, "Master", TipoCuenta::TarjetaCredito, &cop),
-            cuenta(2, "Visa", TipoCuenta::TarjetaCredito, &cop),
-            cuenta(3, "Ahorros USD", TipoCuenta::Banco, &usd),
-            cuenta(4, "Banco COP", TipoCuenta::Banco, &cop),
-        ];
-        assert_eq!(
-            seleccionar_cuentas_para_deuda(&cuentas_con_banco, &deuda),
-            (3, 1)
-        );
-
-        // Si no hay cuenta líquida de la misma moneda, cae a otra tarjeta compatible.
-        let cuentas_solo_tarjetas = vec![
-            cuenta(1, "Master", TipoCuenta::TarjetaCredito, &cop),
-            cuenta(2, "Visa", TipoCuenta::TarjetaCredito, &cop),
-            cuenta(3, "Ahorros USD", TipoCuenta::Banco, &usd),
-        ];
-        assert_eq!(
-            seleccionar_cuentas_para_deuda(&cuentas_solo_tarjetas, &deuda),
-            (0, 1)
-        );
-
-        // Selección por defecto empareja la primera cuenta con la siguiente de su misma moneda.
         let cuentas_mixtas = vec![
             cuenta(1, "Banco COP", TipoCuenta::Banco, &cop),
             cuenta(2, "Banco USD", TipoCuenta::Banco, &usd),
@@ -543,22 +498,95 @@ mod tests {
                 .iter()
                 .all(|c| c.tipo != TipoCuenta::Inversion)
         );
-        assert_eq!(seleccionar_cuentas_por_defecto(&transferibles), (0, 2));
     }
 
     #[cfg(debug_assertions)]
     #[gpui_kit::test]
-    fn confirmar_pago_deuda_funciona_al_primer_clic_sin_enfocar_campos(
+    fn transferencia_inicia_sin_cuentas_y_exige_seleccion(cx: &mut gpui_kit::TestAppContext) {
+        use gfp_dominio::entidades::NuevaCuenta;
+        use gpui_kit::AppContext;
+        use gpui_kit::component::Root;
+
+        use super::TransferenciaForm;
+        use crate::components::dialogs::FormularioDialog;
+        use crate::test_support::abrir_store_en_memoria;
+
+        let (_tmp, store) = abrir_store_en_memoria(cx);
+        let (banco_id, efectivo_id) = store.update(cx, |s, cx| {
+            let cop = s.crear_moneda("COP".into(), 0, cx).unwrap();
+            let banco = s
+                .crear_cuenta(
+                    NuevaCuenta {
+                        nombre: "Banco".into(),
+                        tipo: TipoCuenta::Banco,
+                        moneda: cop.clone(),
+                        saldo: 500_000,
+                    },
+                    cx,
+                )
+                .unwrap();
+            let efectivo = s
+                .crear_cuenta(
+                    NuevaCuenta {
+                        nombre: "Efectivo".into(),
+                        tipo: TipoCuenta::Efectivo,
+                        moneda: cop,
+                        saldo: 0,
+                    },
+                    cx,
+                )
+                .unwrap();
+            (banco.id, efectivo.id)
+        });
+
+        cx.update(gpui_kit::init);
+        let (_root, cx) = cx.add_window_view(|window, cx| {
+            let vista = cx.new(|_| gpui_kit::Empty);
+            Root::new(vista, window, cx)
+        });
+
+        cx.update(|window, cx| {
+            let form = cx.new(|cx| TransferenciaForm::new(store.clone(), window, cx));
+            form.update(cx, |f, cx| {
+                assert_eq!(f.origen_id, None);
+                assert_eq!(f.destino_id, None);
+
+                f.operacion.establecer_monto("100000".into(), window, cx);
+                assert!(f.guardar(cx).unwrap_err().contains("origen"));
+
+                f.origen_id = Some(banco_id);
+                assert!(f.guardar(cx).unwrap_err().contains("destino"));
+
+                f.destino_id = Some(efectivo_id);
+                assert!(f.guardar(cx).is_ok());
+            });
+        });
+
+        store.read_with(cx, |s, _| {
+            assert_eq!(s.cuenta(banco_id).unwrap().saldo, 400_000);
+            assert_eq!(s.cuenta(efectivo_id).unwrap().saldo, 100_000);
+        });
+    }
+
+    #[cfg(debug_assertions)]
+    #[gpui_kit::test]
+    fn pago_deuda_preselecciona_tarjeta_exige_origen_y_confirma_sin_enfocar_campos(
         cx: &mut gpui_kit::TestAppContext,
     ) {
+        use std::cell::RefCell;
+        use std::rc::Rc;
+
         use gfp_dominio::entidades::NuevaCuenta;
         use gfp_dominio::servicios::movimiento_servicio::SolicitudMovimiento;
         use gpui_kit::component::Root;
         use gpui_kit::{AppContext, px, size};
 
-        use super::abrir_dialog_pago_deuda;
+        use super::TransferenciaForm;
+        use crate::components::dialogs::{
+            ALTO_FORMULARIO, ANCHO_FORMULARIO, FormularioDialog, abrir_dialog_formulario,
+        };
         use crate::test_support::{
-            abrir_contexto_modal, abrir_store_en_memoria, pulsar_y_cerrar,
+            abrir_contexto_modal, abrir_store_en_memoria, dibujar, pulsar_y_cerrar,
         };
 
         let (_tmp, store) = abrir_store_en_memoria(cx);
@@ -618,10 +646,44 @@ mod tests {
 
         let store_dialog = store.clone();
         let deuda_dialog = deuda.clone();
+        let form_slot = Rc::new(RefCell::new(None));
+        let form_capture = Rc::clone(&form_slot);
         padre.update(|window, cx| {
-            abrir_dialog_pago_deuda(store_dialog, deuda_dialog, window, cx);
+            abrir_dialog_formulario(
+                "Registrar pago de deuda",
+                ANCHO_FORMULARIO,
+                ALTO_FORMULARIO,
+                "Registrar pago",
+                move |window, cx| {
+                    let form = cx.new(|cx| {
+                        TransferenciaForm::new_con_deuda(
+                            store_dialog,
+                            Some(&deuda_dialog),
+                            window,
+                            cx,
+                        )
+                    });
+                    *form_capture.borrow_mut() = Some(form.clone());
+                    form
+                },
+                window,
+                cx,
+            );
         });
         let mut modal = abrir_contexto_modal(cx, size(px(520.), px(520.)));
+        let form = form_slot.borrow_mut().take().unwrap();
+
+        // Conserva la tarjeta destino de la deuda, exige elegir origen y mantiene monto/descripción sugeridos.
+        modal.update(|_, cx| {
+            form.update(cx, |f, cx| {
+                assert_eq!(f.destino_id, Some(visa_id));
+                assert_eq!(f.origen_id, None);
+                assert!(f.guardar(cx).unwrap_err().contains("origen"));
+                f.origen_id = Some(banco_id);
+                cx.notify();
+            });
+        });
+        dibujar(&mut modal);
 
         // Sin hacer clic en ningún input (monto o descripción), pulsar el botón principal directamente.
         pulsar_y_cerrar(&mut modal, "dialog-form-guardar");
