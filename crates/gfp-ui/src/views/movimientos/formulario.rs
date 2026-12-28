@@ -15,7 +15,7 @@ use crate::components::dialogs::{
     ALTO_FORMULARIO, ANCHO_FORMULARIO, FormularioDialog, abrir_dialog_confirmar,
     abrir_dialog_formulario,
 };
-use crate::components::form::{error_banner, form_field, toggle_button};
+use crate::components::form::{error_banner, form_field, toggle_button, toggle_flujo};
 use crate::format::{
     fecha_actual, formatear_dinero, formatear_monto_editable, parsear_cuotas_opcional,
 };
@@ -144,21 +144,25 @@ impl MovimientoForm {
 
         segmentos(cx)
             .child(
-                toggle_button(
+                toggle_flujo(
                     "mov-tipo-gasto",
                     "Gasto",
                     Some(IconName::ArrowUpRight),
+                    DireccionFlujo::Salida,
                     es_salida,
+                    cx,
                     cx.listener(|this, _, _, cx| this.cambiar_tipo(DireccionFlujo::Salida, cx)),
                 )
                 .flex_1(),
             )
             .child(
-                toggle_button(
+                toggle_flujo(
                     "mov-tipo-ingreso",
                     "Ingreso",
                     Some(IconName::ArrowDownLeft),
+                    DireccionFlujo::Entrada,
                     es_entrada,
+                    cx,
                     cx.listener(|this, _, _, cx| this.cambiar_tipo(DireccionFlujo::Entrada, cx)),
                 )
                 .flex_1(),

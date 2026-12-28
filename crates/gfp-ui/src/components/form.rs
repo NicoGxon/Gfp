@@ -1,5 +1,6 @@
+use gfp_dominio::entidades::DireccionFlujo;
 use gpui_kit::assets::IconName;
-use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants};
 use gpui_kit::component::{ActiveTheme, Selectable, StyledExt, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -123,4 +124,89 @@ pub fn toggle_button(
         .when_some(icono, |b, ic| b.icon(ic))
         .etiqueta(etiqueta)
         .on_click(on_click)
+}
+
+fn variante_toggle_flujo(
+    flujo: DireccionFlujo,
+    seleccionado: bool,
+    cx: &App,
+) -> ButtonCustomVariant {
+    let theme = cx.theme();
+    let base = match flujo {
+        DireccionFlujo::Salida => theme.danger,
+        DireccionFlujo::Entrada => theme.success,
+    };
+    let fondo_activo = if theme.is_dark() {
+        base.opacity(0.18)
+    } else {
+        base.opacity(0.14)
+    };
+
+    if seleccionado {
+        let fondo_hover = if theme.is_dark() {
+            base.opacity(0.24)
+        } else {
+            base.opacity(0.20)
+        };
+        ButtonCustomVariant::new(cx)
+            .color(base)
+            .foreground(base)
+            .hover(fondo_hover)
+            .hover_foreground(base)
+            .active(fondo_activo)
+    } else {
+        ButtonCustomVariant::new(cx)
+            .color(theme.transparent)
+            .foreground(theme.muted_foreground)
+            .hover(base.opacity(0.10))
+            .hover_foreground(base)
+            .active(fondo_activo)
+    }
+}
+
+/// Botón segmentado con semántica visual de flujo (`Gasto` en peligro, `Ingreso` en éxito).
+pub fn toggle_flujo(
+    id: impl Into<ElementId>,
+    etiqueta: impl Into<SharedString>,
+    icono: Option<IconName>,
+    flujo: DireccionFlujo,
+    seleccionado: bool,
+    cx: &App,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Button {
+    let variante = variante_toggle_flujo(flujo, seleccionado, cx);
+    Button::new(id)
+        .outline()
+        .custom(variante)
+        .selected(seleccionado)
+        .compact()
+        .when(seleccionado, |b| b.font_semibold())
+        .when_some(icono, |b, ic| b.icon(ic))
+        .etiqueta(etiqueta)
+        .on_click(on_click)
+}
+
+#[cfg(test)]
+mod tests {
+    use gfp_dominio::entidades::DireccionFlujo;
+
+    use super::variante_toggle_flujo;
+
+    #[gpui_kit::test]
+    fn variante_toggle_flujo_distingue_gasto_ingreso_y_seleccion(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        cx.update(gpui_kit::init);
+        cx.read(|cx| {
+            let gasto_activo = variante_toggle_flujo(DireccionFlujo::Salida, true, cx);
+            let ingreso_activo = variante_toggle_flujo(DireccionFlujo::Entrada, true, cx);
+            let gasto_inactivo = variante_toggle_flujo(DireccionFlujo::Salida, false, cx);
+            let ingreso_inactivo = variante_toggle_flujo(DireccionFlujo::Entrada, false, cx);
+
+            assert_ne!(gasto_activo, ingreso_activo);
+            assert_ne!(gasto_activo, gasto_inactivo);
+            assert_ne!(ingreso_activo, ingreso_inactivo);
+            assert_ne!(gasto_inactivo, ingreso_inactivo);
+        });
+    }
 }

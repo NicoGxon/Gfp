@@ -12,7 +12,7 @@ use gpui_kit::*;
 
 use crate::components::escala::sincronizar_por_ancho_util;
 use crate::components::filtros::{selector_moneda, selector_periodo};
-use crate::components::form::{error_banner, segmentos, toggle_button};
+use crate::components::form::{error_banner, segmentos, toggle_button, toggle_flujo};
 use crate::components::{ButtonEtiquetaExt, EmptyState, PageHeader, StatCard};
 use crate::format::{
     fecha_actual, formatear_diferencia_con_signo, formatear_dinero, formatear_periodo,
@@ -106,11 +106,13 @@ impl PresupuestoView {
                     .flex_1(),
                 )
                 .child(
-                    toggle_button(
+                    toggle_flujo(
                         "pres-filtro-gastos",
                         "Gastos",
                         None,
+                        DireccionFlujo::Salida,
                         self.filtro_flujo == FiltroFlujo::Gastos,
+                        cx,
                         cx.listener(|this, _, _, cx| {
                             this.filtro_flujo = FiltroFlujo::Gastos;
                             cx.notify();
@@ -119,11 +121,13 @@ impl PresupuestoView {
                     .flex_1(),
                 )
                 .child(
-                    toggle_button(
+                    toggle_flujo(
                         "pres-filtro-ingresos",
                         "Ingresos",
                         None,
+                        DireccionFlujo::Entrada,
                         self.filtro_flujo == FiltroFlujo::Ingresos,
+                        cx,
                         cx.listener(|this, _, _, cx| {
                             this.filtro_flujo = FiltroFlujo::Ingresos;
                             cx.notify();

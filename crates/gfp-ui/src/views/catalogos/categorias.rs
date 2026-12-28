@@ -11,7 +11,7 @@ use crate::components::dialogs::{
     ALTO_COMPACTO, ANCHO_COMPACTO, FormularioDialog, abrir_dialog_confirmar,
     abrir_dialog_formulario,
 };
-use crate::components::form::{error_banner, form_field, toggle_button};
+use crate::components::form::{error_banner, form_field, segmentos, toggle_flujo};
 use crate::components::{EmptyState, RowActions};
 use crate::store::AppStore;
 
@@ -96,28 +96,32 @@ impl Render for CategoriaForm {
             .child(form_field("Nombre", Input::new(&self.nombre_input), cx))
             .child(form_field(
                 "Tipo de flujo",
-                crate::components::form::segmentos(cx)
+                segmentos(cx)
                     .child(
-                        toggle_button(
-                            "cat-tipo-entrada",
-                            "Ingreso",
-                            Some(IconName::ArrowDownLeft),
-                            es_entrada,
+                        toggle_flujo(
+                            "cat-tipo-salida",
+                            "Gasto",
+                            Some(IconName::ArrowUpRight),
+                            DireccionFlujo::Salida,
+                            es_salida,
+                            cx,
                             cx.listener(|this, _, _, cx| {
-                                this.tipo = DireccionFlujo::Entrada;
+                                this.tipo = DireccionFlujo::Salida;
                                 cx.notify();
                             }),
                         )
                         .flex_1(),
                     )
                     .child(
-                        toggle_button(
-                            "cat-tipo-salida",
-                            "Gasto",
-                            Some(IconName::ArrowUpRight),
-                            es_salida,
+                        toggle_flujo(
+                            "cat-tipo-entrada",
+                            "Ingreso",
+                            Some(IconName::ArrowDownLeft),
+                            DireccionFlujo::Entrada,
+                            es_entrada,
+                            cx,
                             cx.listener(|this, _, _, cx| {
-                                this.tipo = DireccionFlujo::Salida;
+                                this.tipo = DireccionFlujo::Entrada;
                                 cx.notify();
                             }),
                         )
