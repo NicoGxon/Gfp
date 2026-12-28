@@ -16,17 +16,44 @@ pub fn desplegable<T: 'static, V: Clone + PartialEq + 'static>(
     elegir: fn(&mut T, V),
     cx: &Context<T>,
 ) -> impl IntoElement + use<T, V> {
+    desplegable_interno(id, "Seleccionar…", opciones, Some(seleccionado), elegir, cx)
+}
+
+/// Desplegable que admite estado vacío inicial con placeholder atenuado hasta que el usuario elija.
+pub fn desplegable_opcional<T: 'static, V: Clone + PartialEq + 'static>(
+    id: &'static str,
+    placeholder: &'static str,
+    opciones: Vec<(V, String)>,
+    seleccionado: Option<V>,
+    elegir: fn(&mut T, V),
+    cx: &Context<T>,
+) -> impl IntoElement + use<T, V> {
+    desplegable_interno(id, placeholder, opciones, seleccionado, elegir, cx)
+}
+
+fn desplegable_interno<T: 'static, V: Clone + PartialEq + 'static>(
+    id: &'static str,
+    placeholder: &'static str,
+    opciones: Vec<(V, String)>,
+    seleccionado: Option<V>,
+    elegir: fn(&mut T, V),
+    cx: &Context<T>,
+) -> impl IntoElement + use<T, V> {
     use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
-    let etiqueta = opciones
-        .iter()
-        .find(|(valor, _)| *valor == seleccionado)
-        .map(|(_, nombre)| nombre.clone())
-        .unwrap_or_else(|| "Seleccionar…".into());
+    let coincidencia = seleccionado.as_ref().and_then(|sel| {
+        opciones
+            .iter()
+            .find(|(valor, _)| valor == sel)
+            .map(|(_, nombre)| nombre.clone())
+    });
+    let vacio = coincidencia.is_none();
+    let etiqueta = coincidencia.unwrap_or_else(|| placeholder.into());
     let vista = cx.weak_entity();
     Button::new(id)
         .outline()
         .w_full()
-        .tooltip(etiqueta.clone())
+        .when(vacio, |b| b.text_color(cx.theme().muted_foreground))
+        .when(!vacio, |b| b.tooltip(etiqueta.clone()))
         .etiqueta(etiqueta)
         .dropdown_caret(true)
         .dropdown_menu(move |mut menu, window, _| {
@@ -41,7 +68,7 @@ pub fn desplegable<T: 'static, V: Clone + PartialEq + 'static>(
                 let vista = vista.clone();
                 menu = menu.item(
                     PopupMenuItem::new(nombre.clone())
-                        .checked(valor == seleccionado)
+                        .checked(seleccionado.as_ref() == Some(&valor))
                         .on_click(move |_, _, cx| {
                             let _ = vista.update(cx, |this, cx| {
                                 elegir(this, valor.clone());

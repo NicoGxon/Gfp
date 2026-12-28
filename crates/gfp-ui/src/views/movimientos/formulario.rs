@@ -1,13 +1,15 @@
 use super::campos::{CamposOperacion, etiqueta_cuenta};
-use crate::components::form::{desplegable, fila_campos, segmentos};
+use crate::components::ButtonEtiquetaExt;
+use crate::components::form::{desplegable_opcional, fila_campos, segmentos};
 use gfp_dominio::entidades::{
-    Categoria, CategoriaId, ClasificacionTransaccion, Cuenta, Dinero, DireccionFlujo,
+    Categoria, CategoriaId, ClasificacionTransaccion, Cuenta, CuentaId, Dinero, DireccionFlujo,
     EstadoTransaccion, Movimiento, MovimientoId, TipoCuenta,
 };
 use gfp_dominio::servicios::movimiento_servicio::SolicitudMovimiento;
 use gpui_kit::assets::IconName;
+use gpui_kit::component::button::Button;
 use gpui_kit::component::input::{Input, InputState};
-use gpui_kit::component::{ActiveTheme, v_flex};
+use gpui_kit::component::{ActiveTheme, Disableable, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
@@ -27,7 +29,7 @@ pub struct MovimientoForm {
     es_transferencia: bool,
     cuentas: Vec<Cuenta>,
     categorias: Vec<Categoria>,
-    cuenta_idx: usize,
+    cuenta_id: Option<CuentaId>,
     tipo: DireccionFlujo,
     categoria_id: Option<CategoriaId>,
     estado: EstadoTransaccion,
@@ -56,9 +58,8 @@ impl MovimientoForm {
         let editar_id = inicial.map(|m| m.id);
         let es_transferencia =
             inicial.is_some_and(|m| m.transaccion == ClasificacionTransaccion::Transferencia);
-        let cuenta_idx = inicial
-            .and_then(|m| cuentas.iter().position(|c| c.id == m.cuenta_id))
-            .unwrap_or(0);
+        let cuenta_id = inicial
+            .and_then(|m| cuentas.iter().find(|c| c.id == m.cuenta_id).map(|c| c.id));
         let tipo = inicial
             .map(|m| m.tipo.clone())
             .unwrap_or(DireccionFlujo::Salida);
@@ -110,7 +111,7 @@ impl MovimientoForm {
             es_transferencia,
             cuentas,
             categorias,
-            cuenta_idx,
+            cuenta_id,
             tipo,
             categoria_id,
             estado,
@@ -121,12 +122,20 @@ impl MovimientoForm {
         }
     }
 
+    fn cuenta_actual(&self) -> Option<&Cuenta> {
+        let id = self.cuenta_id?;
+        self.cuentas.iter().find(|c| c.id == id)
+    }
+
+    fn categorias_para_flujo(&self) -> impl Iterator<Item = &Categoria> {
+        self.categorias.iter().filter(|cat| cat.tipo == self.tipo)
+    }
+
     fn admite_cuotas(&self) -> bool {
         !self.es_transferencia
             && self.tipo == DireccionFlujo::Salida
             && self
-                .cuentas
-                .get(self.cuenta_idx)
+                .cuenta_actual()
                 .is_some_and(|c| c.tipo == TipoCuenta::TarjetaCredito)
     }
 
@@ -134,6 +143,7 @@ impl MovimientoForm {
         if self.tipo != nuevo {
             self.tipo = nuevo;
             self.categoria_id = None;
+            self.error = None;
             cx.notify();
         }
     }
@@ -181,35 +191,60 @@ impl MovimientoForm {
         let opciones = self
             .cuentas
             .iter()
-            .enumerate()
-            .map(|(idx, cuenta)| (idx, etiqueta_cuenta(cuenta)))
+            .map(|cuenta| (cuenta.id, etiqueta_cuenta(cuenta)))
             .collect();
-        desplegable(
+        desplegable_opcional(
             "mov-cuenta",
+            "Seleccionar cuenta…",
             opciones,
-            self.cuenta_idx,
-            |this, idx| this.cuenta_idx = idx,
+            self.cuenta_id,
+            |this, id| {
+                this.cuenta_id = Some(id);
+                this.error = None;
+            },
             cx,
         )
         .into_any_element()
     }
 
-    fn render_selector_categoria(&self, cx: &Context<Self>) -> impl IntoElement {
-        let opciones = std::iter::once((None, "Sin categoría".into()))
-            .chain(
-                self.categorias
-                    .iter()
-                    .filter(|cat| cat.tipo == self.tipo)
-                    .map(|cat| (Some(cat.id), cat.nombre.clone())),
-            )
+    fn render_selector_categoria(&self, cx: &Context<Self>) -> AnyElement {
+        if self.es_transferencia {
+            return Button::new("mov-categoria")
+                .outline()
+                .w_full()
+                .disabled(true)
+                .etiqueta("No aplica")
+                .into_any_element();
+        }
+
+        let opciones: Vec<(CategoriaId, String)> = self
+            .categorias_para_flujo()
+            .map(|cat| (cat.id, cat.nombre.clone()))
             .collect();
-        desplegable(
+        if opciones.is_empty() {
+            let flujo = match self.tipo {
+                DireccionFlujo::Salida => "gastos",
+                DireccionFlujo::Entrada => "ingresos",
+            };
+            return error_banner(
+                format!("No hay categorías de {flujo}. Crea una primero en Catálogos."),
+                cx,
+            )
+            .into_any_element();
+        }
+
+        desplegable_opcional(
             "mov-categoria",
+            "Seleccionar categoría…",
             opciones,
             self.categoria_id,
-            |this, id| this.categoria_id = id,
+            |this, id| {
+                this.categoria_id = Some(id);
+                this.error = None;
+            },
             cx,
         )
+        .into_any_element()
     }
 
     fn render_campo_cuotas(&self, cx: &Context<Self>) -> impl IntoElement {
@@ -269,9 +304,30 @@ impl MovimientoForm {
 
 impl FormularioDialog for MovimientoForm {
     fn guardar(&mut self, cx: &mut Context<Self>) -> Result<String, String> {
-        let Some(cuenta) = self.cuentas.get(self.cuenta_idx).cloned() else {
+        if self.cuentas.is_empty() {
+            self.operacion.limpiar_errores();
             return Err("Primero debes crear al menos una cuenta.".to_string());
+        }
+        let Some(cuenta) = self.cuenta_actual().cloned() else {
+            self.operacion.limpiar_errores();
+            return Err("Debes seleccionar una cuenta.".to_string());
         };
+        if !self.es_transferencia {
+            if self.categorias_para_flujo().next().is_none() {
+                self.operacion.limpiar_errores();
+                let flujo = match self.tipo {
+                    DireccionFlujo::Salida => "gastos",
+                    DireccionFlujo::Entrada => "ingresos",
+                };
+                return Err(format!(
+                    "Primero debes crear al menos una categoría de {flujo} en Catálogos."
+                ));
+            }
+            if self.categoria_id.is_none() {
+                self.operacion.limpiar_errores();
+                return Err("Debes seleccionar una categoría.".to_string());
+            }
+        }
 
         let (fecha, monto) = self.operacion.validar(&cuenta.moneda, cx)?;
 
@@ -294,7 +350,11 @@ impl FormularioDialog for MovimientoForm {
 
         let solicitud = SolicitudMovimiento {
             cuenta_id: cuenta.id,
-            categoria_id: self.categoria_id,
+            categoria_id: if self.es_transferencia {
+                None
+            } else {
+                self.categoria_id
+            },
             fecha,
             monto: Dinero {
                 monto,
@@ -337,7 +397,7 @@ impl FormularioDialog for MovimientoForm {
 
 impl Render for MovimientoForm {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let moneda = self.cuentas.get(self.cuenta_idx).map(|c| &c.moneda);
+        let moneda = self.cuenta_actual().map(|c| &c.moneda);
 
         v_flex()
             .gap_3()
@@ -347,11 +407,7 @@ impl Render for MovimientoForm {
             ))
             .child(fila_campos(
                 form_field("Cuenta", self.render_selector_cuenta(cx), cx),
-                form_field(
-                    "Categoría (opcional)",
-                    self.render_selector_categoria(cx),
-                    cx,
-                ),
+                form_field("Categoría", self.render_selector_categoria(cx), cx),
             ))
             .child(self.operacion.fila_para_moneda(moneda, cx))
             .when(self.admite_cuotas(), |el| {
@@ -446,4 +502,136 @@ pub fn abrir_dialog_eliminar_movimiento(
         window,
         cx,
     );
+}
+
+#[cfg(test)]
+mod tests {
+    #[cfg(debug_assertions)]
+    #[gpui_kit::test]
+    fn nuevo_movimiento_exige_cuenta_y_categoria_y_edicion_conserva_seleccion(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use gfp_dominio::entidades::{
+            DireccionFlujo, NaiveDate, NuevaCuenta, TipoCuenta,
+        };
+        use gfp_dominio::servicios::transferencia_servicio::SolicitudTransferencia;
+        use gpui_kit::AppContext;
+        use gpui_kit::component::Root;
+
+        use super::MovimientoForm;
+        use crate::components::dialogs::FormularioDialog;
+        use crate::test_support::abrir_store_en_memoria;
+
+        let (_tmp, store) = abrir_store_en_memoria(cx);
+
+        let (banco_id, visa_id, cat_gasto_id, mov_transferencia) = store.update(cx, |s, cx| {
+            let cop = s.crear_moneda("COP".into(), 0, cx).unwrap();
+            let banco = s
+                .crear_cuenta(
+                    NuevaCuenta {
+                        nombre: "Banco".into(),
+                        tipo: TipoCuenta::Banco,
+                        moneda: cop.clone(),
+                        saldo: 500_000,
+                    },
+                    cx,
+                )
+                .unwrap();
+            let visa = s
+                .crear_cuenta(
+                    NuevaCuenta {
+                        nombre: "Visa".into(),
+                        tipo: TipoCuenta::TarjetaCredito,
+                        moneda: cop,
+                        saldo: 0,
+                    },
+                    cx,
+                )
+                .unwrap();
+            let cat_gasto = s
+                .crear_categoria("Mercado".into(), DireccionFlujo::Salida, cx)
+                .unwrap();
+            let (salida_trf, _) = s
+                .transferir(
+                    SolicitudTransferencia {
+                        origen_id: banco.id,
+                        destino_id: visa.id,
+                        fecha: NaiveDate::from_ymd_opt(2026, 12, 20).unwrap(),
+                        monto: 50_000,
+                        descripcion: "Abono".into(),
+                        deuda_id: None,
+                    },
+                    cx,
+                )
+                .unwrap();
+            (banco.id, visa.id, cat_gasto.id, salida_trf)
+        });
+
+        cx.update(gpui_kit::init);
+        let (_root, cx) = cx.add_window_view(|window, cx| {
+            let vista = cx.new(|_| gpui_kit::Empty);
+            Root::new(vista, window, cx)
+        });
+
+        // 1. Nuevo movimiento inicia con cuenta y categoría vacías y exige elegir ambas.
+        let movimiento_creado = cx.update(|window, cx| {
+            let form = cx.new(|cx| MovimientoForm::new(store.clone(), None, window, cx));
+            form.update(cx, |f, cx| {
+                assert_eq!(f.cuenta_id, None);
+                assert_eq!(f.categoria_id, None);
+                assert!(!f.admite_cuotas());
+
+                f.operacion.establecer_monto("25000".into(), window, cx);
+                let err_cuenta = f.guardar(cx).unwrap_err();
+                assert!(err_cuenta.contains("cuenta"));
+
+                f.cuenta_id = Some(visa_id);
+                assert!(f.admite_cuotas());
+                let err_cat = f.guardar(cx).unwrap_err();
+                assert!(err_cat.contains("categoría"));
+
+                // Al cambiar a Ingreso sin categorías de ingreso muestra error específico.
+                f.cambiar_tipo(DireccionFlujo::Entrada, cx);
+                assert_eq!(f.categoria_id, None);
+                assert!(!f.admite_cuotas());
+                let err_sin_ingresos = f.guardar(cx).unwrap_err();
+                assert!(err_sin_ingresos.contains("ingresos"));
+
+                // Volver a Gasto, elegir cuenta y categoría y guardar.
+                f.cambiar_tipo(DireccionFlujo::Salida, cx);
+                f.cuenta_id = Some(banco_id);
+                f.categoria_id = Some(cat_gasto_id);
+                assert!(f.guardar(cx).is_ok());
+            });
+            store.read(cx).movimientos().last().cloned().unwrap()
+        });
+
+        assert_eq!(movimiento_creado.cuenta_id, banco_id);
+        assert_eq!(movimiento_creado.categoria_id, Some(cat_gasto_id));
+
+        // 2. Editar un movimiento existente preselecciona cuenta y categoría.
+        cx.update(|window, cx| {
+            let form = cx.new(|cx| {
+                MovimientoForm::new(store.clone(), Some(&movimiento_creado), window, cx)
+            });
+            form.update(cx, |f, cx| {
+                assert_eq!(f.cuenta_id, Some(banco_id));
+                assert_eq!(f.categoria_id, Some(cat_gasto_id));
+                assert!(f.guardar(cx).is_ok());
+            });
+        });
+
+        // 3. Editar una transferencia existente conserva cuenta y no exige categoría.
+        cx.update(|window, cx| {
+            let form = cx.new(|cx| {
+                MovimientoForm::new(store.clone(), Some(&mov_transferencia), window, cx)
+            });
+            form.update(cx, |f, cx| {
+                assert!(f.es_transferencia);
+                assert_eq!(f.cuenta_id, Some(banco_id));
+                assert_eq!(f.categoria_id, None);
+                assert!(f.guardar(cx).is_ok());
+            });
+        });
+    }
 }
