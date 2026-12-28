@@ -1,4 +1,4 @@
-use gfp_dominio::entidades::DireccionFlujo;
+use gfp_dominio::entidades::{DireccionFlujo, EstadoTransaccion};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants};
 use gpui_kit::component::{ActiveTheme, Selectable, StyledExt, h_flex, v_flex};
@@ -153,16 +153,8 @@ pub fn toggle_button(
         .on_click(on_click)
 }
 
-fn variante_toggle_flujo(
-    flujo: DireccionFlujo,
-    seleccionado: bool,
-    cx: &App,
-) -> ButtonCustomVariant {
+fn variante_toggle_color(base: Hsla, seleccionado: bool, cx: &App) -> ButtonCustomVariant {
     let theme = cx.theme();
-    let base = match flujo {
-        DireccionFlujo::Salida => theme.danger,
-        DireccionFlujo::Entrada => theme.success,
-    };
     let fondo_activo = if theme.is_dark() {
         base.opacity(0.18)
     } else {
@@ -191,17 +183,40 @@ fn variante_toggle_flujo(
     }
 }
 
-/// Botón segmentado con semántica visual de flujo (`Gasto` en peligro, `Ingreso` en éxito).
-pub fn toggle_flujo(
-    id: impl Into<ElementId>,
-    etiqueta: impl Into<SharedString>,
-    icono: Option<IconName>,
+fn variante_toggle_flujo(
     flujo: DireccionFlujo,
     seleccionado: bool,
     cx: &App,
+) -> ButtonCustomVariant {
+    let theme = cx.theme();
+    let base = match flujo {
+        DireccionFlujo::Salida => theme.danger,
+        DireccionFlujo::Entrada => theme.success,
+    };
+    variante_toggle_color(base, seleccionado, cx)
+}
+
+fn variante_toggle_estado(
+    estado: EstadoTransaccion,
+    seleccionado: bool,
+    cx: &App,
+) -> ButtonCustomVariant {
+    let theme = cx.theme();
+    let base = match estado {
+        EstadoTransaccion::Completado => theme.success,
+        EstadoTransaccion::Pendiente => theme.warning,
+    };
+    variante_toggle_color(base, seleccionado, cx)
+}
+
+fn toggle_semantico(
+    id: impl Into<ElementId>,
+    etiqueta: impl Into<SharedString>,
+    icono: Option<IconName>,
+    variante: ButtonCustomVariant,
+    seleccionado: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Button {
-    let variante = variante_toggle_flujo(flujo, seleccionado, cx);
     Button::new(id)
         .outline()
         .custom(variante)
@@ -213,11 +228,39 @@ pub fn toggle_flujo(
         .on_click(on_click)
 }
 
+/// Botón segmentado con semántica visual de flujo (`Gasto` en peligro, `Ingreso` en éxito).
+pub fn toggle_flujo(
+    id: impl Into<ElementId>,
+    etiqueta: impl Into<SharedString>,
+    icono: Option<IconName>,
+    flujo: DireccionFlujo,
+    seleccionado: bool,
+    cx: &App,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Button {
+    let variante = variante_toggle_flujo(flujo, seleccionado, cx);
+    toggle_semantico(id, etiqueta, icono, variante, seleccionado, on_click)
+}
+
+/// Botón segmentado con semántica visual de estado (`Completado` en éxito, `Pendiente` en aviso).
+pub fn toggle_estado(
+    id: impl Into<ElementId>,
+    etiqueta: impl Into<SharedString>,
+    icono: Option<IconName>,
+    estado: EstadoTransaccion,
+    seleccionado: bool,
+    cx: &App,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Button {
+    let variante = variante_toggle_estado(estado, seleccionado, cx);
+    toggle_semantico(id, etiqueta, icono, variante, seleccionado, on_click)
+}
+
 #[cfg(test)]
 mod tests {
-    use gfp_dominio::entidades::DireccionFlujo;
+    use gfp_dominio::entidades::{DireccionFlujo, EstadoTransaccion};
 
-    use super::variante_toggle_flujo;
+    use super::{variante_toggle_estado, variante_toggle_flujo};
 
     #[gpui_kit::test]
     fn variante_toggle_flujo_distingue_gasto_ingreso_y_seleccion(
@@ -234,6 +277,24 @@ mod tests {
             assert_ne!(gasto_activo, gasto_inactivo);
             assert_ne!(ingreso_activo, ingreso_inactivo);
             assert_ne!(gasto_inactivo, ingreso_inactivo);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn variante_toggle_estado_distingue_completado_pendiente_y_seleccion(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        cx.update(gpui_kit::init);
+        cx.read(|cx| {
+            let comp_activo = variante_toggle_estado(EstadoTransaccion::Completado, true, cx);
+            let pend_activo = variante_toggle_estado(EstadoTransaccion::Pendiente, true, cx);
+            let comp_inactivo = variante_toggle_estado(EstadoTransaccion::Completado, false, cx);
+            let pend_inactivo = variante_toggle_estado(EstadoTransaccion::Pendiente, false, cx);
+
+            assert_ne!(comp_activo, pend_activo);
+            assert_ne!(comp_activo, comp_inactivo);
+            assert_ne!(pend_activo, pend_inactivo);
+            assert_ne!(comp_inactivo, pend_inactivo);
         });
     }
 }

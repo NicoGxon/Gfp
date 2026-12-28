@@ -17,7 +17,7 @@ use crate::components::dialogs::{
     ALTO_FORMULARIO, ANCHO_FORMULARIO, FormularioDialog, abrir_dialog_confirmar,
     abrir_dialog_formulario,
 };
-use crate::components::form::{error_banner, form_field, toggle_button, toggle_flujo};
+use crate::components::form::{error_banner, form_field, toggle_estado, toggle_flujo};
 use crate::format::{
     fecha_actual, formatear_dinero, formatear_monto_editable, parsear_cuotas_opcional,
 };
@@ -274,11 +274,13 @@ impl MovimientoForm {
 
         segmentos(cx)
             .child(
-                toggle_button(
+                toggle_estado(
                     "mov-est-completado",
                     "Completado",
                     None,
+                    EstadoTransaccion::Completado,
                     completado,
+                    cx,
                     cx.listener(|this, _, _, cx| {
                         this.estado = EstadoTransaccion::Completado;
                         cx.notify();
@@ -287,11 +289,13 @@ impl MovimientoForm {
                 .flex_1(),
             )
             .child(
-                toggle_button(
+                toggle_estado(
                     "mov-est-pendiente",
                     "Pendiente",
                     None,
+                    EstadoTransaccion::Pendiente,
                     pendiente,
+                    cx,
                     cx.listener(|this, _, _, cx| {
                         this.estado = EstadoTransaccion::Pendiente;
                         cx.notify();
