@@ -5,15 +5,16 @@ use gfp_dominio::servicios::presupuesto_servicio::{
     ResultadoCopiaPresupuesto, SolicitudPresupuesto,
 };
 use gpui_kit::component::input::{Input, InputState};
-use gpui_kit::component::{ActiveTheme, v_flex};
+use gpui_kit::component::{ActiveTheme, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
+use crate::components::badges::tag_flujo;
 use crate::components::dialogs::{
     ALTO_COMPACTO, ANCHO_COMPACTO, AvisoConfirmacion, EstiloConfirmacion, FormularioDialog,
     abrir_dialog_confirmar, abrir_dialog_confirmar_accion, abrir_dialog_formulario,
 };
-use crate::components::form::{desplegable, error_banner, form_field};
+use crate::components::form::{desplegable_opcional, error_banner, form_field};
 use crate::components::money_input::campo_monto;
 use crate::format::{
     formatear_dinero, formatear_monto_editable, formatear_periodo, parsear_monto,
@@ -59,21 +60,6 @@ impl PresupuestoForm {
             .map(|p| p.categoria_id)
             .or_else(|| {
                 categoria_preseleccionada.filter(|id| categorias.iter().any(|c| c.id == *id))
-            })
-            .or_else(|| {
-                // Priorizar la primera categoría sin presupuesto en este período/moneda
-                let existentes: Vec<CategoriaId> = store
-                    .read(cx)
-                    .presupuestos()
-                    .iter()
-                    .filter(|p| p.periodo == periodo && p.monto.moneda.codigo == moneda.codigo)
-                    .map(|p| p.categoria_id)
-                    .collect();
-                categorias
-                    .iter()
-                    .find(|c| !existentes.contains(&c.id))
-                    .or_else(|| categorias.first())
-                    .map(|c| c.id)
             });
 
         let formato = store.read(cx).formato_numero();
@@ -95,6 +81,11 @@ impl PresupuestoForm {
         }
     }
 
+    fn categoria_actual(&self) -> Option<&Categoria> {
+        let cid = self.categoria_id?;
+        self.categorias.iter().find(|c| c.id == cid)
+    }
+
     fn presupuesto_existente_para_seleccion(&self, cx: &App) -> Option<Presupuesto> {
         let cat_id = self.categoria_id?;
         self.store
@@ -112,6 +103,15 @@ impl PresupuestoForm {
 
 impl FormularioDialog for PresupuestoForm {
     fn guardar(&mut self, cx: &mut Context<Self>) -> Result<String, String> {
+        if self.editar_id.is_none() {
+            if self.categorias.is_empty() {
+                return Err("Primero debes crear al menos una categoría en Catálogos.".to_string());
+            }
+            if self.categoria_id.is_none() {
+                return Err("Debes seleccionar una categoría.".to_string());
+            }
+        }
+
         let formato = self.store.read(cx).formato_numero();
         let texto_monto = self.monto_input.read(cx).value();
         let monto = parsear_monto(&texto_monto, self.moneda.decimales, false, formato)
@@ -122,8 +122,7 @@ impl FormularioDialog for PresupuestoForm {
 
         if let Some(id) = self.editar_id {
             let nombre_cat = self
-                .categoria_id
-                .and_then(|cid| self.categorias.iter().find(|c| c.id == cid))
+                .categoria_actual()
                 .map(|c| c.nombre.clone())
                 .unwrap_or_else(|| "la categoría".to_string());
             return self
@@ -139,9 +138,9 @@ impl FormularioDialog for PresupuestoForm {
                 .map_err(|err| err.to_string());
         }
 
-        let Some(categoria_id) = self.categoria_id else {
-            return Err("Primero debes crear al menos una categoría en Catálogos.".to_string());
-        };
+        let categoria_id = self
+            .categoria_id
+            .expect("categoria_id ya fue validada para creación");
         let nombre_cat = self
             .categorias
             .iter()
@@ -197,20 +196,10 @@ impl Render for PresupuestoForm {
         let theme = cx.theme();
         let formato = self.store.read(cx).formato_numero();
         let periodo_txt = formatear_periodo(self.periodo);
+        let categoria_sel = self.categoria_actual();
 
-        let nota_contexto = if let Some(cat) = self
-            .editar_id
-            .and(self.categoria_id)
-            .and_then(|cid| self.categorias.iter().find(|c| c.id == cid))
-        {
-            let flujo = match cat.tipo {
-                DireccionFlujo::Entrada => "Ingreso",
-                DireccionFlujo::Salida => "Gasto",
-            };
-            format!(
-                "{} ({}) · {} · {}",
-                cat.nombre, flujo, periodo_txt, self.moneda.codigo
-            )
+        let nota_contexto = if let (Some(_), Some(cat)) = (self.editar_id, categoria_sel) {
+            format!("{} · {} · {}", cat.nombre, periodo_txt, self.moneda.codigo)
         } else {
             format!("Período: {} · Moneda: {}", periodo_txt, self.moneda.codigo)
         };
@@ -235,7 +224,7 @@ impl Render for PresupuestoForm {
                     )
                     .into_any_element(),
                 )
-            } else if let Some(sel) = self.categoria_id {
+            } else {
                 let opciones = self
                     .categorias
                     .iter()
@@ -250,19 +239,21 @@ impl Render for PresupuestoForm {
                 Some(
                     form_field(
                         "Categoría",
-                        desplegable(
+                        desplegable_opcional(
                             "pres-categoria",
+                            "Seleccionar categoría…",
                             opciones,
-                            sel,
-                            |this, id| this.categoria_id = Some(id),
+                            self.categoria_id,
+                            |this, id| {
+                                this.categoria_id = Some(id);
+                                this.error = None;
+                            },
                             cx,
                         ),
                         cx,
                     )
                     .into_any_element(),
                 )
-            } else {
-                None
             }
         } else {
             None
@@ -271,15 +262,24 @@ impl Render for PresupuestoForm {
         v_flex()
             .gap_3()
             .child(
-                div()
+                h_flex()
+                    .w_full()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
                     .p_3()
                     .rounded(theme.radius)
                     .bg(theme.secondary)
                     .border_1()
                     .border_color(theme.border)
-                    .text_xs()
-                    .text_color(theme.muted_foreground)
-                    .child(nota_contexto),
+                    .child(
+                        div()
+                            .min_w_0()
+                            .text_xs()
+                            .text_color(theme.muted_foreground)
+                            .child(nota_contexto),
+                    )
+                    .when_some(categoria_sel, |el, cat| el.child(tag_flujo(&cat.tipo))),
             )
             .when_some(selector_categoria, |el, sel| el.child(sel))
             .child(form_field(
@@ -443,4 +443,106 @@ pub fn abrir_dialog_copiar_mes(
         window,
         cx,
     );
+}
+
+#[cfg(test)]
+mod tests {
+    #[cfg(debug_assertions)]
+    #[gpui_kit::test]
+    fn nuevo_presupuesto_inicia_sin_categoria_y_respeta_preseleccion_y_edicion(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use gfp_dominio::entidades::{DireccionFlujo, PeriodoMensual};
+        use gpui_kit::AppContext;
+        use gpui_kit::component::Root;
+
+        use super::PresupuestoForm;
+        use crate::components::dialogs::FormularioDialog;
+        use crate::test_support::abrir_store_en_memoria;
+
+        let (_tmp, store) = abrir_store_en_memoria(cx);
+        let periodo = PeriodoMensual::nuevo(2026, 12).unwrap();
+
+        let (cop, cat_gasto_id, cat_ingreso_id) = store.update(cx, |s, cx| {
+            let cop = s.crear_moneda("COP".into(), 0, cx).unwrap();
+            let gasto = s
+                .crear_categoria("Alimentación".into(), DireccionFlujo::Salida, cx)
+                .unwrap();
+            let ingreso = s
+                .crear_categoria("Salario".into(), DireccionFlujo::Entrada, cx)
+                .unwrap();
+            (cop, gasto.id, ingreso.id)
+        });
+
+        cx.update(gpui_kit::init);
+        let (_root, cx) = cx.add_window_view(|window, cx| {
+            let vista = cx.new(|_| gpui_kit::Empty);
+            Root::new(vista, window, cx)
+        });
+
+        // 1. Desde la cabecera inicia sin categoría seleccionada y exige elegir una.
+        let presupuesto_creado = cx.update(|window, cx| {
+            let form = cx.new(|cx| {
+                PresupuestoForm::new(store.clone(), periodo, cop.clone(), None, None, window, cx)
+            });
+            form.update(cx, |f, cx| {
+                assert_eq!(f.categoria_id, None);
+                f.monto_input.update(cx, |input, cx| {
+                    input.replace_all("400000", window, cx);
+                });
+                assert!(f.guardar(cx).unwrap_err().contains("categoría"));
+
+                f.categoria_id = Some(cat_gasto_id);
+                assert!(f.guardar(cx).is_ok());
+            });
+            store.read(cx).presupuestos()[0].clone()
+        });
+
+        assert_eq!(presupuesto_creado.categoria_id, cat_gasto_id);
+        assert_eq!(presupuesto_creado.monto.monto, 400_000);
+
+        // 2. Desde una fila concreta respeta la categoría preseleccionada.
+        cx.update(|window, cx| {
+            let form = cx.new(|cx| {
+                PresupuestoForm::new(
+                    store.clone(),
+                    periodo,
+                    cop.clone(),
+                    None,
+                    Some(cat_ingreso_id),
+                    window,
+                    cx,
+                )
+            });
+            form.read_with(cx, |f, _| {
+                assert_eq!(f.categoria_id, Some(cat_ingreso_id));
+            });
+        });
+
+        // 3. Al editar conserva la categoría y permite actualizar el monto.
+        cx.update(|window, cx| {
+            let form = cx.new(|cx| {
+                PresupuestoForm::new(
+                    store.clone(),
+                    periodo,
+                    cop.clone(),
+                    Some(&presupuesto_creado),
+                    None,
+                    window,
+                    cx,
+                )
+            });
+            form.update(cx, |f, cx| {
+                assert_eq!(f.categoria_id, Some(cat_gasto_id));
+                f.monto_input.update(cx, |input, cx| {
+                    input.replace_all("550000", window, cx);
+                });
+                assert!(f.guardar(cx).is_ok());
+            });
+        });
+
+        store.read_with(cx, |s, _| {
+            assert_eq!(s.presupuestos()[0].monto.monto, 550_000);
+        });
+    }
 }
