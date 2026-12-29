@@ -91,6 +91,7 @@ impl Render for CatalogosView {
                     )
                     .action(
                         Button::new("catalogos-nuevo")
+                            .debug_selector(|| "catalogos-nuevo".into())
                             .primary()
                             .icon(IconName::Plus)
                             .etiqueta(tab_activa.etiqueta_nuevo())
@@ -114,15 +115,90 @@ impl Render for CatalogosView {
                     }))
                     .child(
                         Tab::new()
+                            .debug_selector(|| "catalogos-tab-categorias".into())
                             .prefix(Icon::new(IconName::Tags).size_4())
                             .label(format!("Categorías ({})", categorias.len())),
                     )
                     .child(
                         Tab::new()
+                            .debug_selector(|| "catalogos-tab-monedas".into())
                             .prefix(Icon::new(IconName::Coins).size_4())
                             .label(format!("Monedas ({})", monedas.len())),
                     ),
             )
             .child(contenido)
+    }
+}
+
+#[cfg(all(test, debug_assertions))]
+mod tests {
+    use gfp_dominio::entidades::DireccionFlujo;
+    use gpui_kit::component::Root;
+    use gpui_kit::{AppContext, TestAppContext, px, size};
+
+    use super::{CatalogosView, TabCatalogo};
+    use crate::test_support::{abrir_contexto_modal, abrir_store_en_memoria, dibujar, pulsar};
+
+    #[gpui_kit::test]
+    fn catalogos_view_cambia_pestanas_abre_dialogos_y_refleja_altas_y_bajas(
+        cx: &mut TestAppContext,
+    ) {
+        let (_tmp, store) = abrir_store_en_memoria(cx);
+
+        cx.update(gpui_kit::init);
+        let (vista_slot, padre) = {
+            let mut slot = None;
+            let (_root, padre) = cx.add_window_view(|window, cx| {
+                let vista = cx.new(|cx| CatalogosView::new(store.clone(), cx));
+                slot = Some(vista.clone());
+                Root::new(vista, window, cx)
+            });
+            (slot.unwrap(), padre)
+        };
+        padre.simulate_resize(size(px(1000.), px(700.)));
+        dibujar(padre);
+
+        // Inicia en Categorías vacía y el botón principal abre el diálogo de nueva categoría.
+        assert_eq!(
+            vista_slot.read_with(padre, |v, _| v.tab_activa),
+            TabCatalogo::Categorias
+        );
+        assert!(padre.debug_bounds("cat-row-1").is_none());
+        pulsar(padre, "catalogos-nuevo");
+        let mut modal_cat = abrir_contexto_modal(padre, size(px(440.), px(300.)));
+        assert!(modal_cat.debug_bounds("dialog-form-guardar").is_some());
+        modal_cat.simulate_keystrokes("escape");
+        padre.run_until_parked();
+        assert_eq!(padre.windows().len(), 1);
+
+        // Crear categoría y moneda en store se refleja en tiempo real en cada pestaña.
+        let cat_id = store.update(padre, |s, cx| {
+            s.crear_moneda("COP".into(), 0, cx).unwrap();
+            s.crear_categoria("Servicios".into(), DireccionFlujo::Salida, cx)
+                .unwrap()
+                .id
+        });
+        dibujar(padre);
+        assert_eq!(cat_id.0, 1);
+        assert!(padre.debug_bounds("cat-row-1").is_some());
+
+        // Cambiar a Monedas muestra la fila COP y el botón principal abre el diálogo de moneda.
+        pulsar(padre, "catalogos-tab-monedas");
+        assert_eq!(
+            vista_slot.read_with(padre, |v, _| v.tab_activa),
+            TabCatalogo::Monedas
+        );
+        assert!(padre.debug_bounds("mon-row-COP").is_some());
+
+        pulsar(padre, "catalogos-nuevo");
+        let mut modal_mon = abrir_contexto_modal(padre, size(px(440.), px(300.)));
+        assert!(modal_mon.debug_bounds("dialog-form-guardar").is_some());
+        modal_mon.simulate_keystrokes("escape");
+        padre.run_until_parked();
+
+        // Eliminar la moneda refresca la lista inmediatamente.
+        store.update(padre, |s, cx| s.eliminar_moneda("COP", cx).unwrap());
+        dibujar(padre);
+        assert!(padre.debug_bounds("mon-row-COP").is_none());
     }
 }

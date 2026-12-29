@@ -213,7 +213,9 @@ pub fn render_lista_monedas(store: Entity<AppStore>, monedas: Vec<Moneda>, cx: &
             let store_editar = store.clone();
             let store_eliminar = store.clone();
 
+            let codigo_selector = moneda.codigo.clone();
             h_flex()
+                .debug_selector(move || format!("mon-row-{codigo_selector}"))
                 .w_full()
                 .items_center()
                 .justify_between()
@@ -260,4 +262,99 @@ pub fn render_lista_monedas(store: Entity<AppStore>, monedas: Vec<Moneda>, cx: &
                 )
         }))
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use gfp_dominio::entidades::{NuevaCuenta, TipoCuenta};
+    use gpui_kit::{AppContext, TestAppContext};
+
+    use super::MonedaForm;
+    use crate::components::dialogs::FormularioDialog;
+    use crate::test_support::{abrir_store_en_memoria, abrir_ventana_prueba};
+
+    #[gpui_kit::test]
+    fn moneda_form_normaliza_codigo_valida_decimales_y_edita(cx: &mut TestAppContext) {
+        let (_tmp, store) = abrir_store_en_memoria(cx);
+        let cx = abrir_ventana_prueba(cx);
+
+        let eur = cx.update(|window, cx| {
+            let form = cx.new(|cx| MonedaForm::new(store.clone(), None, window, cx));
+            form.update(cx, |f, cx| {
+                // Código vacío -> error obligatorio.
+                assert!(f.guardar(cx).unwrap_err().contains("código"));
+
+                // Decimales fuera de rango o no numéricos -> error de validación.
+                f.codigo_input
+                    .update(cx, |i, cx| i.replace_all("  eur ", window, cx));
+                for invalido in ["", "abc", "9", "-1"] {
+                    f.decimales_input
+                        .update(cx, |i, cx| i.replace_all(invalido, window, cx));
+                    assert!(
+                        f.guardar(cx).unwrap_err().contains("0 y 8"),
+                        "valor={invalido}"
+                    );
+                }
+
+                // Creación válida normaliza el código a mayúsculas.
+                f.decimales_input
+                    .update(cx, |i, cx| i.replace_all("2", window, cx));
+                let msg = f.guardar(cx).unwrap();
+                assert!(msg.contains("EUR"));
+            });
+            store.read(cx).monedas()[0].clone()
+        });
+        assert_eq!(eur.codigo, "EUR");
+        assert_eq!(eur.decimales, 2);
+
+        // Edición de moneda sin uso permite actualizar decimales.
+        cx.update(|window, cx| {
+            let form = cx.new(|cx| MonedaForm::new(store.clone(), Some(&eur), window, cx));
+            form.update(cx, |f, cx| {
+                assert!(!f.moneda_en_uso);
+                assert_eq!(f.editar_codigo.as_deref(), Some("EUR"));
+                f.decimales_input
+                    .update(cx, |i, cx| i.replace_all("4", window, cx));
+                let msg = f.guardar(cx).unwrap();
+                assert!(msg.contains("actualizada"));
+            });
+        });
+        store.read_with(cx, |s, _| {
+            assert_eq!(s.monedas()[0].decimales, 4);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn moneda_en_uso_detecta_bloqueo_y_rechaza_cambio_de_decimales(cx: &mut TestAppContext) {
+        let (_tmp, store) = abrir_store_en_memoria(cx);
+        let cop = store.update(cx, |s, cx| {
+            let cop = s.crear_moneda("COP".into(), 0, cx).unwrap();
+            s.crear_cuenta(
+                NuevaCuenta {
+                    nombre: "Banco".into(),
+                    tipo: TipoCuenta::Banco,
+                    moneda: cop.clone(),
+                    saldo: 100_000,
+                },
+                cx,
+            )
+            .unwrap();
+            cop
+        });
+
+        let cx = abrir_ventana_prueba(cx);
+        cx.update(|window, cx| {
+            let form = cx.new(|cx| MonedaForm::new(store.clone(), Some(&cop), window, cx));
+            form.update(cx, |f, cx| {
+                assert!(f.moneda_en_uso);
+                f.decimales_input
+                    .update(cx, |i, cx| i.replace_all("2", window, cx));
+                assert!(f.guardar(cx).is_err());
+            });
+        });
+
+        store.read_with(cx, |s, _| {
+            assert_eq!(s.monedas()[0].decimales, 0);
+        });
+    }
 }

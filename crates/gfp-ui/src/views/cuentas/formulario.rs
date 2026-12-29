@@ -304,3 +304,135 @@ pub fn abrir_dialog_eliminar_cuenta(
         cx,
     );
 }
+
+#[cfg(test)]
+mod tests {
+    use gfp_config::{Configuracion, FormatoNumero};
+    use gfp_dominio::entidades::TipoCuenta;
+    use gpui_kit::{AppContext, TestAppContext};
+
+    use super::CuentaForm;
+    use crate::components::dialogs::FormularioDialog;
+    use crate::test_support::{
+        abrir_store_en_memoria, abrir_store_en_memoria_con_config, abrir_ventana_prueba,
+    };
+
+    #[gpui_kit::test]
+    fn cuenta_form_valida_campos_y_crea_con_saldo_segun_moneda_y_tipo(cx: &mut TestAppContext) {
+        // 1. Sin monedas registradas exige crear una en Catálogos.
+        let (_tmp_vacio, store_vacio) = abrir_store_en_memoria(cx);
+        let cx_vacio = abrir_ventana_prueba(cx);
+        cx_vacio.update(|window, cx| {
+            let form = cx.new(|cx| CuentaForm::new(store_vacio.clone(), None, window, cx));
+            form.update(cx, |f, cx| {
+                f.nombre_input
+                    .update(cx, |i, cx| i.replace_all("Efectivo", window, cx));
+                assert!(f.guardar(cx).unwrap_err().contains("Catálogos"));
+            });
+        });
+
+        // 2. Con monedas (COP 0 dec y USD 2 dec preferida) valida nombre, decimales y saldo negativo.
+        let mut config = Configuracion::default();
+        config.formato.formato_numero = FormatoNumero::ComaDecimal;
+        config.formato.moneda_predeterminada = Some("USD".into());
+        let (_tmp, store) = abrir_store_en_memoria_con_config(config, cx);
+        store.update(cx, |s, cx| {
+            s.crear_moneda("COP".into(), 0, cx).unwrap();
+            s.crear_moneda("USD".into(), 2, cx).unwrap();
+        });
+
+        let cx = abrir_ventana_prueba(cx);
+        cx.update(|window, cx| {
+            let form = cx.new(|cx| CuentaForm::new(store.clone(), None, window, cx));
+            form.update(cx, |f, cx| {
+                // Preselecciona la moneda predeterminada (USD -> índice 1).
+                assert_eq!(f.monedas[f.moneda_idx].codigo, "USD");
+                assert_eq!(f.tipo, TipoCuenta::Banco);
+
+                // Nombre vacío -> error obligatorio.
+                assert!(f.guardar(cx).unwrap_err().contains("nombre"));
+
+                // Saldo no numérico -> error de saldo inicial inválido.
+                f.nombre_input
+                    .update(cx, |i, cx| i.replace_all("Banco USD", window, cx));
+                f.saldo_input
+                    .update(cx, |i, cx| i.replace_all("abc", window, cx));
+                assert!(f.guardar(cx).unwrap_err().contains("Saldo inicial inválido"));
+
+                // Crear cuenta en USD con decimales (ComaDecimal: "125,50" -> 12_550).
+                f.saldo_input
+                    .update(cx, |i, cx| i.replace_all("125,50", window, cx));
+                assert!(f.guardar(cx).is_ok());
+
+                // Cambiar a COP (0 decimales) rechaza fracción decimal y acepta saldo negativo en tarjeta.
+                f.moneda_idx = 0;
+                f.tipo = TipoCuenta::TarjetaCredito;
+                f.nombre_input
+                    .update(cx, |i, cx| i.replace_all("Visa COP", window, cx));
+                f.saldo_input
+                    .update(cx, |i, cx| i.replace_all("10,50", window, cx));
+                assert!(f.guardar(cx).unwrap_err().contains("Saldo inicial inválido"));
+
+                f.saldo_input
+                    .update(cx, |i, cx| i.replace_all("-50000", window, cx));
+                assert!(f.guardar(cx).is_ok());
+            });
+        });
+
+        store.read_with(cx, |s, _| {
+            assert_eq!(s.cuentas().len(), 2);
+            let usd = s.cuentas().iter().find(|c| c.nombre == "Banco USD").unwrap();
+            assert_eq!(usd.moneda.codigo, "USD");
+            assert_eq!(usd.saldo, 12_550);
+            let visa = s.cuentas().iter().find(|c| c.nombre == "Visa COP").unwrap();
+            assert_eq!(visa.tipo, TipoCuenta::TarjetaCredito);
+            assert_eq!(visa.moneda.codigo, "COP");
+            assert_eq!(visa.saldo, -50_000);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn cuenta_form_en_edicion_conserva_moneda_y_actualiza_nombre_y_tipo(cx: &mut TestAppContext) {
+        let (_tmp, store) = abrir_store_en_memoria(cx);
+        let original = store.update(cx, |s, cx| {
+            let cop = s.crear_moneda("COP".into(), 0, cx).unwrap();
+            s.crear_cuenta(
+                gfp_dominio::entidades::NuevaCuenta {
+                    nombre: "Billetera".into(),
+                    tipo: TipoCuenta::Efectivo,
+                    moneda: cop,
+                    saldo: 75_000,
+                },
+                cx,
+            )
+            .unwrap()
+        });
+
+        let cx = abrir_ventana_prueba(cx);
+        cx.update(|window, cx| {
+            let form = cx.new(|cx| CuentaForm::new(store.clone(), Some(&original), window, cx));
+            form.update(cx, |f, cx| {
+                assert_eq!(f.editar_id, Some(original.id));
+                assert_eq!(f.nombre_input.read(cx).value(), "Billetera");
+                assert_eq!(f.tipo, TipoCuenta::Efectivo);
+                let resumen = f.resumen_edicion.as_deref().unwrap();
+                assert!(resumen.contains("COP"));
+                assert!(resumen.contains("75"));
+
+                f.nombre_input
+                    .update(cx, |i, cx| i.replace_all("Cuenta Principal", window, cx));
+                f.tipo = TipoCuenta::Banco;
+                let msg = f.guardar(cx).unwrap();
+                assert!(msg.contains("actualizada"));
+            });
+        });
+
+        store.read_with(cx, |s, _| {
+            let editada = s.cuenta(original.id).unwrap();
+            assert_eq!(editada.nombre, "Cuenta Principal");
+            assert_eq!(editada.tipo, TipoCuenta::Banco);
+            assert_eq!(editada.moneda.codigo, "COP");
+            assert_eq!(editada.saldo, 75_000);
+        });
+    }
+}

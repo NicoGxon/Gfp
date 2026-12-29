@@ -197,7 +197,9 @@ pub fn render_lista_categorias(
             let store_editar = store.clone();
             let store_eliminar = store.clone();
 
+            let cat_id_selector = cat.id.0;
             h_flex()
+                .debug_selector(move || format!("cat-row-{cat_id_selector}"))
                 .w_full()
                 .items_center()
                 .justify_between()
@@ -250,4 +252,63 @@ pub fn render_lista_categorias(
                 )
         }))
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use gfp_dominio::entidades::DireccionFlujo;
+    use gpui_kit::{AppContext, TestAppContext};
+
+    use super::CategoriaForm;
+    use crate::components::dialogs::FormularioDialog;
+    use crate::test_support::{abrir_store_en_memoria, abrir_ventana_prueba};
+
+    #[gpui_kit::test]
+    fn categoria_form_crea_edita_y_rechaza_nombre_vacio(cx: &mut TestAppContext) {
+        let (_tmp, store) = abrir_store_en_memoria(cx);
+        let cx = abrir_ventana_prueba(cx);
+
+        let mercado = cx.update(|window, cx| {
+            let form = cx.new(|cx| CategoriaForm::new(store.clone(), None, window, cx));
+            form.update(cx, |f, cx| {
+                assert_eq!(f.tipo, DireccionFlujo::Salida);
+
+                // Nombre vacío o solo espacios -> error.
+                f.nombre_input
+                    .update(cx, |i, cx| i.replace_all("   ", window, cx));
+                assert!(f.guardar(cx).unwrap_err().contains("nombre"));
+
+                // Crear categoría de gasto recortando espacios.
+                f.nombre_input
+                    .update(cx, |i, cx| i.replace_all("  Mercado  ", window, cx));
+                let msg = f.guardar(cx).unwrap();
+                assert!(msg.contains("Mercado"));
+            });
+            store.read(cx).categorias()[0].clone()
+        });
+        assert_eq!(mercado.nombre, "Mercado");
+        assert_eq!(mercado.tipo, DireccionFlujo::Salida);
+
+        // Editar conserva nombre/tipo iniciales y persiste cambios de ambos.
+        cx.update(|window, cx| {
+            let form = cx.new(|cx| CategoriaForm::new(store.clone(), Some(&mercado), window, cx));
+            form.update(cx, |f, cx| {
+                assert_eq!(f.editar_id, Some(mercado.id));
+                assert_eq!(f.nombre_input.read(cx).value(), "Mercado");
+                assert_eq!(f.tipo, DireccionFlujo::Salida);
+
+                f.nombre_input
+                    .update(cx, |i, cx| i.replace_all("Bonificaciones", window, cx));
+                f.tipo = DireccionFlujo::Entrada;
+                let msg = f.guardar(cx).unwrap();
+                assert!(msg.contains("actualizada"));
+            });
+        });
+
+        store.read_with(cx, |s, _| {
+            let actualizada = &s.categorias()[0];
+            assert_eq!(actualizada.nombre, "Bonificaciones");
+            assert_eq!(actualizada.tipo, DireccionFlujo::Entrada);
+        });
+    }
 }
