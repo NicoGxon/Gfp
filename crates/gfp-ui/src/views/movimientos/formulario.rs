@@ -490,7 +490,6 @@ pub fn abrir_dialog_eliminar_movimiento(
 
 #[cfg(test)]
 mod tests {
-    #[cfg(debug_assertions)]
     #[gpui_kit::test]
     fn nuevo_movimiento_exige_cuenta_y_categoria_y_edicion_conserva_seleccion(
         cx: &mut gpui_kit::TestAppContext,

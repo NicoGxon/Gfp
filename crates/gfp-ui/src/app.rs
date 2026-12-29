@@ -49,7 +49,7 @@ pub struct GfpApp {
 }
 
 impl GfpApp {
-    #[cfg(test)]
+    #[cfg(all(test, debug_assertions))]
     pub fn new(store: Entity<AppStore>, cx: &mut Context<Self>) -> Self {
         Self::new_con_args(store, Vec::new(), cx)
     }

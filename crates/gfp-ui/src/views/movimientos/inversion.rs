@@ -374,19 +374,21 @@ pub(crate) fn abrir_dialog_inversion(
 
 #[cfg(test)]
 mod tests {
-    #[cfg(debug_assertions)]
-    #[gpui_kit::test]
-    fn inversion_inicia_vacia_sin_preseleccion_y_conserva_inversion_explicita(
-        cx: &mut gpui_kit::TestAppContext,
-    ) {
-        use gfp_dominio::entidades::{NuevaCuenta, TipoCuenta};
-        use gpui_kit::AppContext;
+    use gfp_dominio::entidades::{CuentaId, NuevaCuenta, TipoCuenta};
+    use gpui_kit::{AppContext, Entity, TestAppContext};
+    use tempfile::TempDir;
 
-        use super::InversionForm;
-        use crate::components::dialogs::FormularioDialog;
-        use crate::test_support::{abrir_store_en_memoria, abrir_ventana_prueba};
+    use super::{InversionForm, ModoInversion};
+    use crate::components::dialogs::FormularioDialog;
+    use crate::store::AppStore;
+    use crate::test_support::{abrir_store_en_memoria, abrir_ventana_prueba};
 
-        let (_tmp, store) = abrir_store_en_memoria(cx);
+    fn crear_store_inversion_basico(
+        cx: &mut TestAppContext,
+        saldo_banco: i64,
+        con_tarjeta: bool,
+    ) -> (TempDir, Entity<AppStore>, CuentaId, CuentaId) {
+        let (tmp, store) = abrir_store_en_memoria(cx);
         let (banco_id, fondo_id) = store.update(cx, |s, cx| {
             let cop = s.crear_moneda("COP".into(), 0, cx).unwrap();
             let banco = s
@@ -395,15 +397,27 @@ mod tests {
                         nombre: "Banco".into(),
                         tipo: TipoCuenta::Banco,
                         moneda: cop.clone(),
-                        saldo: 500_000,
+                        saldo: saldo_banco,
                     },
                     cx,
                 )
                 .unwrap();
+            if con_tarjeta {
+                s.crear_cuenta(
+                    NuevaCuenta {
+                        nombre: "Visa".into(),
+                        tipo: TipoCuenta::TarjetaCredito,
+                        moneda: cop.clone(),
+                        saldo: 0,
+                    },
+                    cx,
+                )
+                .unwrap();
+            }
             let fondo = s
                 .crear_cuenta(
                     NuevaCuenta {
-                        nombre: "CDT COP".into(),
+                        nombre: "Fondo S&P 500".into(),
                         tipo: TipoCuenta::Inversion,
                         moneda: cop,
                         saldo: 0,
@@ -413,7 +427,14 @@ mod tests {
                 .unwrap();
             (banco.id, fondo.id)
         });
+        (tmp, store, banco_id, fondo_id)
+    }
 
+    #[gpui_kit::test]
+    fn inversion_inicia_vacia_sin_preseleccion_y_conserva_inversion_explicita(
+        cx: &mut TestAppContext,
+    ) {
+        let (_tmp, store, banco_id, fondo_id) = crear_store_inversion_basico(cx, 500_000, false);
         let cx = abrir_ventana_prueba(cx);
 
         // Sin preselección inicia con ambas cuentas vacías y exige seleccionar ambas.
@@ -444,157 +465,84 @@ mod tests {
         });
     }
 
-    #[cfg(debug_assertions)]
     #[gpui_kit::test]
-    fn aportar_y_retirar_inversion_actualizan_saldos_y_descripciones(
-        cx: &mut gpui_kit::TestAppContext,
+    fn aportar_inversion_excluye_tarjetas_y_actualiza_saldos_y_descripciones(
+        cx: &mut TestAppContext,
     ) {
-        use std::cell::RefCell;
-        use std::rc::Rc;
+        let (_tmp, store, banco_id, fondo_id) = crear_store_inversion_basico(cx, 1_000_000, true);
+        let cx = abrir_ventana_prueba(cx);
 
-        use gfp_dominio::entidades::{NuevaCuenta, TipoCuenta};
-        use gpui_kit::{AppContext, px, size};
-
-        use super::{InversionForm, ModoInversion};
-        use crate::components::dialogs::{
-            ALTO_FORMULARIO, ANCHO_FORMULARIO, FormularioDialog, abrir_dialog_formulario,
-        };
-        use crate::test_support::{
-            abrir_contexto_modal, abrir_store_en_memoria, abrir_ventana_prueba, dibujar, pulsar,
-            pulsar_y_cerrar,
-        };
-
-        let (_tmp, store) = abrir_store_en_memoria(cx);
-
-        let (banco_id, fondo_id) = store.update(cx, |s, cx| {
-            let cop = s.crear_moneda("COP".into(), 0, cx).unwrap();
-            let banco = s
-                .crear_cuenta(
-                    NuevaCuenta {
-                        nombre: "Banco".into(),
-                        tipo: TipoCuenta::Banco,
-                        moneda: cop.clone(),
-                        saldo: 1_000_000,
-                    },
-                    cx,
-                )
-                .unwrap();
-            // Tarjeta en misma moneda que debe quedar excluida de las contrapartes líquidas.
-            s.crear_cuenta(
-                NuevaCuenta {
-                    nombre: "Visa".into(),
-                    tipo: TipoCuenta::TarjetaCredito,
-                    moneda: cop.clone(),
-                    saldo: 0,
-                },
-                cx,
-            )
-            .unwrap();
-            let fondo = s
-                .crear_cuenta(
-                    NuevaCuenta {
-                        nombre: "Fondo S&P 500".into(),
-                        tipo: TipoCuenta::Inversion,
-                        moneda: cop,
-                        saldo: 0,
-                    },
-                    cx,
-                )
-                .unwrap();
-            (banco.id, fondo.id)
+        cx.update(|window, cx| {
+            let form = cx.new(|cx| InversionForm::new(store.clone(), Some(fondo_id), window, cx));
+            form.update(cx, |f, cx| {
+                assert_eq!(f.modo, ModoInversion::Aportar);
+                // La tarjeta de crédito en la misma moneda queda excluida de contrapartes líquidas.
+                assert_eq!(f.cuentas_liquidas.len(), 1);
+                f.liquida_id = Some(banco_id);
+                f.operacion.establecer_monto("400000".into(), window, cx);
+                f.descripcion_input.update(cx, |input, cx| {
+                    input.replace_all("Aporte mensual", window, cx);
+                });
+                assert!(f.guardar(cx).is_ok());
+            });
         });
 
-        let padre = abrir_ventana_prueba(cx);
-        padre.simulate_resize(size(px(1000.), px(800.)));
-
-        // 1. Aportar 400_000 desde Banco hacia Fondo S&P 500.
-        let store_aporte = store.clone();
-        padre.update(|window, cx| {
-            abrir_dialog_formulario(
-                "Operación de inversión",
-                ANCHO_FORMULARIO,
-                ALTO_FORMULARIO,
-                "Registrar operación",
-                move |window, cx| {
-                    let form = cx.new(|cx| {
-                        InversionForm::new(store_aporte, Some(fondo_id), window, cx)
-                    });
-                    form.update(cx, |f, cx| {
-                        assert_eq!(f.modo, ModoInversion::Aportar);
-                        assert_eq!(f.cuentas_liquidas.len(), 1);
-                        assert_eq!(f.inversion_id, Some(fondo_id));
-                        assert_eq!(f.liquida_id, None);
-                        f.liquida_id = Some(banco_id);
-                        f.operacion.establecer_monto("400000".into(), window, cx);
-                        f.descripcion_input.update(cx, |input, cx| {
-                            input.replace_all("Aporte mensual", window, cx);
-                        });
-                    });
-                    form
-                },
-                window,
-                cx,
-            );
-        });
-        let mut modal_aporte = abrir_contexto_modal(padre, size(px(520.), px(520.)));
-        pulsar_y_cerrar(&mut modal_aporte, "dialog-form-guardar");
-        assert_eq!(padre.windows().len(), 1);
-
-        store.read_with(padre, |s, _| {
+        store.read_with(cx, |s, _| {
             assert_eq!(s.cuenta(banco_id).unwrap().saldo, 600_000);
             assert_eq!(s.cuenta(fondo_id).unwrap().saldo, 400_000);
             let movs = s.movimientos();
             assert_eq!(movs.len(), 2);
-            assert_eq!(movs[0].descripcion, "Inversión en Fondo S&P 500: Aporte mensual");
+            assert_eq!(
+                movs[0].descripcion,
+                "Inversión en Fondo S&P 500: Aporte mensual"
+            );
             assert_eq!(movs[1].descripcion, "Aporte desde Banco: Aporte mensual");
         });
+    }
 
-        // 2. Retirar 150_000 desde Fondo S&P 500 hacia Banco usando el toggle "Retirar".
-        let store_retiro = store.clone();
-        let form_retiro_slot = Rc::new(RefCell::new(None));
-        let form_retiro_capture = Rc::clone(&form_retiro_slot);
-        padre.update(|window, cx| {
-            abrir_dialog_formulario(
-                "Operación de inversión",
-                ANCHO_FORMULARIO,
-                ALTO_FORMULARIO,
-                "Registrar operación",
-                move |window, cx| {
-                    let form = cx.new(|cx| {
-                        InversionForm::new(store_retiro, Some(fondo_id), window, cx)
-                    });
-                    *form_retiro_capture.borrow_mut() = Some(form.clone());
-                    form
+    #[gpui_kit::test]
+    fn retirar_inversion_valida_destino_saldo_y_actualiza_cuentas(cx: &mut TestAppContext) {
+        let (_tmp, store, banco_id, fondo_id) = crear_store_inversion_basico(cx, 600_000, false);
+        // Depositar saldo inicial en la cuenta de inversión para probar el retiro.
+        store.update(cx, |s, cx| {
+            s.transferir(
+                gfp_dominio::servicios::transferencia_servicio::SolicitudTransferencia {
+                    origen_id: banco_id,
+                    destino_id: fondo_id,
+                    fecha: gfp_dominio::entidades::NaiveDate::from_ymd_opt(2026, 12, 10).unwrap(),
+                    monto: 400_000,
+                    descripcion: String::new(),
+                    deuda_id: None,
                 },
-                window,
                 cx,
-            );
+            )
+            .unwrap();
         });
-        let mut modal_retiro = abrir_contexto_modal(padre, size(px(520.), px(520.)));
-        let form_retiro = form_retiro_slot
-            .borrow_mut()
-            .take()
-            .expect("debe haber construido el formulario de retiro");
-        pulsar(&mut modal_retiro, "inv-modo-retirar");
+        let cx = abrir_ventana_prueba(cx);
 
-        // Primero intentar retirar sin cuenta destino o más del saldo disponible -> error sin modificar saldos.
-        modal_retiro.update(|window, cx| {
-            form_retiro.update(cx, |f, cx| {
+        cx.update(|window, cx| {
+            let form = cx.new(|cx| InversionForm::new(store.clone(), Some(fondo_id), window, cx));
+            form.update(cx, |f, cx| {
+                f.cambiar_modo(ModoInversion::Retirar, cx);
                 assert_eq!(f.modo, ModoInversion::Retirar);
+
+                // Sin cuenta destino -> error.
                 f.operacion.establecer_monto("150000".into(), window, cx);
                 assert!(f.guardar(cx).unwrap_err().contains("destino"));
+
+                // Más del saldo disponible -> error sin modificar saldos.
                 f.liquida_id = Some(banco_id);
                 f.operacion.establecer_monto("500000".into(), window, cx);
                 assert!(f.guardar(cx).is_err());
+
+                // Retiro válido sin descripción usa las descripciones automáticas.
                 f.operacion.establecer_monto("150000".into(), window, cx);
+                assert!(f.guardar(cx).is_ok());
             });
         });
-        dibujar(&mut modal_retiro);
-        pulsar_y_cerrar(&mut modal_retiro, "dialog-form-guardar");
-        assert_eq!(padre.windows().len(), 1);
 
         store.read_with(cx, |s, _| {
-            assert_eq!(s.cuenta(banco_id).unwrap().saldo, 750_000);
+            assert_eq!(s.cuenta(banco_id).unwrap().saldo, 350_000);
             assert_eq!(s.cuenta(fondo_id).unwrap().saldo, 250_000);
             let movs = s.movimientos();
             assert_eq!(movs.len(), 4);
@@ -603,18 +551,10 @@ mod tests {
         });
     }
 
-    #[cfg(debug_assertions)]
     #[gpui_kit::test]
     fn seleccionar_inversion_actualiza_contraparte_y_rechaza_sin_liquida(
-        cx: &mut gpui_kit::TestAppContext,
+        cx: &mut TestAppContext,
     ) {
-        use gfp_dominio::entidades::{NuevaCuenta, TipoCuenta};
-        use gpui_kit::AppContext;
-
-        use super::InversionForm;
-        use crate::components::dialogs::FormularioDialog;
-        use crate::test_support::{abrir_store_en_memoria, abrir_ventana_prueba};
-
         let (_tmp, store) = abrir_store_en_memoria(cx);
         let (efectivo_id, fondo_cop_1, fondo_cop_2, fondo_usd) = store.update(cx, |s, cx| {
             let cop = s.crear_moneda("COP".into(), 0, cx).unwrap();
@@ -681,9 +621,6 @@ mod tests {
         cx.update(|window, cx| {
             let form = cx.new(|cx| InversionForm::new(store.clone(), Some(fondo_cop_1), window, cx));
             form.update(cx, |f, cx| {
-                assert_eq!(f.inversion_id, Some(fondo_cop_1));
-                assert_eq!(f.liquida_id, None);
-
                 // Al cambiar a otra inversión en la misma moneda se conserva la líquida elegida.
                 f.liquida_id = Some(efectivo_id);
                 f.seleccionar_inversion(fondo_cop_2);

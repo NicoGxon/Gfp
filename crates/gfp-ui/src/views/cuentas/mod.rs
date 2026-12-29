@@ -276,6 +276,16 @@ mod tests {
         let mut modal = crate::test_support::abrir_contexto_modal(cx, size(px(520.), px(520.)));
         assert!(modal.debug_bounds("inv-modo-aportar").is_some());
         assert!(modal.debug_bounds("inv-modo-retirar").is_some());
+
+        // En Aportar: líquida (origen) a la izquierda, inversión a la derecha.
+        let liq_aportar = modal.debug_bounds("inv-cuenta-liquida").unwrap();
+        let inv_aportar = modal.debug_bounds("inv-cuenta-inversion").unwrap();
+        assert!(liq_aportar.right() <= inv_aportar.left());
+
+        // Al cambiar a Retirar se invierte el orden visual: inversión a la izquierda, líquida (destino) a la derecha.
         pulsar(&mut modal, "inv-modo-retirar");
+        let inv_retirar = modal.debug_bounds("inv-cuenta-inversion").unwrap();
+        let liq_retirar = modal.debug_bounds("inv-cuenta-liquida").unwrap();
+        assert!(inv_retirar.right() <= liq_retirar.left());
     }
 }

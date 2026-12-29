@@ -50,6 +50,7 @@ fn desplegable_interno<T: 'static, V: Clone + PartialEq + 'static>(
     let etiqueta = coincidencia.unwrap_or_else(|| placeholder.into());
     let vista = cx.weak_entity();
     Button::new(id)
+        .debug_selector(move || id.into())
         .outline()
         .w_full()
         .when(vacio, |b| b.text_color(cx.theme().muted_foreground))

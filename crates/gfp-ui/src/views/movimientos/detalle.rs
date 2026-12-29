@@ -370,7 +370,7 @@ pub(super) fn abrir_dialog_detalle(
         );
 }
 
-#[cfg(all(test, debug_assertions))]
+#[cfg(test)]
 mod tests {
     use gfp_dominio::entidades::{
         ClasificacionTransaccion, Dinero, DireccionFlujo, EstadoTransaccion, NaiveDate,

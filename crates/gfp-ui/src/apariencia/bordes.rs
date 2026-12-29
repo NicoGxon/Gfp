@@ -75,10 +75,27 @@ impl RootPlugin for EsquinasVentanaConcentricas {
 #[cfg(test)]
 mod tests {
     use super::{
-        EsquinasVentanaConcentricas, radios_internos_desde_ventana, registrar_esquinas_concentricas,
+        EsquinasVentanaConcentricas, radios_bordes, radios_internos_desde_ventana,
+        registrar_esquinas_concentricas,
     };
+    use gfp_config::EstiloBordes;
     use gpui_kit::base::{Root, RootPlugin};
     use gpui_kit::{AppContext, Corners, Empty, TestAppContext, px};
+
+    #[test]
+    fn radios_bordes_crecen_monotonicamente_y_respetan_tabla_por_estilo() {
+        let mut ventana_anterior = px(-1.0);
+        for estilo in EstiloBordes::TODOS {
+            let radios = radios_bordes(estilo);
+            assert!(radios.radio <= radios.radio_grande);
+            assert!(radios.ventana > ventana_anterior);
+            ventana_anterior = radios.ventana;
+        }
+        assert_eq!(radios_bordes(EstiloBordes::Cuadrado).ventana, px(0.0));
+        assert_eq!(radios_bordes(EstiloBordes::Sutil).ventana, px(6.0));
+        assert_eq!(radios_bordes(EstiloBordes::Estandar).ventana, px(10.0));
+        assert_eq!(radios_bordes(EstiloBordes::Redondeado).ventana, px(14.0));
+    }
 
     #[test]
     fn radios_internos_restan_el_grosor_del_borde_sin_bajar_de_cero() {

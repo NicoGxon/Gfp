@@ -429,10 +429,7 @@ pub fn abrir_dialog_pago_deuda(
 
 #[cfg(test)]
 mod tests {
-    use gfp_dominio::entidades::{
-        ClasificacionTransaccion, Cuenta, CuentaId, Dinero, DireccionFlujo, EstadoTransaccion,
-        Moneda, NaiveDate, TipoCuenta,
-    };
+    use gfp_dominio::entidades::{Cuenta, CuentaId, Moneda, TipoCuenta};
 
     use super::cuentas_transferibles;
 
@@ -469,7 +466,6 @@ mod tests {
         );
     }
 
-    #[cfg(debug_assertions)]
     #[gpui_kit::test]
     fn transferencia_inicia_sin_cuentas_y_exige_seleccion(cx: &mut gpui_kit::TestAppContext) {
         use gfp_dominio::entidades::NuevaCuenta;
@@ -537,19 +533,16 @@ mod tests {
     fn pago_deuda_preselecciona_tarjeta_exige_origen_y_confirma_sin_enfocar_campos(
         cx: &mut gpui_kit::TestAppContext,
     ) {
-        use std::cell::RefCell;
-        use std::rc::Rc;
-
-        use gfp_dominio::entidades::NuevaCuenta;
-        use gfp_dominio::servicios::movimiento_servicio::SolicitudMovimiento;
-        use gpui_kit::{AppContext, px, size};
-
-        use super::TransferenciaForm;
-        use crate::components::dialogs::{
-            ALTO_FORMULARIO, ANCHO_FORMULARIO, FormularioDialog, abrir_dialog_formulario,
+        use gfp_dominio::entidades::{
+            ClasificacionTransaccion, Dinero, DireccionFlujo, EstadoTransaccion, NaiveDate,
+            NuevaCuenta,
         };
+        use gfp_dominio::servicios::movimiento_servicio::SolicitudMovimiento;
+        use gpui_kit::{px, size};
+
+        use super::abrir_dialog_pago_deuda;
         use crate::test_support::{
-            abrir_contexto_modal, abrir_store_en_memoria, abrir_ventana_prueba, dibujar,
+            abrir_contexto_modal, abrir_store_en_memoria, abrir_ventana_prueba, dibujar, pulsar,
             pulsar_y_cerrar,
         };
 
@@ -606,46 +599,23 @@ mod tests {
 
         let store_dialog = store.clone();
         let deuda_dialog = deuda.clone();
-        let form_slot = Rc::new(RefCell::new(None));
-        let form_capture = Rc::clone(&form_slot);
         padre.update(|window, cx| {
-            abrir_dialog_formulario(
-                "Registrar pago de deuda",
-                ANCHO_FORMULARIO,
-                ALTO_FORMULARIO,
-                "Registrar pago",
-                move |window, cx| {
-                    let form = cx.new(|cx| {
-                        TransferenciaForm::new_con_deuda(
-                            store_dialog,
-                            Some(&deuda_dialog),
-                            window,
-                            cx,
-                        )
-                    });
-                    *form_capture.borrow_mut() = Some(form.clone());
-                    form
-                },
-                window,
-                cx,
-            );
+            abrir_dialog_pago_deuda(store_dialog, deuda_dialog, window, cx);
         });
         let mut modal = abrir_contexto_modal(cx, size(px(520.), px(520.)));
-        let form = form_slot.borrow_mut().take().unwrap();
 
-        // Conserva la tarjeta destino de la deuda, exige elegir origen y mantiene monto/descripción sugeridos.
-        modal.update(|_, cx| {
-            form.update(cx, |f, cx| {
-                assert_eq!(f.destino_id, Some(visa_id));
-                assert_eq!(f.origen_id, None);
-                assert!(f.guardar(cx).unwrap_err().contains("origen"));
-                f.origen_id = Some(banco_id);
-                cx.notify();
-            });
-        });
+        // Sin elegir origen, confirmar muestra error y mantiene la ventana abierta.
+        pulsar(&mut modal, "dialog-form-guardar");
+        assert_eq!(cx.windows().len(), 2);
+        assert!(modal.debug_bounds("error-banner").is_some());
+
+        // Elegir «Banco» en el desplegable real de origen y confirmar sin enfocar monto ni descripción.
+        pulsar(&mut modal, "trf-origen");
+        modal.simulate_keystrokes("down");
+        dibujar(&mut modal);
+        modal.simulate_keystrokes("enter");
         dibujar(&mut modal);
 
-        // Sin hacer clic en ningún input (monto o descripción), pulsar el botón principal directamente.
         pulsar_y_cerrar(&mut modal, "dialog-form-guardar");
         assert_eq!(cx.windows().len(), 1);
 

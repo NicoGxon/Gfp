@@ -348,20 +348,12 @@ fn control_actualizaciones(actualizador: Entity<ActualizadorApp>, cx: &mut App) 
 mod tests {
     use super::{AccionActualizacion, describir_estado_actualizacion, opciones_retencion};
     use crate::actualizador::EstadoActualizacion;
+    use crate::test_support::info_actualizacion_prueba;
     use gfp_config::DiasRetencion;
-    use gfp_updater::ActualizacionDisponible;
 
     #[test]
     fn descriptor_actualizacion_mapea_estados_y_acciones_correctamente() {
-        let info = ActualizacionDisponible {
-            version: "0.2.0".into(),
-            tag: "v0.2.0".into(),
-            url_descarga: "https://github.com/NicoGxon/Gfp/releases/download/v0.2.0/gfp.tar.gz"
-                .into(),
-            sha256: "a".repeat(64),
-            tamano_bytes: Some(1024),
-            url_notas: None,
-        };
+        let info = info_actualizacion_prueba("0.2.0");
 
         let inactivo = describir_estado_actualizacion(&EstadoActualizacion::Inactivo);
         assert_eq!(inactivo.etiqueta_boton, "Buscar ahora");

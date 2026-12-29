@@ -269,6 +269,10 @@ mod tests {
         let patrimonio = cx.debug_bounds("Patrimonio neto").unwrap();
         assert_eq!(disponible.top(), patrimonio.top());
         assert!(disponible.right() <= patrimonio.left());
+        let presupuesto = cx.debug_bounds("Presupuesto de gastos").unwrap();
+        let pendientes = cx.debug_bounds("Pendientes del mes").unwrap();
+        assert_eq!(presupuesto.bottom(), pendientes.bottom());
+        assert!(presupuesto.right() <= pendientes.left());
         pulsar(cx, "mes-anterior");
         assert_eq!(
             vista.read_with(cx, |v, _| v.seleccion.periodo),
@@ -358,5 +362,84 @@ mod tests {
             assert_eq!(v.seleccion.periodo, periodo);
             assert_eq!(v.seleccion.moneda_codigo.as_deref(), Some("USD"));
         });
+    }
+
+    #[gpui_kit::test]
+    fn recientes_se_actualizan_y_ordenan_por_fecha(cx: &mut TestAppContext) {
+        use gfp_dominio::entidades::{
+            ClasificacionTransaccion, Dinero, DireccionFlujo, EstadoTransaccion, NaiveDate,
+            NuevaCuenta, TipoCuenta,
+        };
+        use gfp_dominio::servicios::movimiento_servicio::SolicitudMovimiento;
+
+        let (_tmp, store) = abrir_store_en_memoria(cx);
+        let cuenta = store.update(cx, |s, cx| {
+            let moneda = s.crear_moneda("COP".into(), 0, cx).unwrap();
+            s.crear_cuenta(
+                NuevaCuenta {
+                    nombre: "Banco".into(),
+                    tipo: TipoCuenta::Banco,
+                    moneda,
+                    saldo: 0,
+                },
+                cx,
+            )
+            .unwrap()
+        });
+        let mes = periodo_actual().mes_anterior();
+        let ingreso = |dia| SolicitudMovimiento {
+            cuenta_id: cuenta.id,
+            categoria_id: None,
+            fecha: NaiveDate::from_ymd_opt(mes.anio(), mes.mes().into(), dia).unwrap(),
+            monto: Dinero {
+                monto: 100,
+                moneda: cuenta.moneda.clone(),
+            },
+            transaccion: ClasificacionTransaccion::Ingreso,
+            tipo: DireccionFlujo::Entrada,
+            descripcion: format!("Pago del día {dia}"),
+            estado: EstadoTransaccion::Completado,
+            cuotas_totales: None,
+        };
+
+        cx.update(gpui_kit::init);
+        let (_vista, cx) = cx.add_window_view(|_, cx| ResumenView::new(store.clone(), cx));
+        cx.simulate_resize(size(px(1250.), px(2100.)));
+        dibujar(cx);
+        pulsar(cx, "mes-anterior");
+        assert!(cx.debug_bounds("resumen-ver-todos").is_none());
+
+        let ids: Vec<_> = [25, 2, 20, 15, 10, 5, 5]
+            .into_iter()
+            .map(|dia| {
+                store.update(cx, |s, cx| {
+                    s.registrar_movimiento(ingreso(dia), cx).unwrap().id
+                })
+            })
+            .collect();
+        dibujar(cx);
+        // Primero la fecha más nueva y, a igual fecha, el último registro.
+        assert!(
+            cx.debug_bounds("reciente-1").unwrap().top()
+                < cx.debug_bounds("reciente-3").unwrap().top()
+        );
+        assert!(cx.debug_bounds("reciente-2").is_none());
+        assert!(cx.debug_bounds("reciente-6").is_none());
+        assert!(cx.debug_bounds("reciente-7").is_some());
+
+        store.update(cx, |s, cx| {
+            s.actualizar_movimiento(ids[1], ingreso(28), cx).unwrap()
+        });
+        dibujar(cx);
+        assert!(
+            cx.debug_bounds("reciente-2").unwrap().top()
+                < cx.debug_bounds("reciente-1").unwrap().top()
+        );
+        assert!(cx.debug_bounds("reciente-7").is_none());
+
+        store.update(cx, |s, cx| s.eliminar_movimiento(ids[1], cx).unwrap());
+        dibujar(cx);
+        assert!(cx.debug_bounds("reciente-2").is_none());
+        assert!(cx.debug_bounds("reciente-7").is_some());
     }
 }

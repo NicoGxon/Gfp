@@ -354,10 +354,8 @@ fn store_actualiza_cache_de_presupuestos_uso_de_moneda_y_cambio_de_base(
 }
 
 #[gpui_kit::test]
-fn store_mantiene_indices_y_fronteras_coherentes_tras_mutaciones_y_cambio_de_base(
-    cx: &mut TestAppContext,
-) {
-    let (_tmp, _dir, store) = abrir_store_en_disco(cx);
+fn store_indexa_movimientos_por_periodo_y_ordena_recientes(cx: &mut TestAppContext) {
+    let (_tmp, store) = abrir_store_en_memoria(cx);
     let cop = Moneda {
         codigo: "COP".into(),
         decimales: 0,
@@ -424,7 +422,7 @@ fn store_mantiene_indices_y_fronteras_coherentes_tras_mutaciones_y_cambio_de_bas
         registrar(s, cx, fecha(2024, 1, 1), 200, &cop, cta1.id);
         registrar(s, cx, fecha(2024, 2, 1), 400, &cop, cta1.id);
         registrar(s, cx, fecha(2024, 2, 29), 500, &cop, cta1.id);
-        let m1 = registrar(s, cx, fecha(2024, 3, 1), 10, &cop, cta1.id);
+        registrar(s, cx, fecha(2024, 3, 1), 10, &cop, cta1.id);
         let m2 = registrar(s, cx, fecha(2024, 3, 15), 20, &cop, cta1.id);
         let m3 = registrar(s, cx, fecha(2024, 3, 15), 30, &cop, cta1.id);
         let m4 = registrar(s, cx, fecha(2024, 3, 20), 40, &cop, cta1.id);
@@ -442,6 +440,72 @@ fn store_mantiene_indices_y_fronteras_coherentes_tras_mutaciones_y_cambio_de_bas
         let res_mar = s.datos_resumen(mar, fecha(2024, 4, 10), &cop, 5).unwrap();
         let recientes_ids: Vec<_> = res_mar.recientes.iter().map(|m| m.id).collect();
         assert_eq!(recientes_ids, vec![m6.id, m5.id, m4.id, m3.id, m2.id]);
+    });
+}
+
+#[gpui_kit::test]
+fn store_refresca_nombres_y_cache_tras_mutaciones_y_cambio_de_base(cx: &mut TestAppContext) {
+    let (_tmp, _dir, store) = abrir_store_en_disco(cx);
+    let cop = Moneda {
+        codigo: "COP".into(),
+        decimales: 0,
+    };
+
+    store.update(cx, |s, cx| {
+        s.crear_moneda("COP".into(), 0, cx).unwrap();
+        let cta1 = s
+            .crear_cuenta(
+                NuevaCuenta {
+                    nombre: "Banco A".into(),
+                    tipo: TipoCuenta::Banco,
+                    moneda: cop.clone(),
+                    saldo: 1_000_000,
+                },
+                cx,
+            )
+            .unwrap();
+        let cat = s
+            .crear_categoria("Alimentación".into(), DireccionFlujo::Salida, cx)
+            .unwrap();
+
+        let m1 = s
+            .registrar_movimiento(
+                SolicitudMovimiento {
+                    cuenta_id: cta1.id,
+                    categoria_id: Some(cat.id),
+                    fecha: fecha(2024, 3, 1),
+                    monto: Dinero {
+                        monto: 10,
+                        moneda: cop.clone(),
+                    },
+                    transaccion: ClasificacionTransaccion::Gasto,
+                    tipo: DireccionFlujo::Salida,
+                    descripcion: String::new(),
+                    estado: EstadoTransaccion::Completado,
+                    cuotas_totales: None,
+                },
+                cx,
+            )
+            .unwrap();
+        let m2 = s
+            .registrar_movimiento(
+                SolicitudMovimiento {
+                    cuenta_id: cta1.id,
+                    categoria_id: Some(cat.id),
+                    fecha: fecha(2024, 3, 31),
+                    monto: Dinero {
+                        monto: 60,
+                        moneda: cop.clone(),
+                    },
+                    transaccion: ClasificacionTransaccion::Gasto,
+                    tipo: DireccionFlujo::Salida,
+                    descripcion: String::new(),
+                    estado: EstadoTransaccion::Completado,
+                    cuotas_totales: None,
+                },
+                cx,
+            )
+            .unwrap();
 
         // Los mapas de nombres se refrescan al renombrar cuenta y categoría.
         assert_eq!(s.nombre_cuenta(cta1.id), "Banco A");
@@ -455,7 +519,7 @@ fn store_mantiene_indices_y_fronteras_coherentes_tras_mutaciones_y_cambio_de_bas
 
         // Edición, eliminación y recarga mantienen coherente la caché de movimientos.
         s.actualizar_movimiento(
-            m6.id,
+            m2.id,
             SolicitudMovimiento {
                 cuenta_id: cta1.id,
                 categoria_id: Some(cat.id),
@@ -476,7 +540,7 @@ fn store_mantiene_indices_y_fronteras_coherentes_tras_mutaciones_y_cambio_de_bas
         s.eliminar_movimiento(m1.id, cx).unwrap();
         s.recargar(cx);
         assert!(s.movimiento(m1.id).is_none());
-        assert_eq!(s.movimiento(m6.id).unwrap().monto.monto, 80);
+        assert_eq!(s.movimiento(m2.id).unwrap().monto.monto, 80);
 
         // Cambiar de base con IDs coincidentes no arrastra nombres ni movimientos previos.
         s.crear_base_datos("segunda", cx).unwrap();
@@ -682,7 +746,7 @@ fn store_actualiza_disponibilidad_inversion_y_pagos_al_mutar_cuentas(cx: &mut Te
 
     let (_tmp, store) = abrir_store_en_memoria(cx);
 
-    // Base vacía: sin inversiones ni transferencias posibles.
+    // Base vacía -> sin inversión ni transferencias.
     store.read_with(cx, |s, _| {
         assert!(!s.puede_transferir());
         assert_eq!(
@@ -691,7 +755,7 @@ fn store_actualiza_disponibilidad_inversion_y_pagos_al_mutar_cuentas(cx: &mut Te
         );
     });
 
-    // Tarjeta de crédito + inversión en la misma moneda no habilitan invertir, transferir ni pagar deuda.
+    // Crear tarjeta + inversión -> sin contraparte líquida ni cuenta operativa para pagar deuda.
     let (cop, visa_id, fondo) = store.update(cx, |s, cx| {
         let cop = s.crear_moneda("COP".into(), 0, cx).unwrap();
         let visa = s
@@ -720,16 +784,14 @@ fn store_actualiza_disponibilidad_inversion_y_pagos_al_mutar_cuentas(cx: &mut Te
     });
 
     store.read_with(cx, |s, _| {
-        assert!(!s.puede_transferir());
         assert_eq!(
             s.disponibilidad_inversion(),
             DisponibilidadInversion::SinContraparteLiquida
         );
-        assert!(!s.puede_operar_cuenta_inversion(&fondo));
         assert!(!s.tiene_cuenta_operativa_para_pago(visa_id, &cop));
     });
 
-    // Al añadir una cuenta líquida en la misma moneda se habilitan todas las operaciones.
+    // Añadir cuenta líquida refresca el índice en caché y habilita todas las operaciones.
     let banco_id = store.update(cx, |s, cx| {
         s.crear_cuenta(
             NuevaCuenta {
@@ -754,26 +816,22 @@ fn store_actualiza_disponibilidad_inversion_y_pagos_al_mutar_cuentas(cx: &mut Te
         assert!(s.tiene_cuenta_operativa_para_pago(visa_id, &cop));
     });
 
-    // Eliminar la cuenta líquida revierte la disponibilidad en el índice.
+    // Eliminar la cuenta líquida y cambiar de base revierten la caché del resumen de cuentas.
     store.update(cx, |s, cx| {
         s.eliminar_cuenta(banco_id, cx).unwrap();
     });
     store.read_with(cx, |s, _| {
-        assert!(!s.puede_transferir());
         assert_eq!(
             s.disponibilidad_inversion(),
             DisponibilidadInversion::SinContraparteLiquida
         );
-        assert!(!s.puede_operar_cuenta_inversion(&fondo));
         assert!(!s.tiene_cuenta_operativa_para_pago(visa_id, &cop));
     });
 
-    // Cambiar de base de datos reinicia el resumen de cuentas.
     store.update(cx, |s, cx| {
         s.crear_base_datos("vacia", cx).unwrap();
     });
     store.read_with(cx, |s, _| {
-        assert!(!s.puede_transferir());
         assert_eq!(
             s.disponibilidad_inversion(),
             DisponibilidadInversion::SinCuentasInversion

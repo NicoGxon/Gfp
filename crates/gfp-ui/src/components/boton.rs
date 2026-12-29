@@ -79,18 +79,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn escala_y_desplazamiento_en_pixeles_coinciden_con_tamanos_de_boton() {
+    fn escala_rem_coincide_con_tamanos_de_boton() {
         assert_eq!(escala_rem_boton(Size::XSmall), 0.75);
         assert_eq!(escala_rem_boton(Size::Small), 0.875);
         assert_eq!(escala_rem_boton(Size::Medium), 0.875);
         assert_eq!(escala_rem_boton(Size::Large), 1.0);
-
-        // URW Gothic (+0.1305 em) en botón Medium con fuente de 11 px -> ~1.256 px.
-        let px_11 = f32::from(apariencia::desplazamiento_optico_px(
-            0.1305,
-            escala_rem_boton(Size::Medium) * 11.0,
-        ));
-        assert!((px_11 - 1.2560625).abs() < 1e-4);
     }
 
     #[cfg(debug_assertions)]

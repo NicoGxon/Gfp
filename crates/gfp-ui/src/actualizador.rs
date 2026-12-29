@@ -256,7 +256,7 @@ impl ActualizadorApp {
         self._tarea_activa = Some(tarea);
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, debug_assertions))]
     pub(crate) fn establecer_estado_prueba(
         &mut self,
         estado: EstadoActualizacion,
@@ -333,18 +333,7 @@ mod tests {
         }
     }
 
-    fn info_prueba(version: &str) -> ActualizacionDisponible {
-        ActualizacionDisponible {
-            version: version.into(),
-            tag: format!("v{version}"),
-            url_descarga: format!(
-                "https://github.com/NicoGxon/Gfp/releases/download/v{version}/gfp.tar.gz"
-            ),
-            sha256: "a".repeat(64),
-            tamano_bytes: Some(1024),
-            url_notas: None,
-        }
-    }
+    use crate::test_support::info_actualizacion_prueba as info_prueba;
 
     #[gpui_kit::test]
     fn busqueda_automatica_respeta_config_entorno_y_transiciones(cx: &mut TestAppContext) {

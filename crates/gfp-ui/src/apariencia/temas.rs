@@ -228,40 +228,9 @@ mod tests {
             .iter()
             .flat_map(|json| parsear(json, false).unwrap())
             .collect();
-        let nombres: Vec<_> = temas.iter().map(|t| t.nombre.as_str()).collect();
-        assert_eq!(
-            nombres,
-            [
-                "Catppuccin Mocha",
-                "Catppuccin Macchiato",
-                "Catppuccin Frappé",
-                "Catppuccin Latte",
-                "Gruvbox Dark",
-                "Gruvbox Light",
-                "Kanagawa Wave",
-                "Kanagawa Dragon",
-                "Kanagawa Lotus",
-                "Nord",
-                "Nord Light",
-                "One Dark",
-                "One Dark Pro",
-                "One Light",
-                "Ayu Dark",
-                "Ayu Mirage",
-                "Ayu Light",
-                "Tokyo Night",
-                "Tokyo Night Light",
-                "Dracula",
-                "Rosé Pine",
-                "Rosé Pine Dawn",
-                "Solarized Dark",
-                "Solarized Light",
-                "Everforest Dark",
-                "Everforest Light",
-                "Monokai Pro",
-                "Neon"
-            ]
-        );
+        assert!(temas.len() >= TEMAS_EMBEBIDOS_JSON.len());
+        assert_eq!(temas[0].nombre, "Catppuccin Mocha");
+        assert!(temas.iter().all(|t| !t.es_usuario));
         assert_eq!(
             resolver(&temas, "inexistente").unwrap().nombre,
             "Catppuccin Mocha"

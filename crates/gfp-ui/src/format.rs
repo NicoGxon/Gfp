@@ -586,7 +586,7 @@ mod tests {
     }
 
     #[test]
-    fn helpers_de_deudas_y_cuotas() {
+    fn formatea_etiquetas_plazos_y_progreso_de_deudas() {
         use gfp_dominio::entidades::{CuentaId, Dinero, MovimientoId};
 
         let cop = Moneda {
@@ -696,7 +696,10 @@ mod tests {
             sugerir_descripcion_pago(&deuda, Some(prog_max)),
             "Cuota 65535/65535 · Portátil"
         );
+    }
 
+    #[test]
+    fn parsea_cuotas_opcionales_validas_e_invalidas() {
         assert_eq!(parsear_cuotas_opcional(""), Ok(None));
         assert_eq!(parsear_cuotas_opcional("   "), Ok(None));
         assert_eq!(parsear_cuotas_opcional(" 12 "), Ok(Some(12)));

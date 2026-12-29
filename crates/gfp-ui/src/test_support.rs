@@ -1,8 +1,22 @@
 use gfp_config::{Configuracion, DirectorioApp};
+use gfp_updater::ActualizacionDisponible;
 use gpui_kit::{AppContext, Entity, TestAppContext};
 use tempfile::{TempDir, tempdir};
 
 use crate::store::AppStore;
+
+pub(crate) fn info_actualizacion_prueba(version: &str) -> ActualizacionDisponible {
+    ActualizacionDisponible {
+        version: version.into(),
+        tag: format!("v{version}"),
+        url_descarga: format!(
+            "https://github.com/NicoGxon/Gfp/releases/download/v{version}/gfp.tar.gz"
+        ),
+        sha256: "a".repeat(64),
+        tamano_bytes: Some(1024),
+        url_notas: None,
+    }
+}
 
 pub(crate) fn abrir_store_en_memoria(cx: &mut TestAppContext) -> (TempDir, Entity<AppStore>) {
     abrir_store_en_memoria_con_config(Configuracion::default(), cx)
@@ -29,7 +43,6 @@ pub(crate) fn abrir_store_en_disco(
     (tmp, dir, cx.new(|_| store))
 }
 
-#[cfg(debug_assertions)]
 pub(crate) fn abrir_ventana_prueba(
     cx: &mut TestAppContext,
 ) -> &mut gpui_kit::VisualTestContext {

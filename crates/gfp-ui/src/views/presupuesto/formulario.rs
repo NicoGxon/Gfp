@@ -452,7 +452,6 @@ pub fn abrir_dialog_copiar_mes(
 
 #[cfg(test)]
 mod tests {
-    #[cfg(debug_assertions)]
     #[gpui_kit::test]
     fn nuevo_presupuesto_inicia_sin_categoria_y_respeta_preseleccion_y_edicion(
         cx: &mut gpui_kit::TestAppContext,

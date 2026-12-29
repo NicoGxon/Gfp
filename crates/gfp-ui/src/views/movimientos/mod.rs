@@ -433,10 +433,17 @@ mod tests {
         }
     }
 
-    #[gpui_kit::test]
-    fn filtros_multiseleccion_de_categorias_y_fechas_en_popover(cx: &mut TestAppContext) {
-        let (_tmp, store) = abrir_store_en_memoria(cx);
+    struct DatosFiltros {
+        _tmp: tempfile::TempDir,
+        store: gpui_kit::Entity<crate::store::AppStore>,
+        hoy: NaiveDate,
+        hace_3_dias: NaiveDate,
+        cat_transporte: gfp_dominio::entidades::CategoriaId,
+        cat_ocio: gfp_dominio::entidades::CategoriaId,
+    }
 
+    fn preparar_store_filtros(cx: &mut TestAppContext) -> DatosFiltros {
+        let (tmp, store) = abrir_store_en_memoria(cx);
         let hoy = crate::format::fecha_actual();
         let hace_3_dias = hoy - chrono::Days::new(3);
         let hace_45_dias = hoy - chrono::Days::new(45);
@@ -584,24 +591,35 @@ mod tests {
         assert_eq!(m4.0, 4);
         assert_eq!(m5_sal.0, 5);
 
+        DatosFiltros {
+            _tmp: tmp,
+            store,
+            hoy,
+            hace_3_dias,
+            cat_transporte,
+            cat_ocio,
+        }
+    }
+
+    #[gpui_kit::test]
+    fn filtro_popover_categorias_soporta_multiseleccion_y_transferencias(cx: &mut TestAppContext) {
+        let datos = preparar_store_filtros(cx);
+
         cx.update(gpui_kit::init);
-        let (vista, cx) = cx.add_window_view(|_, cx| MovimientosView::new(store.clone(), cx));
+        let (vista, cx) = cx.add_window_view(|_, cx| MovimientosView::new(datos.store.clone(), cx));
         cx.simulate_resize(size(px(1200.), px(900.)));
         dibujar(cx);
 
-        // Sin filtros: todos visibles y botón "Limpiar filtros" oculto
-        assert!(cx.debug_bounds("mov-row-1").is_some());
-        assert!(cx.debug_bounds("mov-row-2").is_some());
-        assert!(cx.debug_bounds("mov-row-3").is_some());
-        assert!(cx.debug_bounds("mov-row-4").is_some());
-        assert!(cx.debug_bounds("mov-row-5").is_some());
+        // Sin filtros: todos visibles y botón "Limpiar filtros" oculto.
+        for id in ["mov-row-1", "mov-row-2", "mov-row-3", "mov-row-4", "mov-row-5"] {
+            assert!(cx.debug_bounds(id).is_some(), "esperaba visible {id}");
+        }
         assert!(cx.debug_bounds("mov-limpiar-filtros").is_none());
 
-        // Abrir popover de categorías y marcar varias a la vez (Alimentación + Sin categoría)
+        // Abrir popover de categorías y marcar varias a la vez (Alimentación + Sin categoría).
         pulsar(cx, "filtro-categorias");
         pulsar(cx, "filtro-cat-1");
         pulsar(cx, "filtro-cat-sin-categoria");
-        // El popover permanece abierto al marcar varias categorías
         assert!(vista.read_with(cx, |v, _| v.popover_categorias_abierto));
         assert!(cx.debug_bounds("mov-row-1").is_some());
         assert!(cx.debug_bounds("mov-row-2").is_none());
@@ -609,37 +627,50 @@ mod tests {
         assert!(cx.debug_bounds("mov-row-4").is_some());
         assert!(cx.debug_bounds("mov-row-5").is_none());
 
-        // Añadir también "Entre cuentas"
+        // Añadir también "Entre cuentas".
         pulsar(cx, "filtro-cat-transferencias");
         assert!(cx.debug_bounds("mov-row-5").is_some());
 
-        // Abrir popover de fechas (cierra el de categorías) y elegir "Últimos 7 días"
+        // Limpiar todos los filtros manuales desde el botón global.
+        pulsar(cx, "mov-limpiar-filtros");
+        assert!(cx.debug_bounds("mov-limpiar-filtros").is_none());
+        assert!(cx.debug_bounds("mov-row-2").is_some());
+    }
+
+    #[gpui_kit::test]
+    fn filtro_popover_fechas_combina_atajos_y_rango_calendario(cx: &mut TestAppContext) {
+        let datos = preparar_store_filtros(cx);
+
+        cx.update(gpui_kit::init);
+        let (vista, cx) = cx.add_window_view(|_, cx| MovimientosView::new(datos.store.clone(), cx));
+        cx.simulate_resize(size(px(1200.), px(900.)));
+        dibujar(cx);
+
+        // Combinar categoría + atajo de fechas (abrir fechas cierra categorías).
+        pulsar(cx, "filtro-categorias");
+        pulsar(cx, "filtro-cat-1");
+        pulsar(cx, "filtro-cat-transferencias");
         pulsar(cx, "filtro-fechas");
         assert!(vista.read_with(cx, |v, _| !v.popover_categorias_abierto));
         assert!(vista.read_with(cx, |v, _| v.popover_fechas_abierto));
         pulsar(cx, AtajoFecha::Ultimos7Dias.debug_id());
         assert!(vista.read_with(cx, |v, _| !v.popover_fechas_abierto));
 
-        // Combinación AND: categorías seleccionadas + últimos 7 días -> solo m1 y transferencias de hoy
+        // Combinación AND: Alimentación/Transferencias + últimos 7 días -> m1 y m5.
         assert!(cx.debug_bounds("mov-row-1").is_some());
-        assert!(cx.debug_bounds("mov-row-2").is_none()); // Transporte no seleccionada
-        assert!(cx.debug_bounds("mov-row-3").is_none()); // Hace 45 días
-        assert!(cx.debug_bounds("mov-row-4").is_none()); // Hace 45 días
+        assert!(cx.debug_bounds("mov-row-2").is_none());
+        assert!(cx.debug_bounds("mov-row-3").is_none());
+        assert!(cx.debug_bounds("mov-row-4").is_none());
         assert!(cx.debug_bounds("mov-row-5").is_some());
 
-        // Limpiar todos los filtros manuales desde el botón global
+        // Limpiar y probar selección de rango en el calendario (1er clic deja abierto, 2do cierra).
         pulsar(cx, "mov-limpiar-filtros");
-        assert!(cx.debug_bounds("mov-limpiar-filtros").is_none());
-        assert!(cx.debug_bounds("mov-row-2").is_some());
-        assert!(cx.debug_bounds("mov-row-3").is_some());
-
-        // Selección de rango en el calendario: primer clic deja abierto (Desde), segundo cierra
         pulsar(cx, "filtro-fechas");
         let calendario = vista
             .read_with(cx, |v, _| v.calendario_fechas.clone())
             .expect("calendario inicializado al abrir popover");
-        let jiff_inicio = naive_a_jiff(hace_3_dias).unwrap();
-        let jiff_fin = naive_a_jiff(hoy).unwrap();
+        let jiff_inicio = naive_a_jiff(datos.hace_3_dias).unwrap();
+        let jiff_fin = naive_a_jiff(datos.hoy).unwrap();
         cx.update(|_, cx| {
             calendario.update(cx, |_, cx| {
                 cx.emit(CalendarEvent::Selected(Date::Range(
@@ -666,32 +697,48 @@ mod tests {
         assert!(vista.read_with(cx, |v, _| !v.popover_fechas_abierto));
         assert!(cx.debug_bounds("mov-row-2").is_some());
         assert!(cx.debug_bounds("mov-row-4").is_none());
+    }
 
-        // Eliminar una categoría filtrada la descarta sin romper la selección restante
+    #[gpui_kit::test]
+    fn movimientos_sanea_categoria_eliminada_y_limpia_filtros_al_cambiar_base(
+        cx: &mut TestAppContext,
+    ) {
+        let datos = preparar_store_filtros(cx);
+
+        cx.update(gpui_kit::init);
+        let (vista, cx) = cx.add_window_view(|_, cx| MovimientosView::new(datos.store.clone(), cx));
+        cx.simulate_resize(size(px(1200.), px(900.)));
+
         vista.update(cx, |v, cx| {
-            v.filtro_categorias.establecer_categoria(cat_ocio, true);
             v.filtro_categorias
-                .establecer_categoria(cat_transporte, true);
+                .establecer_categoria(datos.cat_ocio, true);
+            v.filtro_categorias
+                .establecer_categoria(datos.cat_transporte, true);
+            v.filtro_fechas
+                .aplicar_atajo(AtajoFecha::Ultimos7Dias, datos.hoy);
             cx.notify();
         });
-        store.update(cx, |s, cx| {
-            s.eliminar_categoria(cat_ocio, cx).unwrap();
+        datos.store.update(cx, |s, cx| {
+            s.eliminar_categoria(datos.cat_ocio, cx).unwrap();
         });
         dibujar(cx);
         vista.read_with(cx, |v, _| {
-            assert!(!v.filtro_categorias.categorias.contains(&cat_ocio));
-            assert!(v.filtro_categorias.categorias.contains(&cat_transporte));
+            assert!(!v.filtro_categorias.categorias.contains(&datos.cat_ocio));
+            assert!(
+                v.filtro_categorias
+                    .categorias
+                    .contains(&datos.cat_transporte)
+            );
         });
 
-        // Cambiar de base de datos limpia todos los filtros
-        store.update(cx, |s, cx| {
+        // Cambiar de base limpia los filtros manuales propios de MovimientosView.
+        datos.store.update(cx, |s, cx| {
             s.crear_base_datos("nueva", cx).unwrap();
         });
         dibujar(cx);
         vista.read_with(cx, |v, _| {
             assert!(v.filtro_categorias.esta_vacio());
             assert!(v.filtro_fechas.esta_vacio());
-            assert_eq!(v.filtro_cuenta, None);
         });
     }
 
@@ -759,8 +806,19 @@ mod tests {
         dibujar(padre);
 
         pulsar(padre, "mov-invertir");
-        let mut modal = abrir_contexto_modal(padre, size(px(520.), px(520.)));
-        assert!(modal.debug_bounds("inv-modo-aportar").is_some());
-        assert!(modal.debug_bounds("inv-modo-retirar").is_some());
+        let mut modal_inv = abrir_contexto_modal(padre, size(px(520.), px(520.)));
+        assert!(modal_inv.debug_bounds("inv-modo-aportar").is_some());
+        assert!(modal_inv.debug_bounds("inv-modo-retirar").is_some());
+        modal_inv.simulate_keystrokes("escape");
+        padre.run_until_parked();
+        assert_eq!(padre.windows().len(), 1);
+
+        pulsar(padre, "mov-transferir");
+        let mut modal_trf = abrir_contexto_modal(padre, size(px(520.), px(520.)));
+        assert!(modal_trf.debug_bounds("trf-origen").is_some());
+        assert!(modal_trf.debug_bounds("trf-destino").is_some());
+        modal_trf.simulate_keystrokes("escape");
+        padre.run_until_parked();
+        assert_eq!(padre.windows().len(), 1);
     }
 }

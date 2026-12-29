@@ -1,25 +1,27 @@
 use gfp_config::Configuracion;
 use gfp_dominio::entidades::{
-    ClasificacionTransaccion, Dinero, DireccionFlujo, EstadoTransaccion, NaiveDate, NuevaCuenta,
-    PeriodoMensual, TipoCuenta,
+    ClasificacionTransaccion, CuentaId, Dinero, DireccionFlujo, EstadoTransaccion, NaiveDate,
+    NuevaCuenta, PeriodoMensual, TipoCuenta,
 };
 use gfp_dominio::servicios::movimiento_servicio::SolicitudMovimiento;
 use gfp_dominio::servicios::presupuesto_servicio::SolicitudPresupuesto;
-use gpui_kit::{TestAppContext, px, size};
+use gpui_kit::{Entity, TestAppContext, px, size};
+use tempfile::TempDir;
 
 use super::{GfpApp, Seccion};
 use crate::format::{fecha_actual, periodo_actual};
+use crate::store::AppStore;
 use crate::test_support::{
-    abrir_store_en_memoria, abrir_store_en_memoria_con_config, dibujar, pulsar,
+    abrir_store_en_memoria, abrir_store_en_memoria_con_config, dibujar, info_actualizacion_prueba,
+    pulsar,
 };
 
-#[gpui_kit::test]
-fn navegacion_desde_resumen_sincroniza_contexto_y_descarta_filtros_previos(
+fn preparar_store_navegacion(
     cx: &mut TestAppContext,
-) {
+) -> (TempDir, Entity<AppStore>, PeriodoMensual, CuentaId) {
     let mut config = Configuracion::default();
     config.formato.moneda_predeterminada = Some("COP".into());
-    let (_tmp, store) = abrir_store_en_memoria_con_config(config, cx);
+    let (tmp, store) = abrir_store_en_memoria_con_config(config, cx);
 
     let mes_pasado = periodo_actual().mes_anterior();
     let fecha_mes =
@@ -126,33 +128,33 @@ fn navegacion_desde_resumen_sincroniza_contexto_y_descarta_filtros_previos(
         cta_cop.id
     });
 
+    (tmp, store, mes_pasado, cta_cop)
+}
+
+#[gpui_kit::test]
+fn navegacion_desde_resumen_a_presupuesto_conserva_mes_y_moneda(cx: &mut TestAppContext) {
+    let (_tmp, store, mes_pasado, _cta_cop) = preparar_store_navegacion(cx);
+
     cx.update(gpui_kit::init);
     let (app, cx) = cx.add_window_view(|_, cx| GfpApp::new(store, cx));
     cx.simulate_resize(size(px(1250.), px(1800.)));
     dibujar(cx);
 
-    // En el mes actual sin pendientes ni presupuesto excedido, «Ver pendientes» no navega.
+    // En el mes actual sin presupuesto excedido ni pendientes, «Ver pendientes» no navega.
     assert!(cx.debug_bounds("resumen-excedidas").is_none());
     pulsar(cx, "resumen-ir-pendientes");
     assert_eq!(app.read_with(cx, |a, _| a.seccion_activa), Seccion::Resumen);
 
-    // Fijar filtro de cuenta previo en Movimientos y cambiar Resumen a moneda no predeterminada (USD) + mes pasado.
+    // Cambiar Resumen a moneda no predeterminada (USD) + mes pasado.
     app.update(cx, |a, cx| {
-        a.movimientos
-            .update(cx, |m, cx| m.establecer_filtro_cuenta_prueba(Some(cta_cop), cx));
         a.resumen.update(cx, |r, cx| {
             r.establecer_seleccion_prueba(mes_pasado, Some("USD".into()), cx)
         });
     });
     dibujar(cx);
-
     assert!(cx.debug_bounds("resumen-excedidas").is_some());
-    let presupuesto = cx.debug_bounds("Presupuesto de gastos").unwrap();
-    let pendientes = cx.debug_bounds("Pendientes del mes").unwrap();
-    assert_eq!(presupuesto.bottom(), pendientes.bottom());
-    assert!(presupuesto.right() <= pendientes.left());
 
-    // 1. Navegar a Presupuesto conserva mes pasado y moneda no predeterminada (USD).
+    // Navegar a Presupuesto conserva mes pasado y moneda USD.
     pulsar(cx, "resumen-ir-presupuesto");
     assert_eq!(
         app.read_with(cx, |a, _| a.seccion_activa),
@@ -165,14 +167,33 @@ fn navegacion_desde_resumen_sincroniza_contexto_y_descarta_filtros_previos(
         );
     });
     assert!(cx.debug_bounds("pres-categoria").is_some());
+}
 
-    // 2. Volver a Resumen e ir a «Ver pendientes» limpia el filtro de cuenta previo y filtra a pendientes USD.
-    app.update(cx, |a, cx| a.seleccionar(Seccion::Resumen, cx));
+#[gpui_kit::test]
+fn navegacion_desde_resumen_a_movimientos_sincroniza_filtros_y_descarta_cuenta_previa(
+    cx: &mut TestAppContext,
+) {
+    let (_tmp, store, mes_pasado, cta_cop) = preparar_store_navegacion(cx);
+
+    cx.update(gpui_kit::init);
+    let (app, cx) = cx.add_window_view(|_, cx| GfpApp::new(store, cx));
+    cx.simulate_resize(size(px(1250.), px(1800.)));
+
+    app.update(cx, |a, cx| {
+        a.movimientos
+            .update(cx, |m, cx| m.establecer_filtro_cuenta_prueba(Some(cta_cop), cx));
+        a.resumen.update(cx, |r, cx| {
+            r.establecer_seleccion_prueba(mes_pasado, Some("USD".into()), cx)
+        });
+    });
     dibujar(cx);
+
+    // Recientes en Resumen respetan la moneda activa (USD: mov-1 y mov-2, no mov-3 COP).
     assert!(cx.debug_bounds("reciente-1").is_some());
     assert!(cx.debug_bounds("reciente-2").is_some());
     assert!(cx.debug_bounds("reciente-3").is_none());
 
+    // 1. «Ver pendientes» limpia el filtro de cuenta previo y filtra a pendientes USD.
     pulsar(cx, "resumen-ir-pendientes");
     assert_eq!(
         app.read_with(cx, |a, _| a.seccion_activa),
@@ -185,7 +206,7 @@ fn navegacion_desde_resumen_sincroniza_contexto_y_descarta_filtros_previos(
     assert!(cx.debug_bounds("mov-row-2").is_none());
     assert!(cx.debug_bounds("mov-row-3").is_none());
 
-    // 3. «Ver todos» reemplaza el filtro de pendientes conservando mes y moneda; quitar filtro libera todo.
+    // 2. «Ver todos» reemplaza el filtro de pendientes conservando mes y moneda; quitar filtro libera todo.
     app.update(cx, |a, cx| a.seleccionar(Seccion::Resumen, cx));
     dibujar(cx);
     pulsar(cx, "resumen-ver-todos");
@@ -195,91 +216,6 @@ fn navegacion_desde_resumen_sincroniza_contexto_y_descarta_filtros_previos(
 
     pulsar(cx, "mov-quitar-filtro-mes");
     assert!(cx.debug_bounds("mov-row-3").is_some());
-}
-
-#[gpui_kit::test]
-fn recientes_se_actualizan_por_fecha_y_se_limpian_al_cambiar_de_base(cx: &mut TestAppContext) {
-    let (_tmp, store) = abrir_store_en_memoria(cx);
-    let cuenta = store.update(cx, |s, cx| {
-        let moneda = s.crear_moneda("COP".into(), 0, cx).unwrap();
-        s.crear_cuenta(
-            NuevaCuenta {
-                nombre: "Banco".into(),
-                tipo: TipoCuenta::Banco,
-                moneda,
-                saldo: 0,
-            },
-            cx,
-        )
-        .unwrap()
-    });
-    let mes = periodo_actual().mes_anterior();
-    let ingreso = |dia| SolicitudMovimiento {
-        cuenta_id: cuenta.id,
-        categoria_id: None,
-        fecha: NaiveDate::from_ymd_opt(mes.anio(), mes.mes().into(), dia).unwrap(),
-        monto: Dinero {
-            monto: 100,
-            moneda: cuenta.moneda.clone(),
-        },
-        transaccion: ClasificacionTransaccion::Ingreso,
-        tipo: DireccionFlujo::Entrada,
-        descripcion: format!("Pago del día {dia}"),
-        estado: EstadoTransaccion::Completado,
-        cuotas_totales: None,
-    };
-
-    cx.update(gpui_kit::init);
-    let (app, cx) = cx.add_window_view(|_, cx| GfpApp::new(store.clone(), cx));
-    cx.simulate_resize(size(px(1250.), px(2100.)));
-    dibujar(cx);
-    pulsar(cx, "mes-anterior");
-    assert!(cx.debug_bounds("resumen-ver-todos").is_none());
-
-    let ids: Vec<_> = [25, 2, 20, 15, 10, 5, 5]
-        .into_iter()
-        .map(|dia| {
-            store.update(cx, |s, cx| {
-                s.registrar_movimiento(ingreso(dia), cx).unwrap().id
-            })
-        })
-        .collect();
-    dibujar(cx);
-    // Primero la fecha más nueva, y a igual fecha el último registro.
-    assert!(
-        cx.debug_bounds("reciente-1").unwrap().top() < cx.debug_bounds("reciente-3").unwrap().top()
-    );
-    assert!(cx.debug_bounds("reciente-2").is_none());
-    assert!(cx.debug_bounds("reciente-6").is_none());
-    assert!(cx.debug_bounds("reciente-7").is_some());
-
-    store.update(cx, |s, cx| {
-        s.actualizar_movimiento(ids[1], ingreso(28), cx).unwrap()
-    });
-    dibujar(cx);
-    assert!(
-        cx.debug_bounds("reciente-2").unwrap().top() < cx.debug_bounds("reciente-1").unwrap().top()
-    );
-    assert!(cx.debug_bounds("reciente-7").is_none());
-    store.update(cx, |s, cx| s.eliminar_movimiento(ids[1], cx).unwrap());
-    dibujar(cx);
-    assert!(cx.debug_bounds("reciente-2").is_none());
-    assert!(cx.debug_bounds("reciente-7").is_some());
-
-    pulsar(cx, "resumen-ver-todos");
-    assert!(cx.debug_bounds("mov-row-6").is_some());
-    assert!(cx.debug_bounds("mov-quitar-filtro-mes").is_some());
-    store.update(cx, |s, cx| {
-        s.crear_base_datos("otra", cx).unwrap();
-        s.crear_moneda("COP".into(), 0, cx).unwrap();
-    });
-    dibujar(cx);
-    assert!(cx.debug_bounds("mov-quitar-filtro-mes").is_none());
-    assert!(cx.debug_bounds("mov-row-1").is_none());
-    app.update(cx, |a, cx| a.seleccionar(Seccion::Resumen, cx));
-    dibujar(cx);
-    assert!(cx.debug_bounds("mes-actual").is_none());
-    assert!(cx.debug_bounds("resumen-ver-todos").is_none());
 }
 
 #[gpui_kit::test]
@@ -413,7 +349,6 @@ fn titulo_ventana_se_sincroniza_al_crear_y_renombrar_base_datos(cx: &mut TestApp
 #[gpui_kit::test]
 fn boton_actualizacion_aparece_solo_cuando_existe_nueva_version(cx: &mut TestAppContext) {
     use crate::actualizador::EstadoActualizacion;
-    use gfp_updater::ActualizacionDisponible;
 
     let (_tmp, store) = abrir_store_en_memoria(cx);
 
@@ -425,14 +360,7 @@ fn boton_actualizacion_aparece_solo_cuando_existe_nueva_version(cx: &mut TestApp
     // Sin actualización disponible, el botón no se renderiza.
     assert!(cx.debug_bounds("title-bar-update-btn").is_none());
 
-    let info = ActualizacionDisponible {
-        version: "0.2.0".into(),
-        tag: "v0.2.0".into(),
-        url_descarga: "https://github.com/NicoGxon/Gfp/releases/download/v0.2.0/gfp-x86_64-unknown-linux-gnu.tar.gz".into(),
-        sha256: "a".repeat(64),
-        tamano_bytes: Some(1024),
-        url_notas: None,
-    };
+    let info = info_actualizacion_prueba("0.2.0");
 
     app.update(cx, |a, cx| {
         a.actualizador.update(cx, |ctrl, cx| {

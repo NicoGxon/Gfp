@@ -75,19 +75,20 @@ pub fn abrir_dialog_configuracion(
 
 #[cfg(all(test, debug_assertions))]
 mod tests {
-    use gfp_config::{Configuracion, EfectoFondo, EstiloBordes, OpacidadVentana};
+    use gfp_config::{Configuracion, DirectorioApp, EfectoFondo, EstiloBordes, OpacidadVentana};
     use gpui_kit::component::Root;
     use gpui_kit::component::theme::Theme;
-    use gpui_kit::{AppContext, Modifiers, TestAppContext, px, size};
+    use gpui_kit::{AppContext, Entity, Modifiers, TestAppContext, VisualTestContext, px, size};
+    use tempfile::TempDir;
 
     use super::abrir_dialog_configuracion;
+    use crate::store::AppStore;
     use crate::test_support::{abrir_contexto_modal, abrir_store_en_disco, dibujar};
 
-    #[gpui_kit::test]
-    fn dialogo_configuracion_aplica_cambios_al_instante_sin_confirmar_ni_cancelar(
+    fn preparar_ventana_con_configuracion(
         cx: &mut TestAppContext,
-    ) {
-        let (_tmp, dir, store) = abrir_store_en_disco(cx);
+    ) -> (TempDir, DirectorioApp, Entity<AppStore>, VisualTestContext) {
+        let (tmp, dir, store) = abrir_store_en_disco(cx);
         let apariencia_inicial = store.read_with(cx, |s, _| s.configuracion().apariencia.clone());
 
         cx.update(gpui_kit::init);
@@ -103,7 +104,16 @@ mod tests {
             let actualizador = cx.new(|_| crate::actualizador::ActualizadorApp::new(Vec::new()));
             abrir_dialog_configuracion(store_dialog, actualizador, window, cx);
         });
-        let mut modal = abrir_contexto_modal(cx, size(px(912.), px(672.)));
+        let modal = abrir_contexto_modal(cx, size(px(912.), px(672.)));
+        (tmp, dir, store, modal)
+    }
+
+    #[gpui_kit::test]
+    fn dialogo_configuracion_aplica_cambios_al_instante_sin_confirmar_ni_cancelar(
+        cx: &mut TestAppContext,
+    ) {
+        let (_tmp, dir, store, mut modal) = preparar_ventana_con_configuracion(cx);
+        let apariencia_inicial = store.read_with(cx, |s, _| s.configuracion().apariencia.clone());
 
         assert_eq!(cx.windows().len(), 2);
         assert!(modal.debug_bounds("dialog-0").is_some());
@@ -173,23 +183,7 @@ mod tests {
     fn efecto_desenfoque_muestra_indicacion_con_opacidad_total_y_se_oculta_al_bajarla(
         cx: &mut TestAppContext,
     ) {
-        let (_tmp, dir, store) = abrir_store_en_disco(cx);
-        let apariencia_inicial = store.read_with(cx, |s, _| s.configuracion().apariencia.clone());
-
-        cx.update(gpui_kit::init);
-        cx.update(|cx| crate::apariencia::inicializar(&dir, &apariencia_inicial, cx));
-        let (_root, padre) = cx.add_window_view(|window, cx| {
-            let vista = cx.new(|_| gpui_kit::Empty);
-            Root::new(vista, window, cx)
-        });
-        padre.simulate_resize(size(px(1200.), px(900.)));
-
-        let store_dialog = store.clone();
-        padre.update(|window, cx| {
-            let actualizador = cx.new(|_| crate::actualizador::ActualizadorApp::new(Vec::new()));
-            abrir_dialog_configuracion(store_dialog, actualizador, window, cx);
-        });
-        let mut modal = abrir_contexto_modal(cx, size(px(912.), px(672.)));
+        let (_tmp, _dir, store, mut modal) = preparar_ventana_con_configuracion(cx);
 
         assert!(modal.debug_bounds("cfg-opacidad-control").is_some());
         assert!(modal.debug_bounds("cfg-aviso-desenfoque-opaco").is_none());
@@ -217,55 +211,53 @@ mod tests {
         );
         assert!(modal.debug_bounds("cfg-aviso-desenfoque-opaco").is_some());
 
-        // Al reducir la opacidad por debajo del 100%, la indicación desaparece y el fondo se vuelve translúcido.
-        let store_op = store.clone();
-        modal.update(|window, cx| {
-            super::sesion::aplicar_preferencia_en_ventana(
-                &store_op,
-                |cfg| cfg.apariencia.opacidad = OpacidadVentana::nuevo(75),
-                window,
-                cx,
-            );
-        });
+        // Reducir la opacidad mediante el slider real (`cfg-opacidad-control`).
+        let control = modal
+            .debug_bounds("cfg-opacidad-control")
+            .expect("Debe renderizar el control de opacidad");
+        let etiqueta_valor = modal
+            .debug_bounds("cfg-opacidad-valor")
+            .expect("Debe renderizar el porcentaje de opacidad");
+        let ancho_slider = f32::from(etiqueta_valor.left() - control.left());
+        let punto_medio = gpui_kit::point(
+            control.left() + px(ancho_slider * 0.45),
+            control.center().y,
+        );
+        modal.simulate_click(punto_medio, Modifiers::default());
         dibujar(&mut modal);
 
+        let nueva_opacidad = store.read_with(cx, |s, _| s.configuracion().apariencia.opacidad);
+        assert!(
+            nueva_opacidad.valor() < 100,
+            "el slider de opacidad debía reducir el valor por debajo de 100%, obtuvo {}",
+            nueva_opacidad.valor()
+        );
         assert!(modal.debug_bounds("cfg-aviso-desenfoque-opaco").is_none());
         cx.read(|cx| {
             let bg = crate::apariencia::fondo_ventana_tema(Theme::global(cx));
-            assert!(bg.a < 0.80 && bg.a > 0.70, "alpha inesperado: {}", bg.a);
+            let esperado = f32::from(nueva_opacidad.valor()) / 100.0;
+            assert!(
+                (bg.a - esperado).abs() < 0.02,
+                "alpha inesperado: {}, esperado ~{}",
+                bg.a,
+                esperado
+            );
         });
     }
 
     #[gpui_kit::test]
-    fn abrir_configuracion_dos_veces_seguidas_no_duplica_la_ventana(cx: &mut TestAppContext) {
-        let (_tmp, dir, store) = abrir_store_en_disco(cx);
-        let apariencia_inicial = store.read_with(cx, |s, _| s.configuracion().apariencia.clone());
+    fn abrir_configuracion_mantiene_instancia_unica_ante_reaperturas(cx: &mut TestAppContext) {
+        let (_tmp, _dir, store, mut modal) = preparar_ventana_con_configuracion(cx);
+        assert_eq!(cx.windows().len(), 2);
 
-        cx.update(gpui_kit::init);
-        cx.update(|cx| crate::apariencia::inicializar(&dir, &apariencia_inicial, cx));
-        let (_root, padre) = cx.add_window_view(|window, cx| {
-            let vista = cx.new(|_| gpui_kit::Empty);
-            Root::new(vista, window, cx)
-        });
-        padre.simulate_resize(size(px(1200.), px(900.)));
-
+        // Una nueva invocación con la ventana ya abierta reutiliza la instancia existente (`enfocar_si_activo`).
+        let padre_handle = cx.windows()[0];
         let store_dialog = store.clone();
-        padre.update(|window, cx| {
-            let actualizador = cx.new(|_| crate::actualizador::ActualizadorApp::new(Vec::new()));
-            // Simula doble clic antes de que la primera apertura asíncrona resuelva.
-            abrir_dialog_configuracion(store_dialog.clone(), actualizador.clone(), window, cx);
-            abrir_dialog_configuracion(store_dialog, actualizador, window, cx);
-        });
-
-        let mut modal = abrir_contexto_modal(padre, size(px(912.), px(672.)));
-        assert_eq!(padre.windows().len(), 2);
-
-        // Una nueva invocación con la ventana ya abierta sigue manteniendo instancia única.
-        let store_dialog = store.clone();
-        padre.update(|window, cx| {
+        cx.update_window(padre_handle, |_, window, cx| {
             let actualizador = cx.new(|_| crate::actualizador::ActualizadorApp::new(Vec::new()));
             abrir_dialog_configuracion(store_dialog, actualizador, window, cx);
-        });
+        })
+        .unwrap();
         cx.run_until_parked();
         assert_eq!(cx.windows().len(), 2);
 

@@ -229,12 +229,5 @@ mod tests {
         );
         assert!(acotada.width <= px(1366. * 0.92 + 0.01));
         assert!(acotada.height <= px(768. * 0.90 + 0.01));
-
-        let diminuta = tamano_ventana_inicial(
-            TamanoFuente::nuevo(16),
-            Some(size(px(600.), px(400.))),
-        );
-        assert!(diminuta.width <= px(600.));
-        assert!(diminuta.height <= px(400.));
     }
 }

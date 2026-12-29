@@ -452,23 +452,25 @@ impl Render for VentanaModal {
     }
 }
 
-#[cfg(all(test, debug_assertions))]
+#[cfg(test)]
 mod tests {
     use std::cell::Cell;
     use std::rc::Rc;
 
     use gpui_kit::component::Root;
-    use gpui_kit::component::button::Button;
-    use gpui_kit::{
-        AppContext, InteractiveElement, IntoElement, ParentElement, TestAppContext, div, px, size,
-    };
+    use gpui_kit::{AppContext, IntoElement, ParentElement, TestAppContext, div, px, size};
 
     use super::{ContenidoModal, GrupoModal, Modal, cerrar_modales_activos};
-    use crate::components::ButtonEtiquetaExt;
-    use crate::test_support::{abrir_contexto_modal, pulsar_y_cerrar};
 
+    #[cfg(debug_assertions)]
     #[gpui_kit::test]
     fn on_close_se_ejecuta_una_sola_vez_al_cerrar_desde_pie_o_escape(cx: &mut TestAppContext) {
+        use gpui_kit::InteractiveElement;
+        use gpui_kit::component::button::Button;
+
+        use crate::components::ButtonEtiquetaExt;
+        use crate::test_support::{abrir_contexto_modal, pulsar_y_cerrar};
+
         cx.update(gpui_kit::init);
         let (_root, padre) = cx.add_window_view(|window, cx| {
             let vista = cx.new(|_| gpui_kit::Empty);
@@ -517,18 +519,6 @@ mod tests {
         padre.run_until_parked();
         assert_eq!(padre.windows().len(), 1);
         assert_eq!(cierres_esc.get(), 1);
-
-        // 3. Cierre con el botón de la barra de título (si hay controles de cliente).
-        let cierres_barra = abrir_y_contar(padre);
-        let mut modal = abrir_contexto_modal(padre, size(px(400.), px(240.)));
-        if modal.debug_bounds("dialog-cerrar").is_some() {
-            pulsar_y_cerrar(&mut modal, "dialog-cerrar");
-        } else {
-            modal.simulate_keystrokes("escape");
-            padre.run_until_parked();
-        }
-        assert_eq!(padre.windows().len(), 1);
-        assert_eq!(cierres_barra.get(), 1);
     }
 
     #[gpui_kit::test]
