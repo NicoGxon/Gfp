@@ -229,6 +229,7 @@ fn render_footer_detalle(
             .gap_2()
             .child(
                 Button::new("mov-detalle-cerrar")
+                    .debug_selector(|| "mov-detalle-cerrar".into())
                     .outline()
                     .etiqueta("Cerrar")
                     .on_click(move |_, window, cx| {
@@ -237,6 +238,7 @@ fn render_footer_detalle(
             )
             .child(
                 Button::new("mov-detalle-pagar")
+                    .debug_selector(|| "mov-detalle-pagar".into())
                     .primary()
                     .icon(IconName::ArrowLeftRight)
                     .etiqueta("Registrar pago")
@@ -252,6 +254,7 @@ fn render_footer_detalle(
     } else {
         h_flex().w_full().justify_end().child(
             Button::new("mov-detalle-cerrar")
+                .debug_selector(|| "mov-detalle-cerrar".into())
                 .primary()
                 .etiqueta("Cerrar")
                 .on_click(move |_, window, cx| {
@@ -455,5 +458,232 @@ mod tests {
             let ctx = preparar_contexto_detalle(s, &deuda);
             assert!(ctx.detalle_deuda.unwrap().puede_pagar);
         });
+    }
+
+    #[gpui_kit::test]
+    fn preparar_contexto_detalle_resuelve_deuda_vinculada_pagos_y_plazo(cx: &mut TestAppContext) {
+        use gfp_dominio::servicios::transferencia_servicio::SolicitudTransferencia;
+
+        let (_tmp, store) = abrir_store_en_memoria(cx);
+        let (deuda_id, pago_salida_id, banco_id, visa_id) = store.update(cx, |s, cx| {
+            let cop = s.crear_moneda("COP".into(), 0, cx).unwrap();
+            let banco = s
+                .crear_cuenta(
+                    NuevaCuenta {
+                        nombre: "Banco".into(),
+                        tipo: TipoCuenta::Banco,
+                        moneda: cop.clone(),
+                        saldo: 1_000_000,
+                    },
+                    cx,
+                )
+                .unwrap();
+            let visa = s
+                .crear_cuenta(
+                    NuevaCuenta {
+                        nombre: "Visa".into(),
+                        tipo: TipoCuenta::TarjetaCredito,
+                        moneda: cop.clone(),
+                        saldo: 0,
+                    },
+                    cx,
+                )
+                .unwrap();
+            let deuda = s
+                .registrar_movimiento(
+                    SolicitudMovimiento {
+                        cuenta_id: visa.id,
+                        categoria_id: None,
+                        fecha: NaiveDate::from_ymd_opt(2026, 1, 15).unwrap(),
+                        monto: Dinero {
+                            monto: 300_000,
+                            moneda: cop,
+                        },
+                        transaccion: ClasificacionTransaccion::Gasto,
+                        tipo: DireccionFlujo::Salida,
+                        descripcion: "Portátil".into(),
+                        estado: EstadoTransaccion::Pendiente,
+                        cuotas_totales: Some(3),
+                    },
+                    cx,
+                )
+                .unwrap();
+            let (salida, _) = s
+                .transferir(
+                    SolicitudTransferencia {
+                        origen_id: banco.id,
+                        destino_id: visa.id,
+                        fecha: NaiveDate::from_ymd_opt(2026, 2, 10).unwrap(),
+                        monto: 100_000,
+                        descripcion: "Cuota 1".into(),
+                        deuda_id: Some(deuda.id),
+                    },
+                    cx,
+                )
+                .unwrap();
+            (deuda.id, salida.id, banco.id, visa.id)
+        });
+
+        store.read_with(cx, |s, _| {
+            // Sobre la deuda: progreso, pago vinculado desde Banco y plazo estipulado.
+            let deuda = s.movimiento(deuda_id).unwrap();
+            let ctx = preparar_contexto_detalle(s, deuda);
+            assert!(ctx.deuda_vinculada.is_none());
+            let detalle = ctx.detalle_deuda.unwrap();
+            assert_eq!(detalle.progreso.monto_pagado, 100_000);
+            assert_eq!(detalle.progreso.saldo_pendiente, 200_000);
+            assert_eq!(detalle.pagos.len(), 1);
+            assert_eq!(detalle.pagos[0].origen, "Banco");
+            assert_eq!(detalle.plazo.as_deref(), Some("Febrero 2026 – Abril 2026"));
+            assert!(detalle.puede_pagar);
+
+            // Sobre el pago: resuelve etiqueta de deuda vinculada y no muestra sección de deuda.
+            let pago = s.movimiento(pago_salida_id).unwrap();
+            let ctx_pago = preparar_contexto_detalle(s, pago);
+            assert_eq!(
+                ctx_pago.deuda_vinculada.as_deref(),
+                Some("#1 · Portátil")
+            );
+            assert!(ctx_pago.detalle_deuda.is_none());
+        });
+
+        // Al saldar el resto, la deuda pasa a Completado y `puede_pagar` se desactiva.
+        store.update(cx, |s, cx| {
+            s.transferir(
+                SolicitudTransferencia {
+                    origen_id: banco_id,
+                    destino_id: visa_id,
+                    fecha: NaiveDate::from_ymd_opt(2026, 3, 10).unwrap(),
+                    monto: 200_000,
+                    descripcion: "Saldo".into(),
+                    deuda_id: Some(deuda_id),
+                },
+                cx,
+            )
+            .unwrap();
+        });
+        store.read_with(cx, |s, _| {
+            let deuda = s.movimiento(deuda_id).unwrap();
+            let detalle = preparar_contexto_detalle(s, deuda).detalle_deuda.unwrap();
+            assert!(!detalle.puede_pagar);
+            assert_eq!(detalle.pagos.len(), 2);
+        });
+    }
+
+    #[cfg(debug_assertions)]
+    #[gpui_kit::test]
+    fn dialogo_detalle_muestra_accion_pagar_solo_en_deuda_pagable_y_abre_pago(
+        cx: &mut TestAppContext,
+    ) {
+        use gpui_kit::{px, size};
+
+        use super::abrir_dialog_detalle;
+        use crate::test_support::{
+            abrir_contexto_modal, abrir_ventana_prueba, pulsar_y_cerrar,
+        };
+        use crate::views::movimientos::tabla::FilaMovimiento;
+
+        let (_tmp, store) = abrir_store_en_memoria(cx);
+        let (normal, deuda) = store.update(cx, |s, cx| {
+            let cop = s.crear_moneda("COP".into(), 0, cx).unwrap();
+            let banco = s
+                .crear_cuenta(
+                    NuevaCuenta {
+                        nombre: "Banco".into(),
+                        tipo: TipoCuenta::Banco,
+                        moneda: cop.clone(),
+                        saldo: 500_000,
+                    },
+                    cx,
+                )
+                .unwrap();
+            let visa = s
+                .crear_cuenta(
+                    NuevaCuenta {
+                        nombre: "Visa".into(),
+                        tipo: TipoCuenta::TarjetaCredito,
+                        moneda: cop.clone(),
+                        saldo: 0,
+                    },
+                    cx,
+                )
+                .unwrap();
+            let normal = s
+                .registrar_movimiento(
+                    SolicitudMovimiento {
+                        cuenta_id: banco.id,
+                        categoria_id: None,
+                        fecha: NaiveDate::from_ymd_opt(2026, 5, 5).unwrap(),
+                        monto: Dinero {
+                            monto: 20_000,
+                            moneda: cop.clone(),
+                        },
+                        transaccion: ClasificacionTransaccion::Gasto,
+                        tipo: DireccionFlujo::Salida,
+                        descripcion: "Café".into(),
+                        estado: EstadoTransaccion::Completado,
+                        cuotas_totales: None,
+                    },
+                    cx,
+                )
+                .unwrap();
+            let deuda = s
+                .registrar_movimiento(
+                    SolicitudMovimiento {
+                        cuenta_id: visa.id,
+                        categoria_id: None,
+                        fecha: NaiveDate::from_ymd_opt(2026, 5, 10).unwrap(),
+                        monto: Dinero {
+                            monto: 200_000,
+                            moneda: cop,
+                        },
+                        transaccion: ClasificacionTransaccion::Gasto,
+                        tipo: DireccionFlujo::Salida,
+                        descripcion: "Audífonos".into(),
+                        estado: EstadoTransaccion::Pendiente,
+                        cuotas_totales: Some(2),
+                    },
+                    cx,
+                )
+                .unwrap();
+            (normal, deuda)
+        });
+
+        let padre = abrir_ventana_prueba(cx);
+        padre.simulate_resize(size(px(1000.), px(800.)));
+
+        let construir_fila = |mov: gfp_dominio::entidades::Movimiento, cuenta: &str| {
+            FilaMovimiento {
+                fecha: mov.fecha.to_string(),
+                descripcion: mov.descripcion.clone(),
+                subtitulo_deuda: None,
+                cuenta: cuenta.into(),
+                categoria: "Sin categoría".into(),
+                monto: "0 COP".into(),
+                movimiento: mov,
+            }
+        };
+
+        // 1. Movimiento normal: solo botón Cerrar, sin botón Registrar pago.
+        let fila_normal = construir_fila(normal, "Banco");
+        let store_normal = store.clone();
+        padre.update(|window, cx| abrir_dialog_detalle(store_normal, fila_normal, window, cx));
+        let mut modal_normal = abrir_contexto_modal(padre, size(px(480.), px(420.)));
+        assert!(modal_normal.debug_bounds("mov-detalle-cerrar").is_some());
+        assert!(modal_normal.debug_bounds("mov-detalle-pagar").is_none());
+        pulsar_y_cerrar(&mut modal_normal, "mov-detalle-cerrar");
+        assert_eq!(padre.windows().len(), 1);
+
+        // 2. Deuda pendiente pagable: pulsar "Registrar pago" cierra el detalle y abre pago de deuda.
+        let fila_deuda = construir_fila(deuda, "Visa");
+        let store_deuda = store.clone();
+        padre.update(|window, cx| abrir_dialog_detalle(store_deuda, fila_deuda, window, cx));
+        let mut modal_deuda = abrir_contexto_modal(padre, size(px(480.), px(560.)));
+        assert!(modal_deuda.debug_bounds("mov-detalle-pagar").is_some());
+        pulsar_y_cerrar(&mut modal_deuda, "mov-detalle-pagar");
+
+        let mut modal_pago = abrir_contexto_modal(padre, size(px(520.), px(520.)));
+        assert!(modal_pago.debug_bounds("trf-origen").is_some());
+        assert!(modal_pago.debug_bounds("trf-destino").is_some());
     }
 }

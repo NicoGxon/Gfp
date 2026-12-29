@@ -265,6 +265,11 @@ impl ActualizadorApp {
         self.estado = estado;
         cx.notify();
     }
+
+    #[cfg(all(test, debug_assertions))]
+    pub(crate) fn tiene_args_reinicio_prueba(&self) -> bool {
+        !self.args_reinicio.is_empty()
+    }
 }
 
 #[cfg(test)]

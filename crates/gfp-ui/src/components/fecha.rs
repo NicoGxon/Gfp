@@ -62,6 +62,17 @@ impl CampoFecha {
     pub fn valor(&self, cx: &App) -> Result<NaiveDate, String> {
         interpretar(&self.entrada.read(cx).value(), self.formato)
     }
+
+    #[cfg(test)]
+    pub(crate) fn establecer_texto_prueba(
+        &mut self,
+        texto: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.entrada
+            .update(cx, |input, cx| input.replace_all(texto, window, cx));
+    }
 }
 
 impl Render for CampoFecha {

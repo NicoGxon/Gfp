@@ -169,3 +169,116 @@ fn texto_saldo_cuenta(cuenta: &Cuenta, formato: FormatoNumero, cx: &App) -> Div 
             formatear_dinero(cuenta.saldo, &cuenta.moneda, formato)
         ))
 }
+
+#[cfg(test)]
+mod tests {
+    use chrono::NaiveDate;
+    use gfp_config::{FormatoConfig, FormatoFecha, FormatoNumero};
+    use gfp_dominio::entidades::{Cuenta, CuentaId, Moneda, TipoCuenta};
+    use gpui_kit::{AppContext, TestAppContext};
+
+    use super::{CamposOperacion, buscar_cuenta, opciones_cuentas};
+    use crate::test_support::abrir_ventana_prueba;
+
+    #[test]
+    fn buscar_cuenta_y_opciones_cuentas_formatean_etiquetas() {
+        let cop = Moneda {
+            codigo: "COP".into(),
+            decimales: 0,
+        };
+        let cuentas = vec![
+            Cuenta {
+                id: CuentaId(1),
+                nombre: "Banco".into(),
+                tipo: TipoCuenta::Banco,
+                moneda: cop.clone(),
+                saldo: 0,
+            },
+            Cuenta {
+                id: CuentaId(2),
+                nombre: "Efectivo".into(),
+                tipo: TipoCuenta::Efectivo,
+                moneda: cop,
+                saldo: 0,
+            },
+        ];
+
+        assert!(buscar_cuenta(&cuentas, None).is_none());
+        assert!(buscar_cuenta(&cuentas, Some(CuentaId(99))).is_none());
+        assert_eq!(buscar_cuenta(&cuentas, Some(CuentaId(2))).unwrap().nombre, "Efectivo");
+        assert_eq!(
+            opciones_cuentas(&cuentas),
+            vec![
+                (CuentaId(1), "Banco (COP)".into()),
+                (CuentaId(2), "Efectivo (COP)".into()),
+            ]
+        );
+    }
+
+    #[gpui_kit::test]
+    fn campos_operacion_valida_fecha_y_monto_independientemente_y_limpia_errores(
+        cx: &mut TestAppContext,
+    ) {
+        let cx = abrir_ventana_prueba(cx);
+        let fecha_inicial = NaiveDate::from_ymd_opt(2026, 6, 15).unwrap();
+        let usd = Moneda {
+            codigo: "USD".into(),
+            decimales: 2,
+        };
+        let formato = FormatoConfig {
+            formato_fecha: FormatoFecha::Iso,
+            formato_numero: FormatoNumero::PuntoDecimal,
+            ..Default::default()
+        };
+
+        struct Contenedor(CamposOperacion);
+
+        cx.update(|window, cx| {
+            let entidad = cx.new(|cx| {
+                Contenedor(CamposOperacion::new(
+                    fecha_inicial,
+                    String::new(),
+                    formato,
+                    window,
+                    cx,
+                ))
+            });
+
+            entidad.update(cx, |c, cx| {
+                // Monto vacío / cero / negativo -> error solo en monto.
+                assert!(c.0.validar(&usd, cx).is_err());
+                assert!(c.0.error_fecha.is_none());
+                assert!(c.0.error_monto.is_some());
+                assert!(c.0.tiene_errores());
+
+                c.0.establecer_monto("0".into(), window, cx);
+                assert!(c.0.validar(&usd, cx).unwrap_err().contains("mayor que cero"));
+
+                c.0.establecer_monto("-10".into(), window, cx);
+                assert!(c.0.validar(&usd, cx).is_err());
+
+                // Fecha inválida + monto inválido marcan ambos errores a la vez.
+                c.0.fecha.update(cx, |f, cx| {
+                    f.establecer_texto_prueba("no-es-fecha", window, cx);
+                });
+                assert!(c.0.validar(&usd, cx).is_err());
+                assert!(c.0.error_fecha.is_some());
+                assert!(c.0.error_monto.is_some());
+
+                // limpiar_errores deja ambos vacíos.
+                c.0.limpiar_errores();
+                assert!(!c.0.tiene_errores());
+
+                // Fecha y monto válidos devuelven los valores parseados.
+                c.0.fecha.update(cx, |f, cx| {
+                    f.establecer_texto_prueba("2026-06-20", window, cx);
+                });
+                c.0.establecer_monto("25.50".into(), window, cx);
+                let (fecha, monto) = c.0.validar(&usd, cx).unwrap();
+                assert_eq!(fecha, NaiveDate::from_ymd_opt(2026, 6, 20).unwrap());
+                assert_eq!(monto, 2_550);
+                assert!(!c.0.tiene_errores());
+            });
+        });
+    }
+}

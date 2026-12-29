@@ -698,3 +698,129 @@ fn formatear_tamano(bytes: u64) -> String {
         format!("{bytes} B")
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use gfp_config::{Configuracion, DirectorioApp};
+    use gpui_kit::{AppContext, TestAppContext};
+    use tempfile::tempdir;
+
+    use super::{
+        CrearBaseDatosView, ListaBasesDatosView, RenombrarDbForm, RespaldarDbForm,
+        formatear_tamano, nombre_archivo,
+    };
+    use crate::components::dialogs::FormularioDialog;
+    use crate::store::AppStore;
+    use crate::test_support::{abrir_store_en_disco, abrir_ventana_prueba};
+
+    #[test]
+    fn formatear_tamano_y_nombre_archivo_cubren_unidades_y_rutas() {
+        assert_eq!(formatear_tamano(0), "0 B");
+        assert_eq!(formatear_tamano(1023), "1023 B");
+        assert_eq!(formatear_tamano(1024), "1 KB");
+        assert_eq!(formatear_tamano(1536), "2 KB");
+        assert_eq!(formatear_tamano(1024 * 1024), "1.0 MB");
+        assert_eq!(formatear_tamano(2_621_440), "2.5 MB");
+
+        assert_eq!(nombre_archivo(Path::new("/tmp/gfp/negocio.db")), "negocio.db");
+        assert_eq!(nombre_archivo(Path::new(":memory:")), ":memory:");
+        assert_eq!(nombre_archivo(Path::new("solo.db")), "solo.db");
+    }
+
+    #[gpui_kit::test]
+    fn lista_bases_datos_distingue_activa_gestionada_y_externa(cx: &mut TestAppContext) {
+        let (_tmp, _dir, store) = abrir_store_en_disco(cx);
+        store.update(cx, |s, cx| {
+            s.crear_base_datos("negocio", cx).unwrap();
+        });
+
+        let lista = cx.new(|cx| ListaBasesDatosView::new(store.clone(), cx));
+        let entradas = lista.read_with(cx, |v, cx| v.entradas(cx).unwrap());
+        assert_eq!(entradas.len(), 2);
+        assert!(entradas.iter().all(|e| e.gestionada));
+        let activa = entradas.iter().find(|e| e.activa).unwrap();
+        assert_eq!(activa.nombre, "negocio.db");
+        assert!(activa.tamano.is_some());
+
+        // Con una base externa fuera de `carpeta_databases`, aparece primero marcada como no gestionada.
+        let tmp_ext = tempdir().unwrap();
+        let dir_ext = DirectorioApp::desde_raiz(tmp_ext.path().join("app")).unwrap();
+        let ruta_ext = tmp_ext.path().join("externa.db");
+        let store_ext = AppStore::abrir(
+            dir_ext,
+            Configuracion::default(),
+            ruta_ext.to_str().unwrap(),
+        )
+        .unwrap();
+        let store_ext = cx.new(|_| store_ext);
+        let lista_ext = cx.new(|cx| ListaBasesDatosView::new(store_ext, cx));
+        let entradas_ext = lista_ext.read_with(cx, |v, cx| v.entradas(cx).unwrap());
+        assert_eq!(entradas_ext.len(), 1);
+        assert_eq!(entradas_ext[0].nombre, "externa.db");
+        assert!(entradas_ext[0].activa);
+        assert!(!entradas_ext[0].gestionada);
+    }
+
+    #[gpui_kit::test]
+    fn formularios_crear_renombrar_y_respaldar_db_actualizan_store_y_reportan_errores(
+        cx: &mut TestAppContext,
+    ) {
+        let (_tmp, dir, store) = abrir_store_en_disco(cx);
+        let cx = abrir_ventana_prueba(cx);
+
+        // 1. CrearBaseDatosView valida nombre vacío/duplicado y al crear limpia input y error.
+        let ruta_proyecto = cx.update(|window, cx| {
+            let crear = cx.new(|cx| CrearBaseDatosView::new(store.clone(), window, cx));
+            crear.update(cx, |v, cx| {
+                v.crear(window, cx);
+                assert!(v.error.is_some());
+
+                v.nombre_input
+                    .update(cx, |i, cx| i.replace_all("proyecto", window, cx));
+                v.crear(window, cx);
+                assert!(v.error.is_none());
+                assert!(v.nombre_input.read(cx).value().is_empty());
+            });
+            dir.ruta_database("proyecto")
+        });
+        assert!(store.read_with(cx, |s, _| s.es_base_datos_activa(&ruta_proyecto)));
+
+        // 2. RenombrarDbForm prellena el stem, detecta es_activa, rechaza duplicado y renombra.
+        let ruta_empresa = cx.update(|window, cx| {
+            let form = cx.new(|cx| {
+                RenombrarDbForm::new(store.clone(), ruta_proyecto.clone(), window, cx)
+            });
+            form.update(cx, |f, cx| {
+                assert!(f.es_activa);
+                assert_eq!(f.nombre_input.read(cx).value(), "proyecto");
+
+                f.nombre_input
+                    .update(cx, |i, cx| i.replace_all("principal", window, cx));
+                assert!(f.guardar(cx).is_err());
+
+                f.nombre_input
+                    .update(cx, |i, cx| i.replace_all("empresa", window, cx));
+                let msg = f.guardar(cx).unwrap();
+                assert!(msg.contains("empresa.db"));
+            });
+            dir.ruta_database("empresa")
+        });
+        assert!(store.read_with(cx, |s, _| s.es_base_datos_activa(&ruta_empresa)));
+
+        // 3. RespaldarDbForm sugiere nombre con el origen y crea copia sin cambiar la activa.
+        cx.update(|window, cx| {
+            let form = cx.new(|cx| {
+                RespaldarDbForm::new(store.clone(), ruta_empresa.clone(), window, cx)
+            });
+            form.update(cx, |f, cx| {
+                assert!(f.nombre_input.read(cx).value().contains("empresa"));
+                let msg = f.guardar(cx).unwrap();
+                assert!(msg.contains("Respaldo"));
+            });
+        });
+        assert!(store.read_with(cx, |s, _| s.es_base_datos_activa(&ruta_empresa)));
+        assert_eq!(dir.listar_databases().unwrap().len(), 3);
+    }
+}

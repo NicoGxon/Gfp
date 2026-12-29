@@ -386,3 +386,78 @@ fn boton_actualizacion_aparece_solo_cuando_existe_nueva_version(cx: &mut TestApp
     dibujar(cx);
     assert!(cx.debug_bounds("title-bar-update-btn").is_none());
 }
+
+#[gpui_kit::test]
+fn app_respeta_config_inicial_y_cambia_de_seccion(cx: &mut TestAppContext) {
+    let mut config = Configuracion::default();
+    config.formato.vista_inicial = Seccion::Cuentas;
+    config.apariencia.sidebar_colapsada_inicio = true;
+    let (_tmp, store) = abrir_store_en_memoria_con_config(config, cx);
+
+    cx.update(gpui_kit::init);
+    let (app, cx) = cx.add_window_view(|_, cx| GfpApp::new(store, cx));
+    cx.simulate_resize(size(px(1200.), px(900.)));
+    dibujar(cx);
+
+    app.read_with(cx, |a, _| {
+        assert_eq!(a.seccion_activa, Seccion::Cuentas);
+        assert!(a.sidebar_collapsed);
+    });
+
+    // Cambiar de sección a Catálogos actualiza el contenido renderizado.
+    app.update(cx, |a, cx| a.seleccionar(Seccion::Catalogos, cx));
+    dibujar(cx);
+    assert_eq!(app.read_with(cx, |a, _| a.seccion_activa), Seccion::Catalogos);
+    assert!(cx.debug_bounds("catalogos-nuevo").is_some());
+}
+
+#[gpui_kit::test]
+fn app_muestra_banner_de_error_de_store_y_limpia_args_reinicio_al_cambiar_base(
+    cx: &mut TestAppContext,
+) {
+    use std::ffi::OsString;
+    use std::fs;
+
+    use crate::test_support::abrir_store_en_disco;
+
+    let (_tmp, dir, store) = abrir_store_en_disco(cx);
+    let origen = dir.db_por_defecto();
+
+    cx.update(gpui_kit::init);
+    let (app, cx) = cx.add_window_view(|_, cx| {
+        GfpApp::new_con_args(
+            store.clone(),
+            vec![OsString::from("--"), OsString::from("/tmp/cli.db")],
+            cx,
+        )
+    });
+    cx.simulate_resize(size(px(1200.), px(900.)));
+    dibujar(cx);
+
+    assert!(cx.debug_bounds("error-banner").is_none());
+    assert!(app.read_with(cx, |a, cx| a.actualizador.read(cx).tiene_args_reinicio_prueba()));
+
+    // Cambiar de base de datos limpia los argumentos de reinicio CLI para no reabrir la base antigua.
+    store.update(cx, |s, cx| {
+        s.crear_base_datos("secundaria", cx).unwrap();
+    });
+    dibujar(cx);
+    assert!(!app.read_with(cx, |a, cx| a.actualizador.read(cx).tiene_args_reinicio_prueba()));
+
+    // Si el store pierde conexión y falla al recargar, GfpApp renderiza el error-banner global.
+    let activa = dir.ruta_database("secundaria");
+    fs::write(&activa, b"archivo corrupto").unwrap();
+    store.update(cx, |s, cx| {
+        let _ = s.renombrar_base_datos(&activa, "fallida", cx);
+        s.recargar(cx);
+    });
+    dibujar(cx);
+    assert!(cx.debug_bounds("error-banner").is_some());
+
+    // Reconectar a la base sana inicial limpia el error global.
+    store.update(cx, |s, cx| {
+        s.cambiar_base_datos(origen, cx).unwrap();
+    });
+    dibujar(cx);
+    assert!(cx.debug_bounds("error-banner").is_none());
+}

@@ -303,3 +303,166 @@ impl Render for ControlTamanoFuente {
             )
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use gfp_config::{Configuracion, OpacidadVentana, TamanoFuente};
+    use gpui_kit::component::theme::Theme;
+    use gpui_kit::{AppContext, TestAppContext, px};
+
+    use super::{ControlOpacidad, ControlTamanoFuente};
+    use crate::apariencia::{es_ventana_translucida, inicializar};
+    use crate::test_support::{abrir_store_en_disco, abrir_ventana_prueba};
+
+    #[gpui_kit::test]
+    fn control_opacidad_previsualiza_confirma_pendiente_restablece_y_revierte_ante_error(
+        cx: &mut TestAppContext,
+    ) {
+        let (_tmp, dir, store) = abrir_store_en_disco(cx);
+        let apariencia_inicial = store.read_with(cx, |s, _| s.configuracion().apariencia.clone());
+        let cx = abrir_ventana_prueba(cx);
+        cx.update(|_, cx| inicializar(&dir, &apariencia_inicial, cx));
+
+        let control = cx.update(|window, cx| {
+            cx.new(|cx| ControlOpacidad::new(store.clone(), window, cx))
+        });
+
+        // 1. Previsualizar actualiza el valor visible y la translucidez sin persistir aún.
+        cx.update(|window, cx| {
+            control.update(cx, |c, cx| {
+                c.previsualizar(OpacidadVentana::nuevo(80), window, cx);
+            });
+        });
+        assert_eq!(
+            control.read_with(cx, |c, _| c.valor_visible()),
+            OpacidadVentana::nuevo(80)
+        );
+        cx.read(|cx| assert!(es_ventana_translucida(cx)));
+        assert_eq!(
+            store.read_with(cx, |s, _| s.configuracion().apariencia.opacidad),
+            OpacidadVentana::nuevo(100)
+        );
+
+        // 2. Confirmar pendiente persiste en store y en config.toml.
+        cx.update(|window, cx| {
+            control.update(cx, |c, cx| c.confirmar_pendiente(window, cx));
+        });
+        assert_eq!(
+            store.read_with(cx, |s, _| s.configuracion().apariencia.opacidad),
+            OpacidadVentana::nuevo(80)
+        );
+        assert_eq!(
+            Configuracion::cargar(&dir).unwrap().apariencia.opacidad,
+            OpacidadVentana::nuevo(80)
+        );
+
+        // 3. Restablecer vuelve al objetivo (100%) en memoria, tema y disco.
+        cx.update(|window, cx| {
+            control.update(cx, |c, cx| {
+                c.restablecer(OpacidadVentana::nuevo(100), window, cx);
+            });
+        });
+        assert_eq!(
+            control.read_with(cx, |c, _| c.valor_visible()),
+            OpacidadVentana::nuevo(100)
+        );
+        cx.read(|cx| assert!(!es_ventana_translucida(cx)));
+
+        // 4. Si falla persistir en config.toml, revierte valor visible y apariencia al valor guardado.
+        fs::write(dir.archivo_config(), "[corrupto").unwrap();
+        cx.update(|window, cx| {
+            control.update(cx, |c, cx| {
+                c.persistir(OpacidadVentana::nuevo(70), window, cx);
+            });
+        });
+        assert_eq!(
+            control.read_with(cx, |c, _| c.valor_visible()),
+            OpacidadVentana::nuevo(100)
+        );
+        cx.read(|cx| assert!(!es_ventana_translucida(cx)));
+    }
+
+    #[gpui_kit::test]
+    fn control_tamano_fuente_aplica_en_vivo_acota_al_confirmar_y_sincroniza_desde_store(
+        cx: &mut TestAppContext,
+    ) {
+        let (_tmp, dir, store) = abrir_store_en_disco(cx);
+        let apariencia_inicial = store.read_with(cx, |s, _| s.configuracion().apariencia.clone());
+        let cx = abrir_ventana_prueba(cx);
+        cx.update(|_, cx| inicializar(&dir, &apariencia_inicial, cx));
+
+        let control = cx.update(|window, cx| {
+            cx.new(|cx| ControlTamanoFuente::new(store.clone(), window, cx))
+        });
+
+        // 1. Dígito parcial ("2") en vivo no provoca salto inmediato al mínimo.
+        cx.update(|window, cx| {
+            control.update(cx, |c, cx| {
+                c.input.update(cx, |i, cx| i.replace_all("2", window, cx));
+                c.aplicar_si_valido(window, cx);
+            });
+        });
+        assert_eq!(
+            store.read_with(cx, |s, _| s.configuracion().apariencia.tamano_fuente),
+            TamanoFuente::nuevo(16)
+        );
+
+        // 2. Valor válido en vivo ("20") aplica inmediatamente a store y tema.
+        cx.update(|window, cx| {
+            control.update(cx, |c, cx| {
+                c.input.update(cx, |i, cx| i.replace_all("20", window, cx));
+                c.aplicar_si_valido(window, cx);
+            });
+        });
+        assert_eq!(
+            store.read_with(cx, |s, _| s.configuracion().apariencia.tamano_fuente),
+            TamanoFuente::nuevo(20)
+        );
+        cx.read(|cx| assert_eq!(Theme::global(cx).font_size, px(20.)));
+
+        // 3. Valor fuera de rango ("99") al confirmar se acota a MAX (28) y normaliza el texto.
+        cx.update(|window, cx| {
+            control.update(cx, |c, cx| {
+                c.input.update(cx, |i, cx| i.replace_all("99", window, cx));
+                c.confirmar_entrada(window, cx);
+            });
+        });
+        let max = TamanoFuente::MAX;
+        assert_eq!(
+            store.read_with(cx, |s, _| s.configuracion().apariencia.tamano_fuente),
+            TamanoFuente::nuevo(max)
+        );
+        assert_eq!(
+            control.read_with(cx, |c, cx| c.input.read(cx).value().to_string()),
+            max.to_string()
+        );
+
+        // 4. Texto no numérico al confirmar restaura el último valor persistido.
+        cx.update(|window, cx| {
+            control.update(cx, |c, cx| {
+                c.input.update(cx, |i, cx| i.replace_all("abc", window, cx));
+                c.confirmar_entrada(window, cx);
+            });
+        });
+        assert_eq!(
+            control.read_with(cx, |c, cx| c.input.read(cx).value().to_string()),
+            max.to_string()
+        );
+
+        // 5. Cambio externo en AppStore sincroniza el input automáticamente.
+        store.update(cx, |s, cx| {
+            s.actualizar_preferencias(
+                |cfg| cfg.apariencia.tamano_fuente = TamanoFuente::nuevo(14),
+                cx,
+            )
+            .unwrap();
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            control.read_with(cx, |c, cx| c.input.read(cx).value().to_string()),
+            "14"
+        );
+    }
+}
